@@ -871,7 +871,7 @@ onBeforeRouteLeave(canLeave);
   min-width: 0;
   background: #fff;
 }
-.documents-workspace.with-comments { display: flex; align-items: flex-start; }
+.documents-workspace.with-comments { display: flex; flex-direction: row; align-items: flex-start; }
 .documents-workspace :deep(.material-comments:not(.comments-drawer)) { position: sticky; top: 0; flex: 0 0 340px; height: calc(100dvh - var(--workspace-header-height, 52px)); }
 .document-main {
   flex: 1; min-width: 0;

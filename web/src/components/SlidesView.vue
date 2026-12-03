@@ -772,7 +772,7 @@ onBeforeUnmount(() => {
   z-index: 100;
   height: 100dvh;
 }
-.slides-workspace.with-comments { display: flex; }
+.slides-workspace.with-comments { display: flex; flex-direction: row; }
 .slides-workspace :deep(.material-comments:not(.comments-drawer)) { flex: 0 0 340px; height: 100%; }
 .slides-main {
   flex: 1;
