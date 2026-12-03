@@ -25,6 +25,8 @@ export interface Account {
   username: string;
   display_name: string;
   is_admin: boolean;
+  version: number;
+  last_login_at: string | null;
   project_id?: string;
 }
 

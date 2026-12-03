@@ -27,7 +27,7 @@ export async function api<T = any>(
       : typeof data.detail === 'string'
         ? data.detail
         : '请求失败';
-    if (response.status === 401)
+    if (response.status === 401 && (path === '/auth/me' || !path.startsWith('/auth/')))
       window.dispatchEvent(new CustomEvent('session-expired'));
     throw new ApiError(response.status, detail);
   }

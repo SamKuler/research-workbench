@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import artifacts, auth, budget, comments, db, documents, projects, references, results, runs, team
+from . import accounts, artifacts, auth, budget, comments, db, documents, projects, references, results, runs, team
 from .access import current_actor
 from .settings import data_directory, secure_cookie
 
@@ -56,8 +56,8 @@ def create_app(data_dir: Path | str | None = None, token: str | None = None) -> 
     @application.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
         errors = exc.errors()
-        if request.url.path in {"/api/auth/login", "/api/auth/accept-invite"}:
-            errors = [{key: value for key, value in error.items() if key != "input"} for error in errors]
+        if request.url.path.startswith("/api/auth/") or request.url.path == "/api/account/password":
+            errors = [{key: value for key, value in error.items() if key not in {"input", "ctx"}} for error in errors]
         detail = jsonable_encoder(
             errors, custom_encoder={float: lambda number: number if isfinite(number) else str(number)},
         )
@@ -68,8 +68,10 @@ def create_app(data_dir: Path | str | None = None, token: str | None = None) -> 
         return {"ok": True}
 
     application.include_router(login_routes, prefix="/api")
+    application.include_router(accounts.public_router(engine), prefix="/api")
     protected_api = APIRouter(prefix="/api", dependencies=[Depends(current_actor)])
     protected_api.include_router(account_routes)
+    protected_api.include_router(accounts.router(engine))
     protected_api.include_router(team.router(engine))
     protected_api.include_router(projects.router(engine))
     protected_api.include_router(budget.router(engine))

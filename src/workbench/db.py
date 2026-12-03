@@ -35,10 +35,22 @@ users = table(
     "users", identifier(), Column("username", String, nullable=False, unique=True),
     text_field("display_name"), text_field("password_hash"),
     Column("is_admin", Boolean, nullable=False),
+    Column("version", Integer, nullable=False, server_default="1"),
+    text_field("disabled_at", nullable=True), text_field("last_login_at", nullable=True),
 )
 sessions = table(
     "sessions", Column("secret_hash", String, primary_key=True),
     reference("user_id", "users"), Column("expires_at", String, nullable=False, index=True),
+    Column("id", String, nullable=False, default=lambda: str(uuid4())),
+    text_field("created_at", nullable=True), text_field("last_seen_at", nullable=True),
+    text_field("user_agent", nullable=True), text_field("ip_address", nullable=True),
+)
+password_resets = table(
+    "password_resets", identifier(), reference("user_id", "users"),
+    Column("secret_hash", String, nullable=False, unique=True),
+    text_field("created_at"), text_field("expires_at"),
+    text_field("consumed_at", nullable=True), text_field("revoked_at", nullable=True),
+    reference("created_by", "users"),
 )
 projects = table("projects", identifier(), text_field("name"), text_field("description"),
                  text_field("created_at"), Column("budget_usd", Float),
@@ -160,6 +172,20 @@ def open_database(data_dir: Path):
     with engine.begin() as conn:
         conn.exec_driver_sql("BEGIN IMMEDIATE")
         metadata.create_all(conn)
+        user_columns = {column["name"] for column in inspect(conn).get_columns("users")}
+        for name, definition in (
+            ("version", "INTEGER NOT NULL DEFAULT 1"),
+            ("disabled_at", "TEXT"), ("last_login_at", "TEXT"),
+        ):
+            if name not in user_columns:
+                conn.exec_driver_sql(f'ALTER TABLE users ADD COLUMN "{name}" {definition}')
+        session_columns = {column["name"] for column in inspect(conn).get_columns("sessions")}
+        for name in ("id", "created_at", "last_seen_at", "user_agent", "ip_address"):
+            if name not in session_columns:
+                conn.exec_driver_sql(f'ALTER TABLE sessions ADD COLUMN "{name}" TEXT')
+        for secret_hash in conn.scalars(select(sessions.c.secret_hash).where(sessions.c.id.is_(None))):
+            conn.execute(sessions.update().where(sessions.c.secret_hash == secret_hash).values(id=new_id()))
+        conn.exec_driver_sql('CREATE UNIQUE INDEX IF NOT EXISTS ix_sessions_id ON sessions (id)')
         project_columns = {column["name"] for column in inspect(conn).get_columns("projects")}
         if "external_links" not in project_columns:
             conn.exec_driver_sql("ALTER TABLE projects ADD COLUMN external_links JSON NOT NULL DEFAULT '[]'")

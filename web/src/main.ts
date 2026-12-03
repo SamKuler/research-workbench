@@ -25,6 +25,9 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/join', name: 'join', component: AuthView },
+    { path: '/reset-password', name: 'password-reset', component: () => import('./components/PasswordResetView.vue') },
+    { path: '/account', name: 'account', component: () => import('./views/AccountView.vue') },
+    { path: '/admin/users', name: 'admin-users', component: () => import('./views/AdminUsersView.vue') },
     {
       path: '/projects/:projectId/team',
       name: 'team',

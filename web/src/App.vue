@@ -21,6 +21,8 @@ const router = useRouter();
 const route = useRoute();
 const ready = ref(false);
 const account = ref<Account | null>(null);
+const sessionExpired = ref(false);
+const accountRoute = computed(() => route.name === 'account' || route.name === 'admin-users');
 const error = ref('');
 const busy = ref(false);
 const projects = ref<AccessibleProject[]>([]);
@@ -28,9 +30,11 @@ const adding = ref(false);
 const name = ref('');
 const description = ref('');
 const menu = ref(false);
+const lastProjectId = ref<string>();
 const active = computed(() =>
   projects.value.find((project) => project.id === route.params.projectId),
 );
+const navigationProject = computed(() => active.value || projects.value.find(project => project.id === lastProjectId.value) || projects.value[0]);
 provide(
   projectRoleKey,
   computed(() => active.value?.role),
@@ -80,14 +84,18 @@ function showError(cause: unknown) {
 }
 
 function expired() {
+  sessionExpired.value = Boolean(account.value);
   account.value = null;
   projects.value = [];
+  lastProjectId.value = undefined;
   menu.value = false;
   adding.value = false;
   name.value = '';
   description.value = '';
   error.value = '';
 }
+
+function sessionEnded() { expired(); sessionExpired.value = false; }
 
 async function refreshProjects(preferredId?: string) {
   const current = account.value;
@@ -115,6 +123,7 @@ async function refreshProjects(preferredId?: string) {
 async function signedIn(signedInAccount: Account) {
   error.value = '';
   account.value = signedInAccount;
+  sessionExpired.value = false;
   ready.value = false;
   if (route.name === 'join') {
     // The invitation has been consumed. Drop its fragment before loading project data.
@@ -130,8 +139,10 @@ async function logout() {
       return;
     await post('/auth/logout', {});
     expired();
+    sessionExpired.value = false;
   } catch (cause) {
-    if (account.value) showError(cause);
+    if (cause instanceof ApiError && cause.status === 401) { expired(); sessionExpired.value = false; }
+    else if (account.value) showError(cause);
   }
 }
 
@@ -164,9 +175,18 @@ async function createProject() {
 watch(
   () => route.params.projectId,
   (projectId, previousId) => {
+    if (typeof projectId === 'string') lastProjectId.value = projectId;
     if (projectId && previousId && account.value) void refreshProjects();
   },
 );
+
+function accountUpdated(updated: Account) {
+  if (updated.id === account.value?.id) account.value = updated;
+}
+async function resetCompleted() {
+  try { account.value = await api<Account>('/auth/me'); }
+  catch (cause) { if (!(cause instanceof ApiError && cause.status === 401)) showError(cause); }
+}
 
 function reloadStartup() {
   window.location.reload();
@@ -181,10 +201,10 @@ async function initialize() {
     showError(cause);
     return;
   }
-  if (route.name !== 'join') {
+  if (route.name !== 'password-reset') {
     try {
       account.value = await api<Account>('/auth/me');
-      if (!(await refreshProjects())) {
+      if (route.name !== 'join' && !(await refreshProjects())) {
         if (!account.value) ready.value = true;
         return;
       }
@@ -199,21 +219,23 @@ async function initialize() {
 }
 onMounted(() => {
   window.addEventListener('session-expired', expired);
+  window.addEventListener('session-ended', sessionEnded);
   navigationMedia.addEventListener('change', resizeNavigation);
   void initialize();
 });
 onUnmounted(() => {
   window.removeEventListener('session-expired', expired);
+  window.removeEventListener('session-ended', sessionEnded);
   navigationMedia.removeEventListener('change', resizeNavigation);
 });
 </script>
 
 <template>
   <StartupScreen v-if="!ready" :error="error" @retry="reloadStartup" />
-  <RouterView v-else-if="route.name === 'join'" v-slot="{ Component }">
-    <component :is="Component" @authenticated="signedIn" />
+  <RouterView v-else-if="route.name === 'join' || route.name === 'password-reset'" v-slot="{ Component }">
+    <component :is="Component" :current-account="account" @authenticated="signedIn" @reset-complete="resetCompleted" />
   </RouterView>
-  <AuthView v-else-if="!account" @authenticated="signedIn" />
+  <AuthView v-else-if="!account" :expired="sessionExpired" @authenticated="signedIn" />
   <div v-else class="app-shell" :class="{ 'is-compact': compact && !mobile }">
     <DialogRoot v-if="mobile" :open="menu" @update:open="menu = $event">
       <DialogTrigger as-child
@@ -227,9 +249,10 @@ onUnmounted(() => {
           ><DialogTitle class="visually-hidden">项目导航</DialogTitle>
           <WorkspaceSidebar
             :projects="projects"
-            :active-id="active?.id"
+            :active-id="navigationProject?.id"
             :route-name="String(route.name || '')"
             :display-name="account.display_name"
+            :username="account.username" :is-admin="account.is_admin"
             mobile
             @close="menu = false"
             @navigate="navigate"
@@ -242,9 +265,10 @@ onUnmounted(() => {
     <aside v-else id="workspace-sidebar" class="sidebar">
       <WorkspaceSidebar
         :projects="projects"
-        :active-id="active?.id"
+        :active-id="navigationProject?.id"
         :route-name="String(route.name || '')"
         :display-name="account.display_name"
+            :username="account.username" :is-admin="account.is_admin"
         :compact="compact"
         @navigate="navigate"
         @switch-project="switchProject"
@@ -273,13 +297,13 @@ onUnmounted(() => {
           :to="`/projects/${active.id}/settings`"
           title="项目设置"
           >{{ active.name }}</RouterLink
-        ><span v-else>项目空间</span>
+        ><span v-else>{{ route.name === 'account' ? '账号设置' : route.name === 'admin-users' ? '账号管理' : '项目空间' }}</span>
         <span v-if="active" class="quiet-tag">{{
           roleLabels[active.role]
         }}</span>
       </header>
       <section
-        v-if="adding || !projects.length"
+        v-if="adding || (!projects.length && !accountRoute)"
         class="page project-onboarding"
       >
         <header class="page-heading">
@@ -315,9 +339,9 @@ onUnmounted(() => {
           </div>
         </form>
       </section>
-      <div v-show="!adding && projects.length">
+      <div v-show="!adding && (projects.length || accountRoute)">
         <p v-if="error" class="page error" role="alert">{{ error }}</p>
-        <RouterView v-if="active" :key="active.id" v-slot="{ Component }">
+        <RouterView v-if="active || accountRoute" :key="active?.id || 'account'" v-slot="{ Component }">
           <component
             v-if="route.name === 'team'"
             :is="Component"
@@ -327,6 +351,7 @@ onUnmounted(() => {
             v-else
             :is="Component"
             @project-updated="refreshProjects"
+            @account-updated="accountUpdated"
           />
         </RouterView>
         <section v-else class="page">

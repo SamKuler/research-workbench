@@ -12,15 +12,25 @@ import {
   Wallet,
   Plus,
   LogOut,
+  UserRound,
+  ShieldCheck,
+  KeyRound,
+  ChevronUp,
+  Code,
+  Download,
+  FileBadge,
   X,
 } from 'lucide-vue-next';
 import AppSelect from './ui/AppSelect.vue';
+import { DropdownMenuRoot, DropdownMenuTrigger, DropdownMenuPortal, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from 'reka-ui';
 import type { AccessibleProject } from '../lib/access';
 defineProps<{
   projects: AccessibleProject[];
   activeId?: string;
   routeName: string;
   displayName: string;
+  username: string;
+  isAdmin: boolean;
   compact?: boolean;
   mobile?: boolean;
 }>();
@@ -90,18 +100,29 @@ const nav = [
     >
       <Plus :size="17" /><span v-if="!compact">新建项目</span>
     </button>
-    <div class="sidebar-foot">
-      <div v-if="!compact" class="account-links">
-        <span>{{ displayName }}</span
-        ><a href="/downloads/research-workbench-skill.zip" download
-          >Agent Skill</a
-        ><a href="https://github.com/SamKuler/research-workbench" target="_blank" rel="noopener noreferrer">源码</a
-        ><a href="https://github.com/SamKuler/research-workbench/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">许可</a
-        ><a href="/source/workbench-source.tar.gz" download>部署版本源码</a>
-      </div>
-      <button class="icon-button" aria-label="退出登录" @click="emit('logout')">
-        <LogOut :size="17" />
-      </button>
+    <div class="sidebar-foot account-footer">
+      <DropdownMenuRoot>
+        <DropdownMenuTrigger class="account-trigger" :class="{ compact }" :aria-label="`账号菜单：${displayName}`">
+          <UserRound :size="19" />
+          <span v-if="!compact" class="account-identity"><strong>{{ displayName }}</strong><small>@{{ username }}</small></span>
+          <ChevronUp v-if="!compact" :size="15" />
+        </DropdownMenuTrigger>
+        <DropdownMenuPortal>
+          <DropdownMenuContent class="account-menu" side="top" align="start" :side-offset="8" :collision-padding="8" :aria-label="`账号：${displayName}`">
+            <div class="account-menu-heading"><strong>{{ displayName }}</strong><span>@{{ username }}</span></div>
+            <DropdownMenuItem as-child><RouterLink to="/account" @click="emit('navigate')"><UserRound :size="16" />账号设置</RouterLink></DropdownMenuItem>
+            <DropdownMenuItem as-child><RouterLink to="/account#security" @click="emit('navigate')"><KeyRound :size="16" />密码与登录设备</RouterLink></DropdownMenuItem>
+            <DropdownMenuItem v-if="isAdmin" as-child><RouterLink to="/admin/users" @click="emit('navigate')"><ShieldCheck :size="16" />账号管理</RouterLink></DropdownMenuItem>
+            <DropdownMenuSeparator class="account-menu-separator" />
+            <DropdownMenuItem as-child><a href="/downloads/research-workbench-skill.zip" download><Download :size="16" />Agent Skill</a></DropdownMenuItem>
+            <DropdownMenuItem as-child><a href="https://github.com/SamKuler/research-workbench" target="_blank" rel="noopener noreferrer"><Code :size="16" />源码</a></DropdownMenuItem>
+            <DropdownMenuItem as-child><a href="https://github.com/SamKuler/research-workbench/blob/main/LICENSE" target="_blank" rel="noopener noreferrer"><FileBadge :size="16" />许可</a></DropdownMenuItem>
+            <DropdownMenuItem as-child><a href="/source/workbench-source.tar.gz" download><Download :size="16" />部署版本源码</a></DropdownMenuItem>
+            <DropdownMenuSeparator class="account-menu-separator" />
+            <DropdownMenuItem class="account-logout" @select="emit('logout')"><LogOut :size="16" />退出登录</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenuPortal>
+      </DropdownMenuRoot>
     </div>
   </div>
 </template>
@@ -115,10 +136,20 @@ const nav = [
 .brand button {
   margin-left: auto;
 }
-.account-links {
-  display: grid;
-  gap: 0.25rem;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
+.account-footer { padding: 10px 0 0; }
+.account-trigger { display: flex; width: 100%; min-width: 0; align-items: center; gap: 10px; border: 0; padding: 10px 8px; text-align: left; background: transparent; }
+.account-trigger:hover, .account-trigger[data-state='open'] { background: var(--border); }
+.account-trigger > svg { flex-shrink: 0; }
+.account-trigger.compact { justify-content: center; }
+.account-identity { display: grid; flex: 1; min-width: 0; gap: 2px; }
+.account-identity strong { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-identity small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.account-menu { z-index: 220; min-width: 230px; max-width: calc(100vw - 16px); padding: 5px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 22px rgb(20 28 36 / 10%); }
+.account-menu-heading { display: grid; gap: 3px; padding: 8px 10px 12px; border-bottom: 1px solid var(--border); margin-bottom: 4px; overflow-wrap: anywhere; }
+.account-menu-heading strong { font-size: 14px; font-weight: 600; }
+.account-menu-heading span { font-size: 12px; color: var(--muted); }
+.account-menu :deep([role='menuitem']) { display: flex; align-items: center; gap: 10px; padding: 9px 10px; min-height: 36px; border-radius: 3px; font-size: 13px; text-decoration: none; color: var(--ink); cursor: pointer; outline: none; }
+.account-menu :deep([role='menuitem'][data-highlighted]) { background: #edf2f5; }
+.account-menu-separator { height: 1px; background: var(--border); margin: 4px 5px; }
+@media (max-width: 850px) { .account-menu :deep([role='menuitem']) { min-height: 44px; } }
 </style>

@@ -29,7 +29,7 @@ class Actor:
     def public(self):
         if self.token:
             return {"ok": True, "limited": True, "permissions": self.token["permissions"]}
-        fields = ("id", "username", "display_name", "is_admin")
+        fields = ("id", "username", "display_name", "is_admin", "version", "last_login_at")
         return {"ok": True, **{key: self.user[key] for key in fields}}
 
     def run_owner_fields(self):

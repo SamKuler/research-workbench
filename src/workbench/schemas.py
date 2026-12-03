@@ -62,11 +62,25 @@ class Login(Input):
         raise ValueError("Supply either a token or a username and password")
 
 
-class AcceptInvite(Input):
+class InvitePreview(Input):
     invite_token: Secret
-    username: Username
-    display_name: Name
-    password: Password
+
+
+class AcceptInvite(InvitePreview):
+    mode: Literal["login", "register"] | None = None
+    username: Username | None = None
+    display_name: Name | None = None
+    password: Password | None = None
+
+    @model_validator(mode="after")
+    def credentials(self):
+        if self.username is not None and self.password is not None:
+            return self
+        if all(value is None for value in (
+            self.mode, self.username, self.password, self.display_name,
+        )):
+            return self
+        raise ValueError("Supply a username and password or use the current session")
 
 
 Role = Literal["owner", "editor", "runner", "viewer"]
