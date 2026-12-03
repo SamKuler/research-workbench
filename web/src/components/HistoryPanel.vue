@@ -53,7 +53,7 @@ const HistoricalResult = ExperimentResult.extend({
         return () => h(NodeViewWrapper, { class: 'document-result', contenteditable: false }, () =>
           nodeProps.node.attrs.revision == null
             ? h('p', { class: 'history-live-reference' }, '实时结果引用 · 此版本保留实时关联，结果随实验更新。')
-            : h(ResultCard, { resultId: nodeProps.node.attrs.resultId, revision: nodeProps.node.attrs.revision, allowVersionSelection: false }),
+            : h(ResultCard, { resultId: nodeProps.node.attrs.resultId, revision: nodeProps.node.attrs.revision, allowVersionSelection: false, embedded: true }),
         );
       },
     }));

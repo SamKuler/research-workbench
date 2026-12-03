@@ -1,20 +1,33 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import MarkdownIt from 'markdown-it';
-import { ArrowDown, ArrowUp, ArrowUpDown, Download } from 'lucide-vue-next';
+import { ArrowDown, ArrowUp, Download, Search } from 'lucide-vue-next';
 import type { Result } from '../lib/types';
-import { directionLabels, formatValue, resultMetrics, type TablePayload, type ChartPayload, type TextPayload, type AttachmentPayload } from '../lib/resultTypes';
+import { metricNames } from '../lib/api';
+import { directionLabels, formatValue, resultMetrics, type TablePayload, type ChartPayload, type TextPayload, type AttachmentPayload, type ResultMetric } from '../lib/resultTypes';
+import { displayResultValue, formatJsonText } from '../lib/resultPresentation';
 import ResultChart from './ResultChart.vue';
-const props = defineProps<{ result: Result; compact?: boolean }>();
+const props = defineProps<{ result: Result; embedded?: boolean }>();
 const kind = computed(() => props.result.kind || 'classification');
 const table = computed(() => props.result.payload as TablePayload);
 const chart = computed(() => props.result.payload as ChartPayload);
 const text = computed(() => props.result.payload as TextPayload);
 const attachment = computed(() => props.result.payload as AttachmentPayload);
-const metricEntries = computed(() => resultMetrics(props.result));
-const sampleTotal = computed(() => props.result.counts.total || props.result.counts.records || 0);
+const costs = new Set(['cost_usd', 'cost_cny', 'total_cost_usd']);
+const metricEntries = computed<ResultMetric[]>(() => kind.value === 'metrics' ? resultMetrics(props.result) : Object.entries(props.result.metrics)
+  .filter(([key]) => !costs.has(key))
+  .map(([key, value]) => ({ key, label: metricNames[key] || key, unit: '', value, display: displayResultValue(value), direction: 'none' })));
+const visibleMetrics = computed(() => kind.value === 'classification' ? metricEntries.value.filter(metric => metric.value !== null) : metricEntries.value);
+const unavailableMetrics = computed(() => kind.value === 'classification' ? metricEntries.value.filter(metric => metric.value === null) : []);
+const costMetrics = computed(() => kind.value === 'classification' ? resultMetrics(props.result).filter(metric => costs.has(metric.key)) : []);
+const hasReportedCost = computed(() => costMetrics.value.some(metric => metric.value !== null || metric.display === '待折算'));
+const hasDirection = computed(() => visibleMetrics.value.some(metric => metric.direction !== 'none'));
+const hasClassificationChart = computed(() => (props.result.counts.labeled ?? 0) > 0 || props.result.metrics.auroc != null);
+const showClassificationChart = ref(false);
+const sampleTotal = computed(() => props.result.counts.total ?? props.result.counts.records ?? 0);
+const expanded = ref(false), searchOpen = ref(false), rawJson = ref(false);
 const query = ref(''), sortKey = ref(''), descending = ref(false), page = ref(0);
-const pageSize = computed(() => props.compact ? 10 : 50);
+const pageSize = computed(() => props.embedded && !expanded.value ? 8 : 50);
 const filtered = computed(() => {
   if (kind.value !== 'table') return [];
   const needle = query.value.trim().toLocaleLowerCase();
@@ -32,13 +45,14 @@ const filtered = computed(() => {
 const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize.value)));
 const visibleRows = computed(() => filtered.value.slice(page.value * pageSize.value, (page.value + 1) * pageSize.value));
 watch([query, sortKey, descending, pageSize], () => page.value = 0);
-watch(() => props.result.id, () => { query.value = ''; sortKey.value = ''; page.value = 0; });
+watch(() => props.result.id, () => { query.value = ''; sortKey.value = ''; page.value = 0; expanded.value = false; searchOpen.value = false; rawJson.value = false; showClassificationChart.value = false; });
 watch(pages, value => page.value = Math.min(page.value, value - 1));
 function sort(key: string) { if (sortKey.value === key) descending.value = !descending.value; else { sortKey.value = key; descending.value = false; } }
 const markdown = new MarkdownIt({ html: false, linkify: false });
 markdown.disable('image');
 const renderedText = computed(() => markdown.render(text.value.text || ''));
-const previewText = computed(() => (text.value.text || '').slice(0, 600));
+const formattedJson = computed(() => kind.value === 'text' && text.value.format !== 'markdown' ? formatJsonText(text.value.text || '') : null);
+const longText = computed(() => kind.value === 'text' && ((text.value.text || '').length > (props.embedded ? 800 : 4000) || (text.value.text || '').split('\n').length > (props.embedded ? 16 : 50)));
 const artifactUrl = computed(() => {
   const raw = attachment.value.artifact?.url;
   if (!raw) return '';
@@ -48,41 +62,43 @@ const downloadUrl = computed(() => { if (!artifactUrl.value) return ''; const ur
 const imageAllowed = computed(() => ['image/png', 'image/jpeg'].includes(attachment.value.artifact?.mime || ''));
 </script>
 <template>
-  <div class="result-content">
+  <div class="result-content" :class="{ embedded }">
     <template v-if="kind === 'classification' || kind === 'metrics'">
-      <img v-if="kind === 'classification' && !compact" class="result-chart" :src="`/api/results/${result.id}/chart.svg?revision=${result.revision}`" :alt="`${result.title}的评估图表`" />
-      <dl class="result-metrics">
-        <div v-for="metric in metricEntries" :key="metric.key">
-          <dt>{{ metric.label }}<span v-if="metric.unit">（{{ metric.unit }}）</span></dt>
-          <dd>{{ metric.display }}</dd>
-          <small v-if="kind === 'metrics' && metric.direction !== 'none'">{{ directionLabels[metric.direction] }}</small>
+      <div v-if="visibleMetrics.length" class="metric-scroll" tabindex="0" aria-label="完整指标数据，可横向滚动"><table class="metric-table">
+        <thead><tr><th scope="col">指标</th><th scope="col" class="numeric">数值</th><th scope="col">单位</th><th v-if="hasDirection" scope="col">优化方向</th></tr></thead>
+        <tbody><tr v-for="metric in visibleMetrics" :key="metric.key"><th scope="row" :title="metric.key">{{ metric.label }}</th><td class="numeric" :aria-label="metric.value === null ? '空值' : undefined">{{ displayResultValue(metric.value) }}</td><td class="metric-unit">{{ metric.unit || '—' }}</td><td v-if="hasDirection" class="metric-direction">{{ directionLabels[metric.direction] }}</td></tr></tbody>
+      </table></div>
+      <p v-else class="muted">暂无指标数据</p>
+      <template v-if="kind === 'classification'">
+        <div class="sample-counts muted">
+          <span>已上报记录 {{ result.counts.records ?? 0 }}</span>
+          <span v-if="result.counts.labeled != null">标签与预测齐全 {{ result.counts.labeled }} / {{ sampleTotal }}</span>
+          <span v-if="result.counts.scored_samples != null">原生评分 {{ result.counts.scored_samples }} / {{ sampleTotal }}</span>
         </div>
-      </dl>
-      <p v-if="!metricEntries.length" class="muted">暂无指标数据</p>
-      <div v-if="kind === 'classification'" class="sample-counts muted">
-        <span v-if="result.counts.labeled">标签与预测齐全 {{ result.counts.labeled }} / {{ sampleTotal }}</span>
-        <span v-if="result.counts.scored_samples">原生评分 {{ result.counts.scored_samples }} / {{ sampleTotal }}</span>
-        <span v-if="!result.counts.labeled && !result.counts.scored_samples">已上报记录 {{ result.counts.records || 0 }}</span>
-      </div>
+        <details v-if="unavailableMetrics.length" class="secondary-details"><summary>未计算指标（{{ unavailableMetrics.length }}）</summary><dl class="missing-metrics"><div v-for="metric in unavailableMetrics" :key="metric.key"><dt>{{ metric.label }}</dt><dd>— <span class="muted">空值</span></dd></div></dl></details>
+        <details v-if="hasClassificationChart" class="secondary-details" @toggle="showClassificationChart = ($event.target as HTMLDetailsElement).open"><summary>查看评估图表</summary><img v-if="showClassificationChart" class="result-chart" :src="`/api/results/${result.id}/chart.svg?revision=${result.revision}`" :alt="`${result.title}的评估图表`" /></details>
+        <details class="secondary-details result-costs"><summary>费用<span v-if="!hasReportedCost" class="muted"> · 未上报</span></summary><dl><div v-for="metric in costMetrics" :key="metric.key"><dt>{{ metric.label }} <span class="muted">{{ metric.unit }}</span></dt><dd>{{ metric.value === null ? metric.display : displayResultValue(metric.value) }}</dd></div></dl></details>
+      </template>
     </template>
     <template v-else-if="kind === 'table'">
-      <div class="table-tools"><input v-model="query" type="search" aria-label="搜索表格内容" placeholder="搜索表格内容" /><span>{{ filtered.length }} / {{ table.rows.length }} 行 · {{ table.columns.length }} 列</span></div>
+      <div class="table-tools"><span>{{ query ? `${filtered.length} / ` : '' }}{{ table.rows.length }} 行 · {{ table.columns.length }} 列</span><button v-if="!searchOpen && table.rows.length <= 50" type="button" class="quiet-button" @click="searchOpen = true"><Search :size="14" />搜索</button><input v-if="searchOpen || table.rows.length > 50" v-model="query" type="search" aria-label="搜索表格内容" placeholder="搜索表格内容" /></div>
       <div class="table-scroll" tabindex="0" aria-label="结果数据表，可横向滚动">
-        <table><thead><tr><th v-for="column in table.columns" :key="column.key" :aria-sort="sortKey === column.key ? descending ? 'descending' : 'ascending' : 'none'"><button type="button" @click="sort(column.key)">{{ column.label || column.key }}<ArrowUpDown v-if="sortKey !== column.key" :size="13" /><ArrowDown v-else-if="descending" :size="13" /><ArrowUp v-else :size="13" /></button></th></tr></thead>
-          <tbody><tr v-for="(row, index) in visibleRows" :key="index"><td v-for="column in table.columns" :key="column.key" :class="{ numeric: column.type === 'number' }">{{ formatValue(row[column.key]) }}</td></tr></tbody>
+        <table class="data-table"><thead><tr><th v-for="column in table.columns" :key="column.key" scope="col" :class="{ numeric: column.type === 'number' }" :aria-sort="sortKey === column.key ? descending ? 'descending' : 'ascending' : 'none'"><button type="button" :aria-label="`${column.label || column.key}，点击${sortKey === column.key && !descending ? '降序' : '升序'}排列`" @click="sort(column.key)"><span>{{ column.label || column.key }}</span><ArrowDown v-if="sortKey === column.key && descending" :size="13" /><ArrowUp v-else-if="sortKey === column.key" :size="13" /></button></th></tr></thead>
+          <tbody><tr v-for="(row, index) in visibleRows" :key="index"><td v-for="column in table.columns" :key="column.key" :class="{ numeric: column.type === 'number' }" :aria-label="row[column.key] === null ? '空值' : undefined">{{ displayResultValue(row[column.key]) }}</td></tr></tbody>
         </table>
       </div>
       <p v-if="!filtered.length" class="muted">{{ query ? '没有匹配的数据' : '暂无行数据' }}</p>
-      <div class="table-pagination"><button type="button" :disabled="page === 0" @click="page--">上一页</button><span aria-live="polite">{{ page + 1 }} / {{ pages }} 页</span><button type="button" :disabled="page + 1 >= pages" @click="page++">下一页</button></div>
+      <div v-if="pages > 1 || (embedded && table.rows.length > 8)" class="table-pagination"><button v-if="embedded && table.rows.length > 8" type="button" class="quiet-button expand-table" :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? '收起表格' : '展开表格' }}</button><template v-if="pages > 1"><button type="button" :disabled="page === 0" @click="page--">上一页</button><span aria-live="polite">{{ page + 1 }} / {{ pages }} 页</span><button type="button" :disabled="page + 1 >= pages" @click="page++">下一页</button></template></div>
     </template>
-    <template v-else-if="kind === 'chart'">
-      <img v-if="compact" class="result-chart" :src="`/api/results/${result.id}/chart.svg?revision=${result.revision}`" :alt="`${result.title}的图表快照`" />
-      <ResultChart v-else :payload="chart" :title="result.title" />
-    </template>
+    <ResultChart v-else-if="kind === 'chart'" :key="result.id" :payload="chart" :title="result.title" :embedded="embedded" />
     <template v-else-if="kind === 'text'">
-      <div v-if="text.format === 'markdown' && !compact" class="result-markdown" v-html="renderedText" />
-      <p v-else class="result-plain">{{ compact ? previewText : text.text }}</p>
-      <small v-if="compact && text.text.length > 600" class="muted">显示前 600 字 · 下载 JSON 查看全文</small>
+      <div v-if="formattedJson !== null" class="text-tools"><span class="muted">JSON</span><button type="button" class="quiet-button" :aria-pressed="rawJson" @click="rawJson = !rawJson">{{ rawJson ? '格式化' : '查看原文' }}</button></div>
+      <div class="text-body" :class="{ 'text-collapsed': longText && !expanded }" :tabindex="longText && !expanded ? 0 : undefined" :aria-label="longText && !expanded ? '文本预览，可滚动或展开全文' : undefined">
+        <div v-if="text.format === 'markdown'" class="result-markdown" v-html="renderedText" />
+        <pre v-else-if="formattedJson !== null" class="result-json">{{ rawJson ? text.text : formattedJson }}</pre>
+        <p v-else class="result-plain">{{ text.text }}</p>
+      </div>
+      <button v-if="longText" type="button" class="quiet-button text-expand" :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? '收起全文' : `展开全文（${text.text.length} 字符）` }}</button>
     </template>
     <figure v-else-if="kind === 'image' || kind === 'file'" class="attachment">
       <img v-if="kind === 'image' && artifactUrl && imageAllowed" :src="artifactUrl" :alt="attachment.caption || attachment.artifact?.name || result.title" loading="lazy" />
@@ -93,30 +109,62 @@ const imageAllowed = computed(() => ['image/png', 'image/jpeg'].includes(attachm
   </div>
 </template>
 <style scoped>
-.sample-counts { display: flex; flex-wrap: wrap; gap: var(--control-gap); margin-top: var(--space-4); }
 .result-content { min-width: 0; margin-block: var(--space-4); }
-.result-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: var(--space-4); margin: 0; }
-.result-metrics dt, .result-metrics small, .muted, .table-tools span { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.result-metrics dd { margin: var(--space-1) 0; font-size: 20px; font-variant-numeric: tabular-nums; }
-.table-tools { display: flex; align-items: center; flex-wrap: wrap; gap: var(--control-gap); margin-bottom: var(--space-3); }
-.table-tools input { min-width: 0; flex: 1; width: 180px; }
-.table-scroll { max-width: 100%; overflow: auto; max-height: 540px; border-block: 1px solid var(--border); }
-table { border-collapse: collapse; width: 100%; font-size: 12px; }
-th, td { text-align: left; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); max-width: 360px; min-width: 90px; overflow-wrap: anywhere; }
-th { position: sticky; top: 0; background: var(--canvas); z-index: 1; }
-th button { display: inline-flex; gap: var(--space-1); align-items: center; border: 0; padding: 0; background: transparent; text-align: left; min-height: 30px; }
+.muted, .table-tools > span { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+th { font-weight: 500; }
+thead th { color: var(--muted); font-size: 12px; }
+.metric-scroll { max-width: 100%; overflow-x: auto; }
+.metric-table { table-layout: auto; }
+.metric-table th:first-child { width: 36%; min-width: 120px; padding-left: 0; }
+.metric-table th.numeric { width: 32%; }
+.metric-table tbody th { background: transparent; color: inherit; font-weight: 400; }
+.metric-table tbody tr:last-child th { border-bottom: 0; }
+.metric-table td:last-child, .metric-table th:last-child { padding-right: 0; }
+.metric-table .metric-unit, .metric-direction { color: var(--muted); font-size: 12px; }
+.metric-unit { min-width: 64px; }
+.metric-direction { min-width: 80px; }
+.numeric { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sample-counts { display: flex; flex-wrap: wrap; gap: var(--control-gap); margin-top: var(--space-4); }
+.secondary-details { margin-top: var(--space-3); font-size: 12px; }
+.secondary-details summary { color: var(--muted); cursor: pointer; padding-block: var(--space-2); }
+.secondary-details dl { margin: var(--space-2) 0; }
+.secondary-details dl > div { display: flex; gap: var(--space-4); justify-content: space-between; padding-block: var(--space-1); }
+.secondary-details dd { margin: 0; font-variant-numeric: tabular-nums; }
+.result-costs { border-top: 1px solid var(--border); }
+.result-chart { display: block; max-width: 100%; height: auto; }
+.table-tools, .text-tools { display: flex; align-items: center; flex-wrap: wrap; gap: var(--control-gap); margin-bottom: var(--space-3); }
+.table-tools input { min-width: 0; width: min(100%, 260px); }
+.quiet-button { display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-2); min-height: 32px; border: 0; background: transparent; color: var(--accent); font-size: 12px; }
+.quiet-button:hover { background: var(--canvas); }
+.table-scroll { max-width: 100%; overflow: auto; max-height: 640px; border-block: 1px solid var(--border); }
+.embedded .table-scroll { max-height: 440px; }
+.data-table th, .data-table td { min-width: 100px; max-width: 360px; }
+.data-table td:not(.numeric) { white-space: pre-wrap; }
+.data-table th { position: sticky; top: 0; background: var(--canvas); z-index: 1; }
+th button { display: flex; width: 100%; gap: var(--space-1); align-items: center; border: 0; padding: 0; background: transparent; text-align: inherit; min-height: 32px; font: inherit; color: inherit; }
+th.numeric button { justify-content: flex-end; }
+th button span { white-space: normal; overflow-wrap: anywhere; }
 th button svg { flex-shrink: 0; }
-.numeric { text-align: right; font-variant-numeric: tabular-nums; }
-.table-pagination { display: flex; align-items: center; justify-content: flex-end; gap: var(--control-gap); margin-top: var(--space-3); font-size: 12px; }
-.result-plain { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
+.table-pagination { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: var(--control-gap); margin-top: var(--space-3); font-size: 12px; }
+.expand-table { margin-right: auto; }
+.text-body { min-width: 0; }
+.text-collapsed { max-height: 560px; overflow: auto; }
+.embedded .text-collapsed { max-height: 300px; }
+.text-expand { margin-top: var(--space-3); }
+.result-plain { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; margin: 0; }
+.result-json { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; margin: 0; padding: var(--space-3); background: var(--canvas); font-size: 12px; }
 .result-markdown { overflow-wrap: anywhere; line-height: 1.7; }
+.result-markdown :deep(> :first-child) { margin-top: 0; }
 .result-markdown :deep(pre) { overflow-x: auto; padding: var(--space-3); background: var(--canvas); }
 .result-markdown :deep(table) { display: block; overflow-x: auto; }
 .result-markdown :deep(th), .result-markdown :deep(td) { padding: var(--space-2); border: 1px solid var(--border); }
 .result-markdown :deep(blockquote) { margin-inline: 0; padding-left: var(--space-4); border-left: 1px solid var(--border); color: var(--muted); }
 .attachment { margin: 0; display: flex; flex-direction: column; gap: var(--space-3); }
 .attachment img { max-width: 100%; max-height: 480px; object-fit: contain; align-self: start; }
-.attachment a { display: flex; gap: var(--space-2); align-items: center; overflow-wrap: anywhere; }
+.attachment a { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; overflow-wrap: anywhere; }
 .attachment a svg { flex-shrink: 0; }
 .attachment small { color: var(--muted); }
+@media (max-width: 580px) { .metric-table th:first-child { width: 30%; } .metric-table th.numeric { width: 38%; } .metric-table th, .metric-table td { padding-inline: var(--space-1); font-size: 12px; } }
 </style>

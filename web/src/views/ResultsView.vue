@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, watch, onBeforeUnmount, inject, computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ChartNoAxesCombined, Plus, Search, Download, X, GitCompareArrows, RefreshCw } from 'lucide-vue-next';
-import { DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription, DialogClose } from 'reka-ui';
+import { ChartNoAxesCombined, Plus, Search, Download, X, GitCompareArrows, RefreshCw, ArrowLeft, Ellipsis, Pencil, ChartColumn, RotateCw } from 'lucide-vue-next';
+import { DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription, DialogClose, DropdownMenuRoot, DropdownMenuTrigger, DropdownMenuPortal, DropdownMenuContent, DropdownMenuItem } from 'reka-ui';
 import { api, date, statusNames } from '../lib/api';
 import { projectRoleKey, canRun } from '../lib/access';
 import type { Result, Artifact, Run } from '../lib/types';
@@ -17,7 +17,7 @@ const route = useRoute(), router = useRouter(), detailError = ref('');
 const results = ref<Result[]>([]), artifacts = ref<Artifact[]>([]), runs = ref<Run[]>([]), error = ref(''), contextError = ref(''), loading = ref(true), contextLoading = ref(false), loaded = ref(false);
 const search = ref(''), appliedSearch = ref(''), kind = ref(''), runId = ref(''), page = ref(0), hasNext = ref(false), selected = ref<string[]>([]), comparing = ref(false), notice = ref('');
 const composer = ref<{ resultId?: string }>(), aggregate = ref<{ resultId: string; revision: number; outputResultId?: string }>(), detail = ref<{ resultId: string; revision?: number }>(), detailResult = ref<Result>();
-const pageSize = 20;
+const pageSize = 20, detailReload = ref(0);
 const role = inject(projectRoleKey), canManage = computed(() => canRun(role?.value));
 const kinds = [{ value: '', label: '全部类型' }, { value: 'classification', label: '评估汇总' }, { value: 'metrics', label: '指标' }, { value: 'table', label: '数据表' }, { value: 'chart', label: '图表' }, { value: 'text', label: '文本' }, { value: 'image', label: '图片' }, { value: 'file', label: '文件' }];
 const runOptions = computed(() => [{ value: '', label: '全部运行' }, ...runs.value.map(run => ({ value: run.id, label: run.name }))]);
@@ -55,16 +55,21 @@ async function loadContext() {
   } catch (reason) { if (request === contextGeneration) contextError.value = reason instanceof Error ? reason.message : '读取运行和附件失败'; }
   finally { if (request === contextGeneration) contextLoading.value = false; }
 }
-function filter(value: string, field: 'kind' | 'run') { page.value = 0; if (field === 'kind') kind.value = value; else runId.value = value; }
+function updateListQuery(values: Record<string, string | undefined>) {
+  void router.replace({ query: { ...route.query, ...values } });
+}
+function filter(value: string, field: 'kind' | 'run') { updateListQuery({ [field]: value || undefined, page: undefined }); }
 function toggleSelection(id: string, checked: boolean) { if (checked && selected.value.length < 6) selected.value = [...selected.value, id]; else if (!checked) selected.value = selected.value.filter(value => value !== id); }
-function openDetail(resultId: string, revision?: number) {
-  detailError.value = ''; detailResult.value = undefined; detail.value = { resultId, revision };
-  if (props.itemId) void router.replace({ path: `/projects/${props.projectId}/results/${resultId}`, query: revision ? { revision: String(revision) } : {} });
+function detailLocation(resultId: string, revision?: number) {
+  return { path: `/projects/${props.projectId}/results/${resultId}`, query: { ...route.query, revision: revision ? String(revision) : undefined } };
 }
+function openDetail(resultId: string, revision?: number) { void router.push(detailLocation(resultId, revision)); }
 function closeDetail() {
-  detail.value = undefined; detailResult.value = undefined; detailError.value = '';
-  if (props.itemId) void router.replace(`/projects/${props.projectId}/results`);
+  const location = { path: `/projects/${props.projectId}/results`, query: { ...route.query, revision: undefined } };
+  if (window.history.state?.back === router.resolve(location).fullPath) router.back();
+  else void router.push(location);
 }
+function clearFilters() { updateListQuery({ search: undefined, kind: undefined, run: undefined, page: undefined }); }
 function openRouteDetail() {
   detailError.value = ''; detailResult.value = undefined;
   if (!props.itemId) { detail.value = undefined; return; }
@@ -79,16 +84,28 @@ function openRouteDetail() {
 }
 function saved(result: Result) {
   notice.value = `已保存“${result.title}” v${result.revision}`;
-  composer.value = undefined; aggregate.value = undefined;
+  composer.value = undefined; aggregate.value = undefined; detailReload.value++;
   void loadResults(); void loadContext(); openDetail(result.id);
 }
-function editResult(result: Result) { closeDetail(); composer.value = { resultId: result.id }; }
-function recalculate(result: Result) { closeDetail(); aggregate.value = { resultId: result.id, revision: result.revision, outputResultId: result.id }; }
-function aggregateResult(result: Result) { closeDetail(); aggregate.value = { resultId: result.id, revision: result.revision }; }
-watch(search, value => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { page.value = 0; appliedSearch.value = value; }, 300); });
+function editResult(result: Result) { composer.value = { resultId: result.id }; }
+function recalculate(result: Result) { aggregate.value = { resultId: result.id, revision: result.revision, outputResultId: result.id }; }
+function aggregateResult(result: Result) { aggregate.value = { resultId: result.id, revision: result.revision }; }
+watch(search, value => {
+  clearTimeout(searchTimer);
+  if (value === appliedSearch.value) return;
+  searchTimer = setTimeout(() => updateListQuery({ search: value || undefined, page: undefined }), 300);
+});
 watch(() => props.projectId, () => {
   clearTimeout(searchTimer); search.value = ''; appliedSearch.value = ''; kind.value = ''; runId.value = ''; page.value = 0; results.value = []; runs.value = []; artifacts.value = []; loaded.value = false; selected.value = []; composer.value = undefined; aggregate.value = undefined; detail.value = undefined; detailResult.value = undefined; detailError.value = ''; comparing.value = false; notice.value = '';
   void loadContext();
+}, { immediate: true });
+watch(() => [props.projectId, route.query.search, route.query.kind, route.query.run, route.query.page], () => {
+  clearTimeout(searchTimer);
+  search.value = appliedSearch.value = typeof route.query.search === 'string' ? route.query.search : '';
+  kind.value = typeof route.query.kind === 'string' ? route.query.kind : '';
+  runId.value = typeof route.query.run === 'string' ? route.query.run : '';
+  const routePage = typeof route.query.page === 'string' && /^[1-9]\d*$/.test(route.query.page) ? Number(route.query.page) : 1;
+  page.value = Number.isSafeInteger(routePage) ? routePage - 1 : 0;
 }, { immediate: true });
 watch(() => [props.projectId, props.itemId, route.query.revision], openRouteDetail, { immediate: true });
 watch(() => [props.projectId, appliedSearch.value, kind.value, runId.value, page.value], () => loadResults(), { immediate: true });
@@ -97,25 +114,109 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
 </script>
 <template>
   <section class="page results-page">
-    <header class="page-heading"><div><h1>结果与图表</h1></div><div class="heading-actions"><button aria-label="刷新结果" :disabled="loading" @click="loadResults(); loadContext()"><RefreshCw :size="16" /></button><button v-if="canManage" class="primary" :disabled="contextLoading || !runs.length" @click="composer = {}"><Plus :size="17" />添加结果</button></div></header>
     <p v-if="notice" role="status" class="save-notice">{{ notice }} <button class="text-button" @click="notice = ''" aria-label="关闭保存提示"><X :size="14" /></button></p>
+    <template v-if="detail">
+      <nav class="detail-navigation" aria-label="结果导航"><button class="text-button" @click="closeDetail"><ArrowLeft :size="16" />返回结果列表</button></nav>
+      <p v-if="detailError" class="error" role="alert">{{ detailError }}</p>
+      <ResultCard v-else :key="`${detail.resultId}:${detail.revision ?? 'latest'}:${detailReload}`" :result-id="detail.resultId" :project-id="projectId" :revision="detail.revision" @loaded="detailResult = $event" />
+      <p v-if="lineage" class="result-lineage">统计来源：<RouterLink :to="detailLocation(lineage.result_id!, lineage.revision)">来源数据表 v{{ lineage.revision }}</RouterLink></p>
+      <div v-if="detailResult && canManage" class="detail-actions" aria-label="结果管理">
+        <button v-if="isEditable(detailResult)" @click="editResult(detailResult)"><Pencil :size="14" />编辑最新版本</button>
+        <button v-if="detailResult.kind === 'table'" @click="aggregateResult(detailResult)"><ChartColumn :size="14" />基于 v{{ detailResult.revision }} 分组统计</button>
+        <button v-if="detailResult.kind === 'table' && lineage" @click="recalculate(detailResult)"><RotateCw :size="14" />重新计算</button>
+      </div>
+    </template>
+    <template v-else>
+    <header class="page-heading"><div><h1>结果与图表</h1></div><div class="heading-actions"><button aria-label="刷新结果" :disabled="loading" @click="loadResults(); loadContext()"><RefreshCw :size="16" /></button><button v-if="canManage" class="primary" :disabled="contextLoading || !runs.length" @click="composer = {}"><Plus :size="17" />添加结果</button></div></header>
     <p v-if="contextError" class="error" role="alert">运行与附件读取失败：{{ contextError }} <button @click="loadContext">重试</button></p>
     <div class="result-filters"><label class="search-field"><span>搜索结果</span><div><Search :size="16" aria-hidden="true" /><input v-model="search" type="search" placeholder="搜索标题或标识" /></div></label><label>类型<AppSelect :model-value="kind" :options="kinds" @update:model-value="filter($event, 'kind')" /></label><label>运行<AppSelect :model-value="runId" :options="runOptions" @update:model-value="filter($event, 'run')" /></label></div>
     <div v-if="selected.length" class="comparison-bar"><span>已选 {{ selected.length }} / 6 份结果</span><button :disabled="selected.length < 2" @click="comparing = true"><GitCompareArrows :size="16" />比较所选</button><button class="text-button" @click="selected = []">清空选择</button></div>
     <p v-if="error" class="error" role="alert">{{ loaded ? '更新失败，当前显示上次读取的结果。' : '' }}{{ error }} <button @click="loadResults(); loadContext()">重试</button></p>
     <PageLoading v-if="loading && !loaded" label="正在读取结果…" />
-    <div v-else-if="loaded && !results.length" class="empty"><ChartNoAxesCombined :size="36" /><h2>{{ appliedSearch || kind || runId ? '当前筛选下暂无结果' : '暂无实验结果' }}</h2><p v-if="!appliedSearch && !kind && !runId">通过 SDK 上报，或为已有运行添加结果。</p><button v-if="appliedSearch || kind || runId" @click="search = ''; appliedSearch = ''; kind = ''; runId = ''; page = 0">清除筛选</button><RouterLink v-else-if="!runs.length" class="button" :to="`/projects/${projectId}/runs`">查看实验接入</RouterLink><button v-else-if="canManage" class="primary" @click="composer = {}">添加结果</button></div>
-    <div v-else-if="loaded" class="result-list" :aria-busy="loading"><article v-for="result in results" :key="result.id" class="result-row"><input type="checkbox" :checked="selected.includes(result.id)" :disabled="selected.length >= 6 && !selected.includes(result.id)" :aria-label="`选择 ${result.title} 进行比较`" @change="toggleSelection(result.id, ($event.target as HTMLInputElement).checked)" /><div class="result-summary"><button class="result-title" @click="openDetail(result.id)">{{ result.title }}</button><div class="result-meta"><span class="kind-label">{{ kindName(result.kind) }}</span><span>v{{ result.revision }}</span><span>{{ statusNames[result.status] || result.status }}</span><RouterLink :to="`/projects/${projectId}/runs/${result.run_id}`">{{ runNames.get(result.run_id) || '来源运行' }}</RouterLink><span>{{ date(result.created_at) }}</span></div><span class="result-key">{{ result.key }}</span></div><div class="result-actions"><button @click="openDetail(result.id)">查看</button><button v-if="canManage && isEditable(result)" @click="editResult(result)">编辑最新版本</button><button v-if="canManage && result.kind === 'table'" @click="aggregateResult(result)">分组统计</button><button v-if="canManage && result.kind === 'table' && result.source_config.lineage" @click="recalculate(result)">重新计算</button><a class="download-result" :href="`/api/results/${result.id}/export?format=${result.kind === 'table' ? 'csv' : 'json'}&revision=${result.revision}`" :download="`${result.title}-v${result.revision}.${result.kind === 'table' ? 'csv' : 'json'}`" :aria-label="`下载 ${result.title} v${result.revision}`"><Download :size="16" /><span>{{ result.kind === 'table' ? 'CSV' : 'JSON' }}</span></a></div></article></div>
-    <nav v-if="loaded && (page > 0 || hasNext)" class="result-pagination" aria-label="结果分页"><span>第 {{ page + 1 }} 页 · 每页 {{ pageSize }} 份</span><button :disabled="page === 0 || loading" @click="page--">上一页</button><button :disabled="!hasNext || loading" @click="page++">下一页</button></nav>
+    <div v-else-if="loaded && !results.length" class="empty"><ChartNoAxesCombined :size="36" /><h2>{{ appliedSearch || kind || runId ? '当前筛选下暂无结果' : '暂无实验结果' }}</h2><p v-if="!appliedSearch && !kind && !runId">通过 SDK 上报，或为已有运行添加结果。</p><button v-if="appliedSearch || kind || runId" @click="clearFilters">清除筛选</button><RouterLink v-else-if="!runs.length" class="button" :to="`/projects/${projectId}/runs`">查看实验接入</RouterLink><button v-else-if="canManage" class="primary" @click="composer = {}">添加结果</button></div>
+    <div v-else-if="loaded" class="result-list" :aria-busy="loading">
+      <div class="result-columns" aria-hidden="true"><span></span><span>结果</span><span>类型</span><span>来源运行</span><span>版本</span><span>更新时间</span><span></span></div>
+      <article v-for="result in results" :key="result.id" class="result-row">
+        <input type="checkbox" :checked="selected.includes(result.id)" :disabled="selected.length >= 6 && !selected.includes(result.id)" :aria-label="`选择 ${result.title} 进行比较`" @change="toggleSelection(result.id, ($event.target as HTMLInputElement).checked)" />
+        <div class="result-summary"><RouterLink class="result-title" :to="detailLocation(result.id)">{{ result.title }}</RouterLink><span v-if="result.status !== 'final'" class="result-status">{{ statusNames[result.status] || result.status }}</span></div>
+        <div class="result-metadata"><span class="kind-label">{{ kindName(result.kind) }}</span><RouterLink class="result-source" :to="`/projects/${projectId}/runs/${result.run_id}`">{{ runNames.get(result.run_id) || '来源运行' }}</RouterLink><span>v{{ result.revision }}</span><time :datetime="result.created_at">{{ date(result.created_at) }}</time></div>
+        <div class="result-actions"><DropdownMenuRoot><DropdownMenuTrigger class="row-menu-trigger" :aria-label="`${result.title}的更多操作`"><Ellipsis :size="18" /></DropdownMenuTrigger><DropdownMenuPortal><DropdownMenuContent class="results-row-menu" align="end" :side-offset="4" :collision-padding="12">
+          <DropdownMenuItem v-if="canManage && isEditable(result)" class="results-row-menu-item" @select="editResult(result)"><Pencil :size="15" />编辑最新版本</DropdownMenuItem>
+          <DropdownMenuItem v-if="canManage && result.kind === 'table'" class="results-row-menu-item" @select="aggregateResult(result)"><ChartColumn :size="15" />分组统计</DropdownMenuItem>
+          <DropdownMenuItem v-if="canManage && result.kind === 'table' && result.source_config.lineage" class="results-row-menu-item" @select="recalculate(result)"><RotateCw :size="15" />重新计算</DropdownMenuItem>
+          <DropdownMenuItem as-child><a class="results-row-menu-item" :href="`/api/results/${result.id}/export?format=${result.kind === 'table' ? 'csv' : 'json'}&revision=${result.revision}`" :download="`${result.title}-v${result.revision}.${result.kind === 'table' ? 'csv' : 'json'}`"><Download :size="15" />导出 {{ result.kind === 'table' ? 'CSV' : 'JSON' }}</a></DropdownMenuItem>
+        </DropdownMenuContent></DropdownMenuPortal></DropdownMenuRoot></div>
+      </article>
+    </div>
+    <nav v-if="loaded && (page > 0 || hasNext)" class="result-pagination" aria-label="结果分页"><span>第 {{ page + 1 }} 页 · 每页 {{ pageSize }} 份</span><button :disabled="page === 0 || loading" @click="updateListQuery({ page: page > 1 ? String(page) : undefined })">上一页</button><button :disabled="!hasNext || loading" @click="updateListQuery({ page: String(page + 2) })">下一页</button></nav>
     <p v-if="canManage && loaded && !contextLoading && !runs.length && results.length" class="help">创建实验运行后即可添加结果。<RouterLink :to="`/projects/${projectId}/runs`">查看实验接入</RouterLink></p>
     <details v-if="artifacts.length" class="project-artifacts"><summary>项目附件 · {{ artifacts.length }}</summary><div class="artifact-list"><a v-for="artifact in artifacts" :key="artifact.id" :href="artifact.mime === 'image/png' || artifact.mime === 'image/jpeg' ? artifact.url : `/api/artifacts/${artifact.id}/content?download=true`" target="_blank" rel="noopener" class="artifact-item"><img v-if="artifact.mime === 'image/png' || artifact.mime === 'image/jpeg'" :src="artifact.url" :alt="artifact.name" loading="lazy" /><Download v-else :size="20" /><span>{{ artifact.name }}<small>{{ (artifact.size / 1024).toFixed(1) }} KiB</small></span></a></div></details>
+    </template>
     <ResultComposer v-if="composer" :open="true" :project-id="projectId" :runs="runs" :result-id="composer.resultId" @update:open="!$event && (composer = undefined)" @saved="saved" />
     <ResultAggregate v-if="aggregate" :open="true" :result-id="aggregate.resultId" :revision="aggregate.revision" :output-result-id="aggregate.outputResultId" @update:open="!$event && (aggregate = undefined)" @saved="saved" />
-    <DialogRoot :open="!!detail" @update:open="!$event && closeDetail()"><DialogPortal><DialogOverlay class="result-overlay" /><DialogContent class="result-detail-dialog" :aria-describedby="undefined"><header class="result-detail-heading"><div><DialogTitle>结果详情</DialogTitle></div><DialogClose aria-label="关闭结果详情"><X :size="18" /></DialogClose></header><div class="result-detail-body"><p v-if="detailError" class="error" role="alert">{{ detailError }}</p><ResultCard v-if="detail && !detailError" :key="`${detail.resultId}:${detail.revision ?? 'latest'}`" :result-id="detail.resultId" :project-id="projectId" :revision="detail.revision" @loaded="detailResult = $event" /><p v-if="lineage" class="result-lineage">统计来源：<button class="text-button" @click="openDetail(lineage.result_id!, lineage.revision)">查看来源数据表 v{{ lineage.revision }}</button></p><div v-if="detailResult && canManage" class="detail-actions"><button v-if="isEditable(detailResult)" @click="editResult(detailResult)">编辑最新版本</button><button v-if="detailResult.kind === 'table'" @click="aggregateResult(detailResult)">基于 v{{ detailResult.revision }} 分组统计</button><button v-if="detailResult.kind === 'table' && lineage" @click="recalculate(detailResult)">重新计算</button></div></div></DialogContent></DialogPortal></DialogRoot>
     <DialogRoot :open="comparing" @update:open="comparing = $event"><DialogPortal><DialogOverlay class="result-overlay" /><DialogContent class="result-detail-dialog comparison-dialog"><header class="result-detail-heading"><div><DialogTitle>比较实验结果</DialogTitle><DialogDescription>各份结果可独立选择版本，指标按名称与单位对照。</DialogDescription></div><DialogClose aria-label="关闭结果比较"><X :size="18" /></DialogClose></header><div class="result-detail-body"><ResultComparison v-if="comparing" :result-ids="selected" /></div></DialogContent></DialogPortal></DialogRoot>
   </section>
 </template>
 <style scoped>
-.heading-actions { display: flex; gap: var(--control-gap); }.result-filters { display: grid; grid-template-columns: minmax(180px, 1.5fr) minmax(130px, .7fr) minmax(160px, 1fr); gap: var(--space-3); margin-bottom: var(--space-5); }.result-filters label { min-width: 0; }.result-filters .search-field { width: auto; min-width: 0; max-width: none; }.search-field > div { display: flex; position: relative; align-items: center; }.search-field svg { position: absolute; left: 10px; color: var(--muted); }.search-field input { padding-left: 34px; width: 100%; }.comparison-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--control-gap); padding-block: var(--space-3); border-block: 1px solid var(--border); margin-bottom: var(--space-3); }.comparison-bar > span { margin-right: auto; font-size: 13px; }.result-list { border-top: 1px solid var(--border); }.result-row { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-4) 0; border-bottom: 1px solid var(--border); }.result-row > input { width: 16px; min-height: 16px; height: 16px; margin: 6px 0 0; flex-shrink: 0; accent-color: var(--accent); }.result-summary { flex: 1; min-width: 0; }.result-title { display: block; max-width: 100%; white-space: normal; line-height: 1.5; background: transparent; border: 0; padding: 0; color: var(--ink); text-align: left; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }.result-title:hover { color: var(--accent); background: transparent; text-decoration: underline; }.result-meta { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); font-size: 12px; color: var(--muted); margin-top: var(--space-2); }.result-meta a { overflow-wrap: anywhere; }.kind-label { color: var(--ink); }.result-key { display: block; margin-top: var(--space-1); font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }.result-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--space-2); max-width: 440px; }.result-actions button { font-size: 12px; }.download-result { display: inline-flex; gap: var(--space-1); align-items: center; padding: var(--space-2); font-size: 12px; }.result-pagination { display: flex; justify-content: flex-end; align-items: center; gap: var(--control-gap); padding-top: var(--space-4); }.result-pagination span { margin-right: auto; color: var(--muted); font-size: 12px; }.save-notice { display: flex; align-items: center; gap: var(--space-2); color: var(--accent); overflow-wrap: anywhere; }.project-artifacts { margin-top: var(--section-gap); border-top: 1px solid var(--border); padding-top: var(--space-4); }.project-artifacts summary { cursor: pointer; font-weight: 500; }.artifact-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--space-3); margin-top: var(--space-4); }.artifact-item { display: flex; align-items: center; gap: var(--space-3); overflow-wrap: anywhere; padding: var(--space-2); }.artifact-item img { width: 56px; height: 56px; object-fit: contain; flex-shrink: 0; }.artifact-item svg { flex-shrink: 0; }.artifact-item small { display: block; color: var(--muted); font-size: 11px; }.result-overlay { position: fixed; inset: 0; z-index: 110; background: rgb(20 28 36 / 32%); }.result-detail-dialog { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 111; width: min(980px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; background: var(--surface); border-radius: 10px; box-shadow: 0 16px 48px rgb(0 0 0 / 16%); }.comparison-dialog { width: min(1320px, calc(100vw - 32px)); }.result-detail-heading { padding: var(--panel-padding); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; gap: var(--space-4); }.result-detail-heading h2 { font-size: 19px; margin: 0; }.result-detail-heading p { font-size: 13px; color: var(--muted); margin: var(--space-2) 0 0; }.result-detail-body { padding: var(--panel-padding); overflow: auto; min-height: 0; }.detail-actions { display: flex; flex-wrap: wrap; gap: var(--control-gap); margin-top: var(--space-4); }.result-lineage { color: var(--muted); font-size: 12px; }
-@media(max-width: 760px) { .result-filters { grid-template-columns: 1fr 1fr; }.search-field { grid-column: 1 / -1; }.result-row { flex-wrap: wrap; }.result-summary { flex-basis: calc(100% - 32px); }.result-actions { margin-left: 28px; max-width: none; justify-content: flex-start; }.page-heading { flex-wrap: wrap; }.result-meta { gap: var(--space-1) var(--space-2); } }
+.heading-actions { display: flex; gap: var(--control-gap); }
+.result-filters { display: grid; grid-template-columns: minmax(180px, 1.5fr) minmax(130px, .7fr) minmax(160px, 1fr); gap: var(--space-3); margin-bottom: var(--space-5); }
+.result-filters label { min-width: 0; }
+.result-filters .search-field { width: auto; min-width: 0; max-width: none; }
+.search-field > div { display: flex; position: relative; align-items: center; }
+.search-field svg { position: absolute; left: 10px; color: var(--muted); }
+.search-field input { padding-left: 34px; width: 100%; }
+.comparison-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--control-gap); padding-block: var(--space-3); border-block: 1px solid var(--border); margin-bottom: var(--space-3); }
+.comparison-bar > span { margin-right: auto; font-size: 13px; }
+.result-list { border-top: 1px solid var(--border); }
+.result-columns, .result-row { display: grid; grid-template-columns: 18px minmax(160px, 2fr) minmax(66px, .6fr) minmax(100px, 1fr) 46px 108px 34px; gap: var(--space-3); align-items: center; }
+.result-columns { color: var(--muted); font-size: 11px; padding-block: var(--space-3); border-bottom: 1px solid var(--border); }
+.result-row { padding-block: var(--space-4); border-bottom: 1px solid var(--border); }
+.result-row > input { width: 16px; min-height: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.result-summary { min-width: 0; }
+.result-title { display: block; color: var(--ink); line-height: 1.5; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.result-title:hover { color: var(--accent); text-decoration: underline; }
+.result-status { display: block; color: var(--muted); font-size: 11px; margin-top: var(--space-1); }
+.result-metadata { display: contents; }
+.result-metadata > * { min-width: 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.result-source:hover { color: var(--accent); }
+.row-menu-trigger { min-width: 34px; padding: 6px; border-color: transparent; background: transparent; color: var(--muted); }
+.row-menu-trigger:hover, .row-menu-trigger[data-state='open'] { color: var(--ink); background: var(--canvas); border-color: var(--border); }
+.result-pagination { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--control-gap); padding-top: var(--space-4); }
+.result-pagination span { margin-right: auto; color: var(--muted); font-size: 12px; }
+.save-notice { display: flex; align-items: center; gap: var(--space-2); color: var(--accent); overflow-wrap: anywhere; }
+.project-artifacts { margin-top: var(--section-gap); border-top: 1px solid var(--border); padding-top: var(--space-4); }
+.project-artifacts summary { cursor: pointer; font-weight: 500; }
+.artifact-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: var(--space-3); margin-top: var(--space-4); }
+.artifact-item { display: flex; align-items: center; gap: var(--space-3); overflow-wrap: anywhere; padding: var(--space-2); }
+.artifact-item img { width: 56px; height: 56px; object-fit: contain; flex-shrink: 0; }
+.artifact-item svg { flex-shrink: 0; }
+.artifact-item small { display: block; color: var(--muted); font-size: 11px; }
+.detail-navigation { margin-bottom: var(--space-5); }
+.detail-navigation button { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 13px; }
+.detail-actions { display: flex; flex-wrap: wrap; gap: var(--control-gap); margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--border); }
+.detail-actions button { font-size: 12px; }
+.result-lineage { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+:global(.results-row-menu) { z-index: 120; min-width: 176px; max-width: calc(100vw - 24px); padding: 5px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); box-shadow: 0 6px 24px rgb(20 28 36 / 12%); }
+:global(.results-row-menu-item) { display: flex; align-items: center; gap: 9px; padding: 9px 10px; border-radius: 4px; color: var(--ink); font-size: 13px; cursor: pointer; outline: none; text-decoration: none; }
+:global(.results-row-menu-item[data-highlighted]) { background: var(--canvas); }
+:global(.result-overlay) { position: fixed; inset: 0; z-index: 110; background: rgb(20 28 36 / 32%); }
+:global(.result-detail-dialog) { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 111; width: min(1320px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; background: var(--surface); border-radius: 10px; box-shadow: 0 16px 48px rgb(0 0 0 / 16%); }
+.result-detail-heading { padding: var(--panel-padding); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; gap: var(--space-4); }
+.result-detail-heading h2 { font-size: 19px; margin: 0; }
+.result-detail-heading p { font-size: 13px; color: var(--muted); margin: var(--space-2) 0 0; }
+.result-detail-body { padding: var(--panel-padding); overflow: auto; min-height: 0; }
+@media(max-width: 1100px) {
+  .result-columns { display: none; }
+  .result-row { grid-template-columns: 18px minmax(0, 1fr) 34px; gap: var(--space-2) var(--space-3); }
+  .result-row > input { grid-row: 1; }
+  .result-summary { grid-column: 2; }
+  .result-actions { grid-column: 3; grid-row: 1; }
+  .result-metadata { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
+  .result-source { max-width: 100%; }
+}
+@media(max-width: 760px) {
+  .result-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .search-field { grid-column: 1 / -1; }
+  .page-heading { flex-wrap: wrap; }
+}
 </style>

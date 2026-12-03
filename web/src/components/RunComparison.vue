@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, onUnmounted, reactive, watch } from 'vue';
-import { api, metricNames, money, statusNames } from '../lib/api';
+import { api, ApiError, metricNames, money, statusNames } from '../lib/api';
 import type { Result, Run } from '../lib/types';
 import AppSelect from './ui/AppSelect.vue';
 import PageLoading from './PageLoading.vue';
 
 const props = defineProps<{ runs: Run[]; currentId: string; refreshKey?: number }>();
 const sides = reactive([
-  { runId: '', revision: '', result: undefined as Result | undefined, loading: false, error: '' },
-  { runId: '', revision: '', result: undefined as Result | undefined, loading: false, error: '' },
+  { runId: '', revision: '', result: undefined as Result | undefined, loading: false, error: '', unavailable: false },
+  { runId: '', revision: '', result: undefined as Result | undefined, loading: false, error: '', unavailable: false },
 ]);
 const requests = [0, 0];
 const options = computed(() => props.runs.map(run => ({
@@ -29,13 +29,17 @@ async function load(index: number) {
   const side = sides[index]!;
   const seq = ++requests[index]!;
   const run = props.runs.find(run => run.id === side.runId);
-  if (!run?.result_id) { side.result = undefined; side.loading = false; return; }
+  if (!run?.result_id) { side.result = undefined; side.loading = false; side.error = ''; side.unavailable = false; return; }
   side.loading = !side.result;
   try {
     const result = await api<Result>(`/results/${run.result_id}${side.revision ? `?revision=${side.revision}` : ''}`);
-    if (seq === requests[index]) { side.result = result; side.error = ''; }
+    if (seq === requests[index]) { side.result = result; side.error = ''; side.unavailable = false; }
   } catch (e: any) {
-    if (seq === requests[index]) { side.error = e.message; side.result = undefined; }
+    if (seq === requests[index]) {
+      side.unavailable = e instanceof ApiError && e.status === 404;
+      side.error = side.unavailable ? '' : e.message;
+      side.result = undefined;
+    }
   } finally {
     if (seq === requests[index]) side.loading = false;
   }
@@ -46,6 +50,7 @@ for (let index = 0; index < sides.length; index++) {
     () => props.runs.find(run => run.id === sides[index]!.runId)?.result_id], () => {
     sides[index]!.result = undefined;
     sides[index]!.error = '';
+    sides[index]!.unavailable = false;
     void load(index);
   }, { immediate: true });
 }
@@ -113,13 +118,14 @@ const configText = (index: number, key: string) => Object.hasOwn(configs.value[i
             </template>
           </div>
           <PageLoading v-if="side.loading" label="正在读取结果…" compact />
+          <p v-else-if="side.unavailable" class="help" role="status">{{ side.revision ? `汇总 v${side.revision} 当前不可用。可切换到最新结果。` : '此运行当前没有可用汇总。已上报内容可在结果页查看。' }}</p>
           <p v-else-if="side.error" class="error" role="alert">{{ side.error }} <button @click="load(index)">重试</button></p>
           <p v-else-if="side.result" class="help result-version">
             {{ statusNames[side.result.status] || side.result.status }} · v{{ side.result.revision }} · 运行{{ statusNames[String(side.result.source_config.run_status)] || side.result.source_config.run_status }}
             <small>结果 ID：{{ side.result.id }}</small>
             <small v-if="Number(side.result.source_config.cost_cny) > 0">{{ side.result.source_config.cny_usd_rate == null ? '人民币费用待折算' : `记录汇率：1 CNY = ${side.result.source_config.cny_usd_rate} USD` }}</small>
           </p>
-          <p v-else class="help">此运行尚无结果。</p>
+          <p v-else class="help">此运行尚无可用汇总。已上报内容可在结果页查看。</p>
         </div>
       </div>
       <template v-if="sides[0]!.result && sides[1]!.result">

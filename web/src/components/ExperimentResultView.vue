@@ -9,5 +9,6 @@ defineProps(nodeViewProps);
       :result-id="node.attrs.resultId"
       :revision="node.attrs.revision"
       :allow-version-selection="false"
+      embedded
   /></NodeViewWrapper>
 </template>
