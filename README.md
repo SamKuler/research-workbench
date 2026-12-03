@@ -191,6 +191,7 @@ npm --prefix web run build
 npm --prefix slide-editor run type-check
 npm --prefix slide-editor run build-only
 node --test slide-editor/tests/*.test.mjs
+node slide-editor/tests/text-layout.browser.mjs
 ```
 
 已安装 Chrome 的环境可用 `PLAYWRIGHT_CHANNEL=chrome node --test web/src/lib/*.test.mjs` 运行前端行为测试。

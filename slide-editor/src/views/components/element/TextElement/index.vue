@@ -62,7 +62,7 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, nextTick, onMounted, onUnmounted, ref, watch, useTemplateRef, type CSSProperties } from 'vue'
+import { computed, nextTick, watch, useTemplateRef, type CSSProperties } from 'vue'
 import { storeToRefs } from 'pinia'
 import { debounce } from 'lodash'
 import { useMainStore, useSlidesStore } from '@/store'
@@ -109,84 +109,36 @@ const handleSelectElement = (e: MouseEvent | TouchEvent, canMove = true) => {
   props.selectElement(e, props.elementInfo, canMove)
 }
 
-// 监听文本元素的尺寸变化，当高度变化时，更新高度到vuex
-// 如果高度变化时正处在缩放操作中，则等待缩放操作结束后再更新
-const realHeightCache = ref(-1)
-const realWidthCache = ref(-1)
-
-watch(isScaling, () => {
-  if (handleElementId.value !== props.elementInfo.id) return
-
-  if (!isScaling.value) {
-    if (!props.elementInfo.fixedHeight && !props.elementInfo.vertical && realHeightCache.value !== -1) {
-      slidesStore.updateElement({
-        id: props.elementInfo.id,
-        props: { height: realHeightCache.value },
-      })
-      realHeightCache.value = -1
-    }
-    if (!props.elementInfo.fixedHeight && props.elementInfo.vertical && realWidthCache.value !== -1) {
-      slidesStore.updateElement({
-        id: props.elementInfo.id,
-        props: { width: realWidthCache.value },
-      })
-      realWidthCache.value = -1
-    }
+// 仅排版输入变化触发尺寸持久化；加载和视口测量保留材料中的尺寸。
+let layoutPending = false
+const measureEditedLayout = async () => {
+  if (!layoutPending || isScaling.value) return
+  await nextTick()
+  const element = elementRef.value
+  if (!element || props.elementInfo.fixedHeight) {
+    layoutPending = false
+    return
   }
-})
-
-watch(() => props.elementInfo.inset, () => {
-  nextTick(() => {
-    if (!elementRef.value) return
-
-    if (!props.elementInfo.fixedHeight && !props.elementInfo.vertical && props.elementInfo.height !== elementRef.value.offsetHeight) {
-      slidesStore.updateElement({
-        id: props.elementInfo.id,
-        props: { height: elementRef.value.offsetHeight },
-      })
-    }
-    if (!props.elementInfo.fixedHeight && props.elementInfo.vertical && props.elementInfo.width !== elementRef.value.offsetWidth) {
-      slidesStore.updateElement({
-        id: props.elementInfo.id,
-        props: { width: elementRef.value.offsetWidth },
-      })
-    }
-  })
-})
-
-const updateTextElementHeight = (entries: ResizeObserverEntry[]) => {
-  const contentRect = entries[0].contentRect
-  if (!elementRef.value) return
-
-  const realHeight = contentRect.height + inset.value[0] + inset.value[2]
-  const realWidth = contentRect.width + inset.value[1] + inset.value[3]
-
-  if (!props.elementInfo.fixedHeight && !props.elementInfo.vertical && props.elementInfo.height !== realHeight) {
-    if (!isScaling.value) {
-      slidesStore.updateElement({
-        id: props.elementInfo.id,
-        props: { height: realHeight },
-      })
-    }
-    else realHeightCache.value = realHeight
-  }
-  if (!props.elementInfo.fixedHeight && props.elementInfo.vertical && props.elementInfo.width !== realWidth) {
-    if (!isScaling.value) {
-      slidesStore.updateElement({
-        id: props.elementInfo.id,
-        props: { width: realWidth },
-      })
-    }
-    else realWidthCache.value = realWidth
+  layoutPending = false
+  const dimension = props.elementInfo.vertical ? 'width' : 'height'
+  const measured = props.elementInfo.vertical ? element.offsetWidth : element.offsetHeight
+  if (props.elementInfo[dimension] !== measured) {
+    slidesStore.updateElement({ id: props.elementInfo.id, props: { [dimension]: measured } })
   }
 }
-const resizeObserver = new ResizeObserver(updateTextElementHeight)
 
-onMounted(() => {
-  if (elementRef.value) resizeObserver.observe(elementRef.value)
-})
-onUnmounted(() => {
-  if (elementRef.value) resizeObserver.unobserve(elementRef.value)
+watch(() => {
+  const text = props.elementInfo
+  return [text.content, text.vertical ? text.height : text.width, text.defaultFontName,
+    text.lineHeight, text.wordSpace, text.paragraphSpace, text.vertical, text.fixedHeight, ...inset.value]
+}, (current, previous) => {
+  if (current.every((value, index) => value === previous[index])) return
+  layoutPending = true
+  void measureEditedLayout()
+}, { flush: 'post' })
+
+watch(isScaling, scaling => {
+  if (!scaling) void measureEditedLayout()
 })
 
 const updateContent = (content: string, ignore = false) => {
