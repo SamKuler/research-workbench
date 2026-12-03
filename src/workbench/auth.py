@@ -18,7 +18,7 @@ from pwdlib import PasswordHash
 from sqlalchemy import exists, literal, select
 
 from . import db
-from .access import Actor, current_actor
+from .access import Actor, current_actor, effective_permissions
 from .schemas import AcceptInvite, InvitePreview, Login
 
 COOKIE = "workbench_session"
@@ -138,7 +138,15 @@ def authentication(engine, token: str, admin: dict, secure_cookie: bool):
                         api_tokens.c.expires_at.is_(None) | (api_tokens.c.expires_at > timestamp),
                     ).values(last_used_at=timestamp).returning(api_tokens)).mappings().first()
                     if row is not None:
-                        return Actor(token=dict(row))
+                        credential = dict(row)
+                        actor = Actor(token=credential)
+                        granted = effective_permissions(conn, actor, "token")
+                        credential["permissions"] = [
+                            permission for permission in row["permissions"] if permission in granted
+                        ]
+                        if "tasks:claim" in granted and "tasks:write" not in granted:
+                            credential["permissions"].append("tasks:claim")
+                        return actor
         else:
             cookie = request.cookies.get(COOKIE)
             if cookie:

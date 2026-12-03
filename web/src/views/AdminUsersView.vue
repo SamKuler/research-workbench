@@ -33,7 +33,7 @@ const filtered = computed(() => {
 const activeAdmins = computed(() => users.value.filter(user => user.is_admin && !user.disabled_at).length);
 function disabledReason(user: AdminUser) {
   if (user.id === viewer.value?.id) return '当前账号保持启用';
-  if (user.is_admin && !user.disabled_at && activeAdmins.value <= 1) return '至少保留一位可用管理员';
+  if (user.is_admin && !user.disabled_at && activeAdmins.value <= 1) return '至少保留一位可用站点管理员';
   return '';
 }
 function message(cause: unknown) { return cause instanceof Error ? cause.message : '请求失败，请重试。'; }
@@ -127,7 +127,7 @@ onBeforeUnmount(() => { controller.abort(); clearDialog(); users.value = []; });
     <template v-else>
       <p v-if="error" class="error" role="alert">{{ error }} <button @click="load">重新读取</button></p>
       <template v-if="viewer?.is_admin">
-        <p class="help">管理员可停用、恢复账号并签发密码重置链接。项目访问权限在各项目的「成员与访问」中管理。</p>
+        <p class="help">站点管理员可停用、恢复账号并签发密码重置链接。项目访问权限在各项目的「成员与访问」中管理。</p>
         <div class="users-toolbar">
           <label class="users-search">搜索账号<input v-model="query" type="search" placeholder="显示名称或用户名" /></label>
           <label class="users-filter">账号状态<AppSelect v-model="status" :options="filters" aria-label="账号状态" /></label>
@@ -137,7 +137,7 @@ onBeforeUnmount(() => { controller.abort(); clearDialog(); users.value = []; });
         <div v-if="filtered.length" class="users-list">
           <article v-for="user in filtered" :key="user.id" class="user-row" :aria-label="user.username">
             <div class="user-identity"><h2>{{ user.display_name }} <span v-if="user.id === viewer.id" class="muted small">（自己）</span></h2><p class="muted">{{ user.username }}</p></div>
-            <dl class="user-metadata"><div><dt>角色</dt><dd>{{ user.is_admin ? '管理员' : '成员' }}</dd></div><div><dt>状态</dt><dd :class="{ 'disabled-status': user.disabled_at }">{{ user.disabled_at ? '已停用' : '使用中' }}</dd></div><div><dt>项目</dt><dd>{{ user.project_count }}</dd></div><div class="last-login"><dt>最近登录</dt><dd>{{ accountDate(user.last_login_at) }}</dd></div></dl>
+            <dl class="user-metadata"><div><dt>角色</dt><dd>{{ user.is_admin ? '站点管理员' : '成员' }}</dd></div><div><dt>状态</dt><dd :class="{ 'disabled-status': user.disabled_at }">{{ user.disabled_at ? '已停用' : '使用中' }}</dd></div><div><dt>项目</dt><dd>{{ user.project_count }}</dd></div><div class="last-login"><dt>最近登录</dt><dd>{{ accountDate(user.last_login_at) }}</dd></div></dl>
             <div class="user-controls"><div class="actions">
               <button :disabled="!!user.disabled_at" :title="user.disabled_at ? '恢复账号后可签发链接' : undefined" @click="open(user, 'reset')">重置密码</button>
               <button :disabled="!!disabledReason(user)" :title="disabledReason(user) || undefined" @click="open(user, 'status')">{{ user.disabled_at ? '恢复账号' : '停用账号' }}</button>
@@ -146,7 +146,7 @@ onBeforeUnmount(() => { controller.abort(); clearDialog(); users.value = []; });
         </div>
         <p v-else-if="!error" class="muted">{{ query || status !== 'all' ? '没有符合条件的账号。' : '暂无账号。' }}</p>
       </template>
-      <p v-else-if="viewer" class="muted">账号管理由管理员操作。</p>
+      <p v-else-if="viewer" class="muted">账号管理由站点管理员操作。</p>
     </template>
     <DialogRoot :open="!!dialog" @update:open="setOpen">
       <DialogPortal><DialogOverlay class="account-dialog-overlay" /><DialogContent class="account-dialog" @escape-key-down="busy && $event.preventDefault()" @interact-outside="busy && $event.preventDefault()">
@@ -162,7 +162,7 @@ onBeforeUnmount(() => { controller.abort(); clearDialog(); users.value = []; });
             </template>
             <p v-else>生成后，此账号之前签发的重置链接将失效。新链接有效期为 24 小时，使用一次后失效。</p>
           </template>
-          <p v-else>{{ dialog.user.disabled_at ? '恢复后，此账号可重新登录并访问原有项目。' : '停用后，此账号的所有设备将退出登录，待使用的密码重置链接也会失效。项目内容与成员关系保留。项目 Token 可在“成员与访问”中单独撤销。' }}</p>
+          <p v-else>{{ dialog.user.disabled_at ? '恢复后，此账号可重新登录并访问原有项目。' : '停用后，此账号的所有设备将退出登录，待使用的密码重置链接也会失效。项目内容与成员关系保留。个人实验凭证会一并撤销；项目凭证可在“成员与访问”中单独撤销。' }}</p>
           <p v-if="dialogError" class="error" role="alert">{{ dialogError }}</p>
           <div v-if="!resetLink" class="actions"><button class="primary" :disabled="busy || (dialog.action === 'status' ? !!disabledReason(dialog.user) : !!dialog.user.disabled_at)" @click="submit">{{ busy ? '正在处理…' : dialog.action === 'reset' ? '生成重置链接' : dialog.user.disabled_at ? '恢复账号' : '停用账号' }}</button><DialogClose :disabled="busy">取消</DialogClose></div>
         </template>

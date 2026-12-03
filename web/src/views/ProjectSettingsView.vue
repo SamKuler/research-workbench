@@ -220,7 +220,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
           >已保存</span
         >
       </div>
-      <p v-else class="help">项目设置由所有者修改。</p>
+      <p v-else class="help">项目设置由项目管理员修改。</p>
     </form>
     <PageLoading v-else-if="!error" label="正在读取项目设置…" />
     <div v-if="original" class="settings-identifiers">

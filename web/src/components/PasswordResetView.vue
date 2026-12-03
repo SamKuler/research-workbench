@@ -23,7 +23,7 @@ async function loadPreview() {
   preview.value = null;
   error.value = '';
   loading.value = false;
-  if (!token.value) { error.value = '重置链接缺少凭证，请向管理员索取完整链接。'; return; }
+  if (!token.value) { error.value = '重置链接缺少凭证，请向站点管理员索取完整链接。'; return; }
   loading.value = true;
   try {
     const result = await post<typeof preview.value>('/auth/password-reset/preview', { reset_token: token.value });
@@ -36,7 +36,7 @@ async function loadPreview() {
 }
 function resetError(cause: unknown) {
   if (cause instanceof ApiError) {
-    if ([400, 401, 403, 404, 410].includes(cause.status)) return '重置链接已过期或失效，请联系管理员签发新链接。';
+    if ([400, 401, 403, 404, 410].includes(cause.status)) return '重置链接已过期或失效，请联系站点管理员签发新链接。';
     if (cause.status === 429) return '尝试次数较多，请稍后重试。';
     return cause.message;
   }

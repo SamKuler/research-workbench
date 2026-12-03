@@ -12,8 +12,8 @@ export const projectRoleKey: InjectionKey<
 export const accountKey: InjectionKey<ComputedRef<string | undefined>> = Symbol('account');
 
 export const roleLabels: Record<ProjectRole, string> = {
-  owner: '所有者',
-  editor: '编辑者',
+  owner: '项目管理员',
+  editor: '研究协作者',
   runner: '实验执行者',
   viewer: '查看者',
   token: 'API Token',

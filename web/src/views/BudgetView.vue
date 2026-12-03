@@ -242,7 +242,7 @@ async function remove() {
     <PageLoading v-if="!budget && loading" label="正在读取预算与支出…" />
     <template v-if="budget">
       <dl class="budget-summary">
-        <div><dt>总预算（USD）</dt><dd>{{ money(budget.budget_usd) }}</dd><p v-if="budget.budget_usd === null">项目所有者可在设置中填写</p></div>
+        <div><dt>总预算（USD）</dt><dd>{{ money(budget.budget_usd) }}</dd><p v-if="budget.budget_usd === null">项目管理员可在设置中填写</p></div>
         <div><dt>已分配任务预算</dt><dd>{{ money(budget.allocated_usd) }}</dd><p>{{ budget.task_budgets_set }} / {{ budget.task_count }} 个任务已设预算</p></div>
         <div><dt>已折算支出（USD）</dt><dd>{{ money(budget.spent_usd) }}</dd><p>运行 {{ money(budget.run_cost_usd) }} · 手工 {{ money(budget.expense_cost_usd) }}</p></div>
         <div><dt>剩余额度<span v-if="budget.unreported_runs">（暂计）</span></dt><dd :class="{ exceeded: budget.remaining_usd !== null && budget.remaining_usd < 0 }">{{ budget.budget_usd !== null && budget.unconverted_items ? '待折算' : money(budget.remaining_usd) }}</dd><p v-if="budget.unallocated_usd !== null">任务待分配 {{ money(budget.unallocated_usd) }}</p></div>
@@ -296,7 +296,7 @@ async function remove() {
             <label>备注<textarea v-model="form.note" rows="3" maxlength="100000" placeholder="账单来源、用途或费用范围（可选）" /></label>
           </fieldset>
           <div v-if="formError" role="alert"><p class="error">{{ formError }}</p><button v-if="conflict" type="button" :disabled="busy" @click="reloadExpense">读取最新记录</button></div>
-          <p v-if="!canEdit" class="help">当前账号可查看支出，修改权限由项目所有者管理。</p>
+          <p v-if="!canEdit" class="help">当前账号可查看支出，修改权限由项目管理员管理。</p>
           <footer class="expense-footer"><button v-if="editing && canEdit" type="button" class="delete-expense" :disabled="busy || conflict" @click="remove">删除支出</button><span v-if="dirty" class="help draft-status">有未保存的修改</span><button type="button" :disabled="busy" @click="setOpen(false)">取消</button><button v-if="canEdit" class="primary" :disabled="busy || conflict || !form.title.trim() || Boolean(editing && !dirty)">{{ busy ? '正在处理…' : '保存支出' }}</button></footer>
         </form>
       </DialogContent></DialogPortal>

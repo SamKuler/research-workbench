@@ -56,7 +56,7 @@ async function loadInvite() {
   } catch (cause) {
     if (request !== generation) return;
     previewError.value = cause instanceof ApiError && [404, 410].includes(cause.status)
-      ? '邀请链接已失效，请向项目所有者索取新链接。'
+      ? '邀请链接已失效，请向项目管理员索取新链接。'
       : cause instanceof ApiError && cause.status === 429
         ? '尝试次数较多，请稍后重新查看邀请。'
         : '暂时无法读取邀请，请检查网络后重试。';
@@ -119,10 +119,10 @@ async function submit(bootstrap = false) {
       error.value = bootstrap ? '管理员引导令牌无效。'
         : wasCurrentAccount ? '登录状态已过期，请输入账号和密码后加入。' : '用户名或密码有误，请重新输入。';
     } else if (cause instanceof ApiError && cause.status === 403) {
-      error.value = '此账号暂时无法使用，请联系管理员。';
+      error.value = '此账号暂时无法使用，请联系站点管理员。';
     } else if (wasJoining && cause instanceof ApiError && [404, 410].includes(cause.status)) {
       preview.value = null;
-      previewError.value = '邀请链接已失效，请向项目所有者索取新链接。';
+      previewError.value = '邀请链接已失效，请向项目管理员索取新链接。';
     } else if (wasJoining && cause instanceof ApiError && cause.status === 409) {
       error.value = '此用户名已被使用，请选择“已有账号”登录，或使用其他用户名。';
     } else if (cause instanceof ApiError && cause.status === 429) {
@@ -146,7 +146,7 @@ async function submit(bootstrap = false) {
       <h2 id="auth-heading">{{ joining ? '接受项目邀请' : '登录工作台' }}</h2>
       <p v-if="expired" class="muted" role="status">登录状态已过期，请重新登录。</p>
       <template v-if="joining">
-        <p v-if="!inviteToken" class="error" role="alert">邀请链接缺少凭证，请向项目所有者索取完整链接。</p>
+        <p v-if="!inviteToken" class="error" role="alert">邀请链接缺少凭证，请向项目管理员索取完整链接。</p>
         <p v-else-if="previewBusy" class="muted" role="status">正在读取邀请…</p>
         <div v-else-if="previewError" class="auth-fields">
           <p class="error" role="alert">{{ previewError }}</p>
@@ -184,8 +184,8 @@ async function submit(bootstrap = false) {
           </form>
           <button v-if="!joining || mode === 'login'" type="button" class="text-button auth-help" :aria-expanded="forgotPassword" aria-controls="password-help" @click="forgotPassword = !forgotPassword">忘记密码</button>
           <div v-if="forgotPassword" id="password-help" class="recovery-help">
-            <p>请联系工作台管理员，提供你的用户名并申请一次性密码重置链接。</p>
-            <p class="muted">管理员在“账号管理”中签发链接。收到后打开链接，即可设置新密码。</p>
+            <p>请联系站点管理员，提供你的用户名并申请一次性密码重置链接。</p>
+            <p class="muted">站点管理员在“账号管理”中签发链接。收到后打开链接，即可设置新密码。</p>
           </div>
           <button v-if="joining && currentAccount" type="button" :disabled="busy" @click="switchAccount(false)">返回当前账号</button>
         </template>

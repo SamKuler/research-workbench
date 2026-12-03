@@ -43,7 +43,13 @@ def router(engine, directory: Path):
     def authorize_upload(conn, actor, project_id, run_id):
         role = authorize(conn, actor, project_id, "artifacts:write")
         db.get(conn, db.projects, project_id)
-        if role == "runner" and run_id is None:
+        upload_role = role
+        if role == "token" and actor.token.get("member_user_id"):
+            upload_role = conn.scalar(select(db.memberships.c.role).where(
+                db.memberships.c.project_id == str(project_id),
+                db.memberships.c.user_id == actor.token["member_user_id"],
+            ))
+        if upload_role == "runner" and run_id is None:
             raise HTTPException(403, "A runner can only upload artifacts for their runs")
         if run_id:
             run = db.get(conn, db.runs, run_id)

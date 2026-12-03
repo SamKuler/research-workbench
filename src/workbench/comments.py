@@ -6,7 +6,7 @@ from pydantic import Field, StrictBool, StringConstraints, model_validator
 from sqlalchemy import select
 
 from . import db
-from .access import Principal, ROLE_ACCESS, authorize
+from .access import Principal, authorize, effective_permissions
 from .documents import get_version
 from .schemas import Input
 
@@ -79,10 +79,8 @@ def validate_anchor(document, snapshot, anchor):
         raise HTTPException(422, "Anchor does not belong to this document version")
 
 
-def capabilities(actor, role, document, comment):
-    writable = document["archived_at"] is None and "documents:write" in (
-        actor.token["permissions"] if role == "token" else ROLE_ACCESS[role]
-    )
+def capabilities(conn, actor, role, document, comment):
+    writable = document["archived_at"] is None and "documents:write" in effective_permissions(conn, actor, role)
     owns = (comment["actor_token_id"] == actor.token["id"] if actor.token else
             comment["actor_user_id"] == actor.user["id"])
     return {
@@ -91,10 +89,10 @@ def capabilities(actor, role, document, comment):
     }
 
 
-def public_comment(actor, role, document, comment):
+def public_comment(conn, actor, role, document, comment):
     return {key: value for key, value in comment.items() if key not in {
         "actor_user_id", "actor_token_id",
-    }} | capabilities(actor, role, document, comment)
+    }} | capabilities(conn, actor, role, document, comment)
 
 
 def router(engine):
@@ -131,7 +129,7 @@ def router(engine):
                     comments.c.parent_id.is_(None), comments.c.resolved_at.is_(None),
                 )
                 query = query.where(comments.c.id.in_(open_roots) | comments.c.parent_id.in_(open_roots))
-            return [public_comment(actor, role, document, row) for row in db.fetch(
+            return [public_comment(conn, actor, role, document, row) for row in db.fetch(
                 conn, query.order_by(comments.c.created_at, comments.c.id),
             )]
 
@@ -155,7 +153,7 @@ def router(engine):
                 author_name=actor.token["name"] if actor.token else actor.user["display_name"],
                 created_at=timestamp, updated_at=timestamp, version=1,
             )
-            return public_comment(actor, role, document, comment)
+            return public_comment(conn, actor, role, document, comment)
 
     @api.patch("/documents/{document_id}/comments/{comment_id}")
     def edit_comment(document_id: UUID, comment_id: UUID, payload: CommentPatch, actor: Principal):
@@ -163,7 +161,7 @@ def router(engine):
             document, role = access(conn, actor, document_id, write=True)
             comment = get_comment(conn, document_id, comment_id)
             check_version(comment, payload.version)
-            allowed = capabilities(actor, role, document, comment)
+            allowed = capabilities(conn, actor, role, document, comment)
             changes = {}
             if payload.body is not None:
                 if not allowed["can_edit"]:
@@ -175,7 +173,7 @@ def router(engine):
                 changes["resolved_at"] = (comment["resolved_at"] or db.now()) if payload.resolved else None
             changes.update(version=comment["version"] + 1, updated_at=db.now())
             saved = db.update(conn, comments, comment_id, changes)
-            return public_comment(actor, role, document, saved)
+            return public_comment(conn, actor, role, document, saved)
 
     @api.delete("/documents/{document_id}/comments/{comment_id}", status_code=204)
     def delete_comment(document_id: UUID, comment_id: UUID, actor: Principal,
@@ -184,7 +182,7 @@ def router(engine):
             document, role = access(conn, actor, document_id, write=True)
             comment = get_comment(conn, document_id, comment_id)
             check_version(comment, version)
-            if not capabilities(actor, role, document, comment)["can_edit"]:
+            if not capabilities(conn, actor, role, document, comment)["can_edit"]:
                 raise HTTPException(403, "Only the author or owner can delete this comment")
             timestamp = db.now()
             db.update(conn, comments, comment_id, {

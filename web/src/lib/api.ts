@@ -22,6 +22,7 @@ export async function api<T = any>(
     const data = await response
       .json()
       .catch(() => ({ detail: '服务暂时不可用' }));
+    options.signal?.throwIfAborted();
     const detail = Array.isArray(data.detail)
       ? data.detail.map((x: any) => x.msg).join('；')
       : typeof data.detail === 'string'

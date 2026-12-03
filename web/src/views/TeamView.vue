@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onMounted, ref, watch } from 'vue';
-import { api, ApiError, patch, post } from '../lib/api';
-import { memberRoles, projectRoleKey, roleLabels } from '../lib/access';
+import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { api, ApiError } from '../lib/api';
+import { accountKey, memberRoles, projectRoleKey, roleLabels } from '../lib/access';
 import type { MemberRole } from '../lib/access';
 import AppSelect from '../components/ui/AppSelect.vue';
 import AppDisclosure from '../components/ui/AppDisclosure.vue';
@@ -36,6 +36,8 @@ interface TokenMetadata {
   id: string;
   name: string;
   prefix: string;
+  member_user_id: string | null;
+  member_display_name: string | null;
   permissions: Permission[];
   expires_at: string | null;
   last_used_at: string | null;
@@ -45,8 +47,9 @@ interface TokenMetadata {
 const props = defineProps<{ projectId: string }>();
 const emit = defineEmits<{ accessChanged: [] }>();
 const role = inject(projectRoleKey);
+const identity = inject(accountKey);
 const owner = computed(() => role?.value === 'owner');
-const path = computed(() => `/projects/${props.projectId}`);
+const canManageTokens = computed(() => owner.value || role?.value === 'editor');
 const members = ref<Member[]>([]);
 const invites = ref<Invite[]>([]);
 const tokens = ref<TokenMetadata[]>([]);
@@ -65,9 +68,36 @@ const error = ref('');
 const errorPanel = ref<HTMLElement | null>(null);
 const copyNotice = ref<{ label: string; message: string }>();
 
+interface AccessRequest {
+  path: string;
+  projectId: string;
+  signal: AbortSignal;
+}
+let controller = new AbortController();
+
+function requestContext(): AccessRequest {
+  return {
+    path: `/projects/${props.projectId}`,
+    projectId: props.projectId,
+    signal: controller.signal,
+  };
+}
+
+function clearCredentials() {
+  invites.value = [];
+  tokens.value = [];
+  inviteLink.value = '';
+  newToken.value = '';
+  bundleNotice.value = '';
+  copyNotice.value = undefined;
+}
+
 function report(cause: unknown) {
   const message = cause instanceof Error ? cause.message : '请求失败，请重试。';
   if (cause instanceof ApiError && cause.status === 403) {
+    controller.abort();
+    clearCredentials();
+    busy.value = loading.value = false;
     error.value = `当前账号没有执行此操作的权限。${message}`;
     emit('accessChanged');
   } else {
@@ -75,200 +105,208 @@ function report(cause: unknown) {
   }
 }
 
-async function loadMembers() {
-  members.value = await api<Member[]>(`${path.value}/members`);
+async function loadMembers(context: AccessRequest) {
+  const result = await api<Member[]>(`${context.path}/members`, { signal: context.signal });
+  if (!context.signal.aborted) members.value = result;
 }
 
-async function loadInvites() {
-  invites.value = await api<Invite[]>(`${path.value}/invites`);
+async function loadInvites(context: AccessRequest) {
+  const result = await api<Invite[]>(`${context.path}/invites`, { signal: context.signal });
+  if (!context.signal.aborted) invites.value = result;
 }
 
-async function loadTokens() {
-  tokens.value = await api<TokenMetadata[]>(`${path.value}/tokens`);
+async function loadTokens(context: AccessRequest) {
+  const result = await api<TokenMetadata[]>(`${context.path}/tokens`, { signal: context.signal });
+  if (!context.signal.aborted) tokens.value = result;
 }
 
-async function loadManagement() {
-  try {
-    await Promise.all([loadInvites(), loadTokens()]);
-  } catch (cause) {
-    report(cause);
-  }
-}
-
-watch(owner, (canManage) => {
-  if (canManage) void loadManagement();
-  else {
-    invites.value = [];
-    tokens.value = [];
-    inviteLink.value = '';
-    newToken.value = '';
-  }
-});
-
-onMounted(async () => {
-  try {
-    await Promise.all([
-      loadMembers(),
-      owner.value ? loadManagement() : undefined,
-    ]);
-  } catch (cause) {
-    report(cause);
-  } finally {
+async function load() {
+  controller.abort();
+  controller = new AbortController();
+  const context = requestContext();
+  members.value = [];
+  clearCredentials();
+  tokenName.value = tokenExpiry.value = error.value = '';
+  tokenPermissions.value = ['read'];
+  inviteRole.value = 'viewer';
+  inviteHours.value = 72;
+  busy.value = false;
+  loading.value = true;
+  if (!identity?.value || !role?.value) {
     loading.value = false;
+    return;
   }
-});
+  const requests = [loadMembers(context)];
+  if (owner.value) requests.push(loadInvites(context));
+  if (canManageTokens.value) requests.push(loadTokens(context));
+  const results = await Promise.allSettled(requests);
+  if (context.signal.aborted) return;
+  const failure = results.find(result => result.status === 'rejected');
+  if (failure?.status === 'rejected') report(failure.reason);
+  if (!context.signal.aborted) loading.value = false;
+}
 
-async function update(action: () => Promise<void>) {
+watch(
+  [() => props.projectId, () => identity?.value, () => role?.value],
+  () => void load(),
+  { immediate: true, flush: 'sync' },
+);
+onBeforeUnmount(() => controller.abort());
+
+async function update(action: (context: AccessRequest) => Promise<void>) {
+  if (busy.value || loading.value || controller.signal.aborted) return;
+  const context = requestContext();
   error.value = '';
   copyNotice.value = undefined;
   busy.value = true;
   try {
-    await action();
+    await action(context);
   } catch (cause) {
+    if (context.signal.aborted) return;
     report(cause);
     await nextTick();
-    errorPanel.value?.focus();
+    if (context.signal === controller.signal) errorPanel.value?.focus();
   } finally {
-    busy.value = false;
+    if (!context.signal.aborted) busy.value = false;
   }
 }
 
 async function changeRole(member: Member, nextRole: MemberRole) {
-  if (nextRole === member.role) return;
-  await update(async () => {
-    await patch(`${path.value}/members/${member.user_id}`, { role: nextRole });
+  if (!owner.value || nextRole === member.role) return;
+  await update(async (context) => {
+    await api(`${context.path}/members/${member.user_id}`, {
+      method: 'PATCH', signal: context.signal, body: JSON.stringify({ role: nextRole }),
+    });
+    if (context.signal.aborted) return;
     emit('accessChanged');
-    await loadMembers();
+    if (!context.signal.aborted) await loadMembers(context);
   });
 }
 
 async function removeMember(member: Member) {
-  if (
-    !window.confirm(
-      `移除成员「${member.display_name}」？此账号将失去项目访问权限。`,
-    )
-  )
-    return;
-  await update(async () => {
-    await api(`${path.value}/members/${member.user_id}`, { method: 'DELETE' });
+  if (!owner.value || !window.confirm(`移除成员「${member.display_name}」？此账号将失去项目访问权限。`)) return;
+  await update(async (context) => {
+    await api(`${context.path}/members/${member.user_id}`, { method: 'DELETE', signal: context.signal });
+    if (context.signal.aborted) return;
     emit('accessChanged');
-    await loadMembers();
+    if (!context.signal.aborted) await loadMembers(context);
   });
 }
 
 async function createInvite() {
-  await update(async () => {
+  if (!owner.value) return;
+  await update(async (context) => {
     inviteLink.value = '';
-    const result = await post<{ invite_token: string }>(
-      `${path.value}/invites`,
-      {
-        role: inviteRole.value,
-        expires_hours: inviteHours.value,
-      },
-    );
+    const result = await api<{ invite_token: string }>(`${context.path}/invites`, {
+      method: 'POST', signal: context.signal,
+      body: JSON.stringify({ role: inviteRole.value, expires_hours: inviteHours.value }),
+    });
+    if (context.signal.aborted) return;
     const link = new URL('/join', window.location.origin);
     link.hash = new URLSearchParams({ invite: result.invite_token }).toString();
-    if (owner.value) inviteLink.value = link.href;
-    await loadInvites();
+    inviteLink.value = link.href;
+    await loadInvites(context);
   });
 }
 
 async function revokeInvite(invite: Invite) {
-  if (!window.confirm('撤销此邀请？对应链接将立即失效。')) return;
-  await update(async () => {
-    await api(`${path.value}/invites/${invite.id}`, { method: 'DELETE' });
+  if (!owner.value || !window.confirm('撤销此邀请？对应链接将立即失效。')) return;
+  await update(async (context) => {
+    await api(`${context.path}/invites/${invite.id}`, { method: 'DELETE', signal: context.signal });
+    if (context.signal.aborted) return;
     inviteLink.value = '';
-    await loadInvites();
+    await loadInvites(context);
   });
+}
+
+function tokenPayload() {
+  return {
+    name: tokenName.value.trim(),
+    permissions: tokenPermissions.value,
+    expires_at: tokenExpiry.value ? new Date(tokenExpiry.value).toISOString() : null,
+  };
 }
 
 async function downloadProjectSkill() {
-  if (!tokenForm.value?.reportValidity() || !owner.value || busy.value) return;
-  bundleNotice.value = '';
-  await update(async () => {
-    const response = await fetch(`/api${path.value}/skill-bundle`, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: tokenName.value.trim(),
-        permissions: tokenPermissions.value,
-        expires_at: tokenExpiry.value
-          ? new Date(tokenExpiry.value).toISOString()
-          : null,
-      }),
-    });
-    if (!response.ok) {
-      if (response.status === 401)
-        window.dispatchEvent(new CustomEvent('session-expired'));
-      const body = await response
-        .json()
-        .catch(() => ({ detail: '接入包生成失败' }));
-      throw new ApiError(
-        response.status,
-        typeof body.detail === 'string'
-          ? body.detail
-          : '请检查名称、权限与有效期。',
-      );
+  if (!canManageTokens.value || !tokenForm.value?.reportValidity() || !tokenPermissions.value.length) return;
+  await update(async (context) => {
+    bundleNotice.value = '';
+    newToken.value = '';
+    try {
+      const response = await fetch(`/api${context.path}/skill-bundle`, {
+        method: 'POST', credentials: 'same-origin', signal: context.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(tokenPayload()),
+      });
+      if (context.signal.aborted) return;
+      if (!response.ok) {
+        if (response.status === 401) window.dispatchEvent(new CustomEvent('session-expired'));
+        const body = await response.json().catch(() => ({ detail: '接入包生成失败' }));
+        throw new ApiError(response.status, typeof body.detail === 'string' ? body.detail : '请检查名称、权限与有效期。');
+      }
+      const blob = await response.blob();
+      if (context.signal.aborted) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `research-workbench-${context.projectId}-skill.zip`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      bundleNotice.value = '接入包已生成，内含当前项目的连接配置。对应 Token 已列在下方，可随时撤销。';
+      tokenName.value = '';
+      await loadTokens(context);
+    } catch (cause) {
+      if (context.signal.aborted) return;
+      if (!(cause instanceof ApiError && [401, 403].includes(cause.status))) {
+        await loadTokens(context).catch(() => {});
+        if (context.signal.aborted) return;
+        const message = cause instanceof Error ? cause.message : '接入包下载失败。';
+        throw new Error(`${message} 请先核对下方 Token 列表，撤销未收到的接入包凭证后再重新生成。`);
+      }
+      throw cause;
     }
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `research-workbench-${props.projectId}-skill.zip`;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    bundleNotice.value =
-      '专属接入包已生成，包含当前项目的连接配置。对应 Token 已列在下方，可随时撤销。';
-    tokenName.value = '';
-    await loadTokens();
   });
-  if (error.value) {
-    error.value +=
-      ' 若下载中断，请先在下方 Token 列表核对；撤销未收到的接入包凭证后再重新生成。';
-    await loadTokens().catch(() => {});
-  }
 }
 
 async function createToken() {
-  await update(async () => {
+  if (!canManageTokens.value || !tokenForm.value?.reportValidity() || !tokenPermissions.value.length) return;
+  await update(async (context) => {
     newToken.value = '';
-    const result = await post<{ token: string }>(`${path.value}/tokens`, {
-      name: tokenName.value.trim(),
-      permissions: tokenPermissions.value,
-      expires_at: tokenExpiry.value
-        ? new Date(tokenExpiry.value).toISOString()
-        : null,
+    bundleNotice.value = '';
+    const result = await api<{ token: string }>(`${context.path}/tokens`, {
+      method: 'POST', signal: context.signal, body: JSON.stringify(tokenPayload()),
     });
-    if (owner.value) newToken.value = result.token;
+    if (context.signal.aborted) return;
+    newToken.value = result.token;
     tokenName.value = '';
-    await loadTokens();
+    await loadTokens(context);
   });
 }
 
 async function revokeToken(token: TokenMetadata) {
-  if (
-    !window.confirm(
-      `撤销「${token.name}」？使用此 Token 的 API 请求将失去访问权限。`,
-    )
-  )
-    return;
-  await update(async () => {
-    await api(`${path.value}/tokens/${token.id}`, { method: 'DELETE' });
+  if (!canManageTokens.value || !window.confirm(`撤销「${token.name}」？使用此 Token 的 API 请求将失去访问权限。`)) return;
+  await update(async (context) => {
+    await api(`${context.path}/tokens/${token.id}`, { method: 'DELETE', signal: context.signal });
+    if (context.signal.aborted) return;
     newToken.value = '';
-    await loadTokens();
+    await loadTokens(context);
   });
 }
 
 async function copy(value: string, label: string) {
+  const { signal } = requestContext();
   try {
     await navigator.clipboard.writeText(value);
-    copyNotice.value = { label, message: `已复制${label}。` };
+    if (!signal.aborted) copyNotice.value = { label, message: `已复制${label}。` };
   } catch {
-    copyNotice.value = { label, message: '请从输入框选中内容并手动复制。' };
+    if (!signal.aborted) copyNotice.value = { label, message: '请从输入框选中内容并手动复制。' };
   }
+}
+
+function permissionLabel(value: Permission): string {
+  return permissions.find(permission => permission.value === value)?.label ?? value;
 }
 
 function formatDate(value: string | null, empty: string): string {
@@ -309,7 +347,7 @@ function tokenStatus(token: TokenMetadata): string {
       <h2 id="members-heading">项目成员</h2>
       <p v-if="loading" class="muted" role="status">正在查询项目成员…</p>
       <div v-else-if="members.length" class="table-scroll">
-        <table>
+        <table :class="{ 'managed-members': owner }">
           <thead>
             <tr>
               <th scope="col">姓名</th>
@@ -322,12 +360,12 @@ function tokenStatus(token: TokenMetadata): string {
             <tr v-for="member in members" :key="member.user_id">
               <td>{{ member.display_name }}</td>
               <td>{{ member.username }}</td>
-              <td>
+              <td class="member-role">
                 <AppSelect
                   v-if="owner"
                   :aria-label="`${member.display_name} 的角色`"
                   :model-value="member.role"
-                  :disabled="busy"
+                  :disabled="busy || loading"
                   :options="
                     memberRoles.map((value) => ({
                       value,
@@ -339,7 +377,7 @@ function tokenStatus(token: TokenMetadata): string {
                 <span v-else>{{ roleLabels[member.role] }}</span>
               </td>
               <td v-if="owner">
-                <button :disabled="busy" @click="removeMember(member)">
+                <button :disabled="busy || loading" @click="removeMember(member)">
                   移除
                 </button>
               </td>
@@ -349,224 +387,233 @@ function tokenStatus(token: TokenMetadata): string {
       </div>
       <p v-else-if="!error" class="muted">此项目暂无可查看的成员。</p>
       <p v-if="!owner" class="help">
-        项目所有者可以管理成员、邀请和 API Token。
+        项目管理员负责成员角色与邀请。
       </p>
       <AppDisclosure title="角色权限">
         <dl class="role-guide">
-          <dt>所有者</dt>
-          <dd>管理整个项目，包括成员、邀请和 API Token。</dd>
-          <dt>编辑者</dt>
-          <dd>维护研究文档、幻灯片、任务和实验运行。</dd>
+          <dt>项目管理员</dt>
+          <dd>拥有完整研究协作权限，并管理项目设置、成员邀请与授权、全项目凭证。</dd>
+          <dt>研究协作者</dt>
+          <dd>维护研究材料、文献、文档、幻灯片与任务，管理所有实验运行、结果、产物和手工费用，并签发和管理自己的实验凭证。</dd>
           <dt>实验执行者</dt>
           <dd>认领排队任务，提交实验，并更新自己创建的运行及产物。</dd>
           <dt>查看者</dt>
           <dd>查看项目内容和实验结果。</dd>
         </dl>
+        <p class="help">站点管理员可访问所有项目并管理账号；项目管理员负责对应项目。</p>
       </AppDisclosure>
     </section>
 
-    <template v-if="owner">
-      <section
-        class="form-panel team-section"
-        aria-labelledby="invites-heading"
-      >
-        <h2 id="invites-heading">邀请成员</h2>
-        <form class="team-form" @submit.prevent="createInvite">
-          <div class="form-grid">
-            <label
-              >邀请角色
-              <AppSelect
-                v-model="inviteRole"
-                :options="
-                  (['viewer', 'runner', 'editor'] as const).map((value) => ({
-                    value,
-                    label: roleLabels[value],
-                  }))
-                "
-              />
-            </label>
-            <label
-              >有效期（小时）<input
-                v-model.number="inviteHours"
-                type="number"
-                min="1"
-                max="8760"
-                required
-            /></label>
-          </div>
-          <div class="actions">
-            <button class="primary" :disabled="busy">生成邀请链接</button>
-          </div>
-        </form>
-        <div v-if="inviteLink" class="team-disclosure">
+    <section v-if="owner"
+      class="form-panel team-section"
+      aria-labelledby="invites-heading"
+    >
+      <h2 id="invites-heading">邀请成员</h2>
+      <form class="team-form" @submit.prevent="createInvite">
+        <div class="form-grid">
           <label
-            >邀请链接<input
-              :value="inviteLink"
-              readonly
-              @focus="($event.target as HTMLInputElement).select()"
+            >邀请角色
+            <AppSelect
+              v-model="inviteRole"
+              :options="
+                (['viewer', 'runner', 'editor'] as const).map((value) => ({
+                  value,
+                  label: roleLabels[value],
+                }))
+              "
+            />
+          </label>
+          <label
+            >有效期（小时）<input
+              v-model.number="inviteHours"
+              type="number"
+              min="1"
+              max="8760"
+              required
           /></label>
-          <div class="actions">
-            <button @click="copy(inviteLink, '邀请链接')">复制链接</button>
-            <button @click="inviteLink = ''">收起</button>
-          </div>
-          <p
-            v-if="copyNotice?.label === '邀请链接'"
-            class="notice"
-            role="status"
-          >
-            {{ copyNotice.message }}
-          </p>
-          <p class="help">链接仅展示一次，可供一位成员使用。</p>
         </div>
-        <div v-if="invites.length" class="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">邀请角色</th>
-                <th scope="col">到期时间</th>
-                <th scope="col">状态</th>
-                <th scope="col">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="invite in invites" :key="invite.id">
-                <td>{{ roleLabels[invite.role] }}</td>
-                <td>{{ formatDate(invite.expires_at, '未设定') }}</td>
-                <td>{{ inviteStatus(invite) }}</td>
-                <td>
-                  <button
-                    v-if="inviteStatus(invite) === '待接受'"
-                    :disabled="busy"
-                    @click="revokeInvite(invite)"
-                  >
-                    撤销邀请
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+        <div class="actions">
+          <button class="primary" :disabled="busy || loading">生成邀请链接</button>
         </div>
-        <p v-else-if="!loading && !error" class="muted">暂无邀请记录。</p>
-      </section>
-
-      <section class="form-panel team-section" aria-labelledby="tokens-heading">
-        <h2 id="tokens-heading">API Token 与项目 Skill</h2>
-        <p class="muted">
-          Token 仅限当前项目使用。
+      </form>
+      <div v-if="inviteLink" class="team-disclosure">
+        <label
+          >邀请链接<input
+            :value="inviteLink"
+            readonly
+            @focus="($event.target as HTMLInputElement).select()"
+        /></label>
+        <div class="actions">
+          <button @click="copy(inviteLink, '邀请链接')">复制链接</button>
+          <button @click="inviteLink = ''">收起</button>
+        </div>
+        <p
+          v-if="copyNotice?.label === '邀请链接'"
+          class="notice"
+          role="status"
+        >
+          {{ copyNotice.message }}
         </p>
-        <form ref="tokenForm" class="team-form" @submit.prevent="createToken">
-          <div class="form-grid">
-            <label
-              >名称<input
-                v-model.trim="tokenName"
-                required
-                maxlength="120"
-                placeholder="例如：评估流水线"
-            /></label>
-            <label
-              >到期时间（可选）<input
-                v-model="tokenExpiry"
-                type="datetime-local"
-            /></label>
-          </div>
-          <fieldset class="token-permissions">
-            <legend>权限</legend>
-            <label
-              v-for="permission in permissions"
-              :key="permission.value"
-              class="checkbox"
-            >
-              <input
-                v-model="tokenPermissions"
-                type="checkbox"
-                :value="permission.value"
-              />
-              <span
-                ><code>{{ permission.value }}</code>
-                {{ permission.label }}</span
-              >
-            </label>
-          </fieldset>
-          <div class="actions">
-            <button
-              class="primary"
-              :disabled="busy || !tokenPermissions.length"
-            >
-              生成 Token
-            </button>
-            <button
-              type="button"
-              :disabled="busy || !tokenPermissions.length"
-              @click="downloadProjectSkill"
-            >
-              下载项目 Skill（含凭证）
-            </button>
-          </div>
-          <p class="help">
-            每次下载会生成独立 Token，沿用上方权限与有效期。
-            下载包内含凭证，请仅交给指定协作者或 Agent。
-          </p>
-          <p v-if="bundleNotice" class="notice" role="status">
-            {{ bundleNotice }}
-          </p>
-        </form>
-        <div v-if="newToken" class="team-disclosure">
+        <p class="help">链接仅展示一次，可供一位成员使用。</p>
+      </div>
+      <div v-if="invites.length" class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">邀请角色</th>
+              <th scope="col">到期时间</th>
+              <th scope="col">状态</th>
+              <th scope="col">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="invite in invites" :key="invite.id">
+              <td>{{ roleLabels[invite.role] }}</td>
+              <td>{{ formatDate(invite.expires_at, '未设定') }}</td>
+              <td>{{ inviteStatus(invite) }}</td>
+              <td>
+                <button
+                  v-if="inviteStatus(invite) === '待接受'"
+                  :disabled="busy || loading"
+                  @click="revokeInvite(invite)"
+                >
+                  撤销邀请
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-else-if="!loading && !error" class="muted">暂无邀请记录。</p>
+    </section>
+
+    <section v-if="canManageTokens" class="form-panel team-section" aria-labelledby="tokens-heading">
+      <h2 id="tokens-heading">{{ owner ? '项目实验凭证' : '我的实验凭证' }}</h2>
+      <p v-if="owner" class="muted">
+        查看和撤销全项目 Token，包括成员凭证。此处新建的项目凭证独立于个人成员角色。
+      </p>
+      <p v-else class="muted">
+        为实验脚本或 Agent 生成 Token，或下载已配置的项目 Skill。这里展示你签发的个人凭证。
+      </p>
+      <p class="help">
+        个人凭证绑定成员账号，有效权限随项目角色调整；移出项目或停用账号会撤销凭证。项目管理员也可撤销个人凭证。
+        所有 Token 仅用于当前项目，只能更新各自创建的实验运行及其产物。
+      </p>
+      <form ref="tokenForm" class="team-form" @submit.prevent="createToken">
+        <div class="form-grid">
           <label
-            >新 Token<input
-              :value="newToken"
-              readonly
-              @focus="($event.target as HTMLInputElement).select()"
+            >名称<input
+              v-model.trim="tokenName"
+              required
+              maxlength="120"
+              placeholder="例如：评估流水线"
           /></label>
-          <div class="actions">
-            <button @click="copy(newToken, ' API Token')">复制 Token</button>
-            <button @click="newToken = ''">收起</button>
-          </div>
-          <p
-            v-if="copyNotice?.label === ' API Token'"
-            class="notice"
-            role="status"
+          <label
+            >到期时间（可选）<input
+              v-model="tokenExpiry"
+              type="datetime-local"
+          /></label>
+        </div>
+        <fieldset class="token-permissions">
+          <legend>权限</legend>
+          <label
+            v-for="permission in permissions"
+            :key="permission.value"
+            class="checkbox"
           >
-            {{ copyNotice.message }}
-          </p>
-          <p class="help">此凭证仅展示一次。请立即复制并存放在安全的位置。</p>
+            <input
+              v-model="tokenPermissions"
+              type="checkbox"
+              :value="permission.value"
+            />
+            <span>{{ permission.label }}</span>
+          </label>
+        </fieldset>
+        <div class="actions">
+          <button
+            class="primary"
+            :disabled="busy || loading || !tokenPermissions.length"
+          >
+            生成 Token
+          </button>
+          <button
+            type="button"
+            :disabled="busy || loading || !tokenPermissions.length"
+            @click="downloadProjectSkill"
+          >
+            下载已配置的 Skill
+          </button>
         </div>
-        <div v-if="tokens.length" class="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">名称与前缀</th>
-                <th scope="col">权限</th>
-                <th scope="col">最近使用</th>
-                <th scope="col">到期时间</th>
-                <th scope="col">状态</th>
-                <th scope="col">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="token in tokens" :key="token.id">
-                <td>
-                  {{ token.name }}<br /><code>{{ token.prefix }}…</code>
-                </td>
-                <td>{{ token.permissions.join('、') }}</td>
-                <td>{{ formatDate(token.last_used_at, '尚未使用') }}</td>
-                <td>{{ formatDate(token.expires_at, '无到期时间') }}</td>
-                <td>{{ tokenStatus(token) }}</td>
-                <td>
-                  <button
-                    v-if="!token.revoked_at"
-                    :disabled="busy"
-                    @click="revokeToken(token)"
-                  >
-                    撤销 Token
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+        <p class="help">
+          每次下载会生成独立 Token，沿用上方权限与有效期。
+          下载包内含凭证，请仅交给指定的实验脚本或 Agent。
+        </p>
+        <p v-if="bundleNotice" class="notice" role="status">
+          {{ bundleNotice }}
+        </p>
+      </form>
+      <div v-if="newToken" class="team-disclosure">
+        <label
+          >新 Token<input
+            :value="newToken"
+            readonly
+            @focus="($event.target as HTMLInputElement).select()"
+        /></label>
+        <div class="actions">
+          <button @click="copy(newToken, ' API Token')">复制 Token</button>
+          <button @click="newToken = ''">收起</button>
         </div>
-        <p v-else-if="!loading && !error" class="muted">暂无 API Token。</p>
-      </section>
-    </template>
+        <p
+          v-if="copyNotice?.label === ' API Token'"
+          class="notice"
+          role="status"
+        >
+          {{ copyNotice.message }}
+        </p>
+        <p class="help">此凭证仅展示一次。请立即复制并存放在安全的位置。</p>
+      </div>
+      <div v-if="tokens.length" class="table-scroll">
+        <table class="token-table">
+          <thead>
+            <tr>
+              <th scope="col">名称与前缀</th>
+              <th v-if="owner" scope="col">归属</th>
+              <th scope="col">签发权限</th>
+              <th scope="col">最近使用</th>
+              <th scope="col">到期时间</th>
+              <th scope="col">状态</th>
+              <th scope="col">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="token in tokens" :key="token.id">
+              <td>
+                {{ token.name }}<br /><code>{{ token.prefix }}…</code>
+              </td>
+              <td v-if="owner" class="token-owner">{{ token.member_user_id ? (token.member_display_name || '项目成员') : '项目凭证' }}</td>
+              <td class="permission-cell">
+                <ul class="permission-list">
+                  <li v-for="permission in token.permissions" :key="permission">{{ permissionLabel(permission) }}</li>
+                </ul>
+              </td>
+              <td>{{ formatDate(token.last_used_at, '尚未使用') }}</td>
+              <td>{{ formatDate(token.expires_at, '无到期时间') }}</td>
+              <td>{{ tokenStatus(token) }}</td>
+              <td>
+                <button
+                  v-if="!token.revoked_at"
+                  :disabled="busy || loading"
+                  @click="revokeToken(token)"
+                >
+                  撤销 Token
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-else-if="!loading && !error" class="muted">暂无 API Token。</p>
+    </section>
   </main>
 </template>
 
@@ -621,5 +668,63 @@ function tokenStatus(token: TokenMetadata): string {
 }
 .team-disclosure {
   padding-block: var(--space-3);
+}
+
+.team-section .table-scroll {
+  position: relative;
+}
+.team-section th {
+  white-space: nowrap;
+}
+.team-section td {
+  overflow-wrap: anywhere;
+}
+.team-section .member-role {
+  white-space: nowrap;
+}
+.managed-members {
+  min-width: 32rem;
+}
+.token-table {
+  min-width: 56rem;
+}
+.token-table td:first-child {
+  min-width: 9rem;
+  max-width: 16rem;
+}
+.team-section .permission-cell {
+  min-width: 15rem;
+  max-width: 22rem;
+  white-space: normal;
+}
+.permission-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.token-owner {
+  min-width: 6rem;
+}
+@media (max-width: 700px) {
+  .team-page {
+    font-size: 16px;
+  }
+  .team-page button,
+  .team-page :deep(.app-select-trigger),
+  .team-page input:not([type="checkbox"]),
+  .token-permissions .checkbox {
+    min-height: 44px;
+  }
+  .team-page input:not([type="checkbox"]) {
+    font-size: 16px;
+  }
+  .role-guide {
+    grid-template-columns: 1fr;
+  }
+  .role-guide dt:not(:first-child) {
+    margin-top: var(--space-3);
+  }
 }
 </style>

@@ -124,7 +124,7 @@ def test_bundle_token_expiration(bundle):
 
 
 @pytest.mark.parametrize('role', ['owner', 'editor', 'runner', 'viewer'])
-def test_bundle_only_project_owner_can_download(bundle, role):
+def test_bundle_project_owner_and_collaborator_can_download(bundle, role):
     admin, application, project, _, _ = bundle
     other = admin.post('/api/projects', json={'name': 'Other'}).json()
     invitation = admin.post(f'/api/projects/{project["id"]}/invites', json={
@@ -138,7 +138,7 @@ def test_bundle_only_project_owner_can_download(bundle, role):
         assert joined.status_code == 200
         if role == 'owner':
             assert admin.patch(f'/api/projects/{project["id"]}/members/{joined.json()["id"]}', json={'role': 'owner'}).status_code == 200
-        assert download(member, project['id']).status_code == (200 if role == 'owner' else 403)
+        assert download(member, project['id']).status_code == (200 if role in {'owner', 'editor'} else 403)
         assert download(member, other['id']).status_code == 404
     with TestClient(application) as anonymous:
         assert download(anonymous, project['id']).status_code == 401

@@ -280,7 +280,7 @@ onBeforeRouteLeave(canLeave);
               <div class="form-footer"><button class="primary" type="submit" :disabled="busy || (!dirty && !isNew)"><Save :size="16" />{{ saving ? '保存中…' : '保存文献' }}</button><button v-if="current" class="delete-reference" type="button" :disabled="busy" @click="remove"><Trash2 :size="15" />{{ deleting ? '删除中…' : '删除' }}</button></div>
             </form>
             <div v-else-if="current" class="reference-readonly"><h3>{{ current.title }}</h3><p>{{ current.authors || '作者待补充' }}</p><p class="muted">{{ [current.year, current.venue, readingStatusLabels[current.reading_status]].filter(Boolean).join(' · ') }}</p><h3 class="notes-heading">阅读笔记</h3><p class="readonly-notes">{{ current.notes || '暂无阅读笔记。' }}</p></div>
-            <p v-else class="reference-empty">当前项目角色可查看文献，请联系项目所有者添加条目。</p>
+            <p v-else class="reference-empty">当前项目角色可查看文献，请联系项目管理员添加条目。</p>
             <section v-if="current || canEdit" class="citation-section" aria-label="引用文本">
               <div class="citation-heading"><h3>引用文本</h3><a v-if="source" :href="source" target="_blank" rel="noopener noreferrer"><ExternalLink :size="14" />打开来源</a></div>
               <p v-if="draft.title.trim()" class="citation-text">{{ citation }}</p><p v-else class="muted">填写论文信息后生成引用文本。</p>

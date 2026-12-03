@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from sqlalchemy import func, select
 
 from . import db
-from .access import Principal, authorize
+from .access import Principal, authorize, authorize_token_management, revoke_member_tokens
 from .auth import digest
 from .schemas import InviteCreate, MemberPatch, TokenCreate
 
@@ -19,25 +19,30 @@ SKILL_ARCHIVE_PATH = Path("web/dist/downloads/research-workbench-skill.zip")
 
 INVITE_FIELDS = ("id", "role", "created_at", "expires_at", "consumed_at", "revoked_at")
 TOKEN_FIELDS = ("id", "name", "prefix", "permissions", "expires_at", "created_at",
-                "last_used_at", "revoked_at")
+                "last_used_at", "revoked_at", "member_user_id")
 
 
 def timestamp(value: datetime):
     return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
 
 
-def issue_token(conn, project_id, payload: TokenCreate):
+def issue_token(conn, project_id, payload: TokenCreate, actor):
+    role = authorize_token_management(conn, actor, project_id)
+    member_user_id = actor.user["id"] if role == "editor" else None
     secret = "wbp_" + token_urlsafe(32)
     now = datetime.now(timezone.utc)
     if payload.expires_at is not None and payload.expires_at <= now:
         raise HTTPException(422, "Token expiration must be in the future")
     token = db.create(
         conn, db.api_tokens, id=db.new_id(), project_id=str(project_id),
+        member_user_id=member_user_id,
         secret_hash=digest(secret), prefix=secret[:12], name=payload.name,
         permissions=list(dict.fromkeys(payload.permissions)), created_at=timestamp(now),
         expires_at=timestamp(payload.expires_at) if payload.expires_at else None,
     )
-    return {**{key: token[key] for key in TOKEN_FIELDS}, "token": secret}
+    display_name = conn.scalar(select(db.users.c.display_name).where(db.users.c.id == member_user_id))
+    return {**{key: token[key] for key in TOKEN_FIELDS}, "token": secret,
+            "member_display_name": display_name}
 
 
 def build_skill_bundle(template: bytes, config: dict) -> bytes:
@@ -90,8 +95,9 @@ def router(engine):
                     members.c.project_id == str(project_id), members.c.role == "owner",
                 ))
                 if owners == 1:
-                    raise HTTPException(409, "A project must retain at least one owner")
+                    raise HTTPException(409, "项目须保留至少一名项目管理员")
             if role is None:
+                revoke_member_tokens(conn, user_id, project_id)
                 conn.execute(members.delete().where(*identity))
                 return Response(status_code=204)
             conn.execute(members.update().where(*identity).values(role=role))
@@ -134,19 +140,18 @@ def router(engine):
     def create_token(project_id: UUID, payload: TokenCreate, actor: Principal):
         with db.write_transaction(engine) as conn:
             db.get(conn, db.projects, project_id)
-            authorize(conn, actor, project_id, "project:manage")
-            return issue_token(conn, project_id, payload)
+            return issue_token(conn, project_id, payload, actor)
 
     @api.post("/skill-bundle")
     def download_skill(project_id: UUID, payload: TokenCreate, actor: Principal, request: Request):
         with db.write_transaction(engine) as conn:
             project = db.get(conn, db.projects, project_id)
-            authorize(conn, actor, project_id, "project:manage")
+            authorize_token_management(conn, actor, project_id)
             try:
                 template = SKILL_ARCHIVE_PATH.read_bytes()
             except OSError as exc:
                 raise HTTPException(503, "Skill bundle is unavailable") from exc
-            token = issue_token(conn, project_id, payload)
+            token = issue_token(conn, project_id, payload, actor)
             config = {
                 "url": str(request.base_url).rstrip("/"),
                 "project_id": str(project_id), "project_name": project["name"],
@@ -166,16 +171,25 @@ def router(engine):
     @api.get("/tokens")
     def list_tokens(project_id: UUID, actor: Principal):
         with engine.connect() as conn:
-            authorize(conn, actor, project_id, "project:manage")
-            return db.fetch(conn, select(*(tokens.c[key] for key in TOKEN_FIELDS)).where(
+            role = authorize_token_management(conn, actor, project_id)
+            query = select(
+                *(tokens.c[key] for key in TOKEN_FIELDS),
+                db.users.c.display_name.label("member_display_name"),
+            ).select_from(tokens.outerjoin(db.users, tokens.c.member_user_id == db.users.c.id)).where(
                 tokens.c.project_id == str(project_id),
-            ).order_by(tokens.c.created_at.desc()))
+            )
+            if role == "editor":
+                query = query.where(tokens.c.member_user_id == actor.user["id"])
+            return db.fetch(conn, query.order_by(tokens.c.created_at.desc()))
 
     def revoke(project_id, resource_id, actor, relation):
         with db.write_transaction(engine) as conn:
-            authorize(conn, actor, project_id, "project:manage")
+            role = (authorize_token_management(conn, actor, project_id) if relation is tokens else
+                    authorize(conn, actor, project_id, "project:manage"))
             item = db.get(conn, relation, resource_id)
-            if item["project_id"] != str(project_id):
+            if item["project_id"] != str(project_id) or (
+                relation is tokens and role == "editor" and item["member_user_id"] != actor.user["id"]
+            ):
                 raise HTTPException(404, "Resource not found")
             if item["revoked_at"] is None:
                 db.update(conn, relation, resource_id, {"revoked_at": db.now()})

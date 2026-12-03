@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import func, select
 
 from . import db
-from .access import Principal
+from .access import Principal, revoke_member_tokens
 from .account_schemas import (
     Account, AccountPatch, AdminUser, PasswordChange, PasswordReset, ResetPreview,
     Session, UserStatusPatch,
@@ -163,6 +163,7 @@ def router(engine):
                 "version": user["version"] + 1,
             })
             if payload.disabled:
+                revoke_member_tokens(conn, user["id"])
                 revoke_sessions(conn, user["id"])
                 revoke_resets(conn, user["id"], timestamp)
             return admin_user(conn, user)

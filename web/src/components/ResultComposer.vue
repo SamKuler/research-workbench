@@ -27,7 +27,7 @@ const busy = computed(() => loading.value || saving.value);
 const canSave = computed(() => runId.value && title.value.trim() && key.value.trim() && !busy.value && (!props.resultId || source.value));
 function problem(reason: unknown) {
   if (reason instanceof ApiError && reason.status === 409) { conflict.value = true; return '此结果已有新版本，或这个标识已被使用。当前草稿已保留，请核对最新结果后再保存。'; }
-  if (reason instanceof ApiError && reason.status === 403) return '当前账号无法为此运行保存结果。实验执行者可整理自己创建的运行；项目所有者或编辑者可管理项目结果。草稿已保留。';
+  if (reason instanceof ApiError && reason.status === 403) return '当前账号无法为此运行保存结果。实验执行者可整理自己创建的运行；项目管理员或研究协作者可管理项目结果。草稿已保留。';
   return reason instanceof Error ? reason.message : '保存失败，草稿已保留，请重试。';
 }
 async function load() {

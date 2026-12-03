@@ -60,7 +60,7 @@ async function save() {
   } catch (reason) {
     if (request !== generation) return;
     conflict.value = reason instanceof ApiError && reason.status === 409;
-    error.value = conflict.value ? props.outputResultId ? '统计结果已有新版本，当前配方已保留。请核对输出基线后重试。' : '此运行已存在同标识结果。统计配方已保留，请换一个结果标识后保存。' : reason instanceof ApiError && reason.status === 403 ? '当前账号无权整理此来源运行。实验执行者可整理自己的运行；项目所有者或编辑者可管理项目结果。' : reason instanceof Error ? reason.message : '统计失败，请重试。';
+    error.value = conflict.value ? props.outputResultId ? '统计结果已有新版本，当前配方已保留。请核对输出基线后重试。' : '此运行已存在同标识结果。统计配方已保留，请换一个结果标识后保存。' : reason instanceof ApiError && reason.status === 403 ? '当前账号无权整理此来源运行。实验执行者可整理自己的运行；项目管理员或研究协作者可管理项目结果。' : reason instanceof Error ? reason.message : '统计失败，请重试。';
   } finally { if (request === generation) saving.value = false; }
 }
 async function acceptLatestOutput() {

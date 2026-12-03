@@ -67,6 +67,7 @@ invites = table(
 )
 api_tokens = table(
     "api_tokens", identifier(), reference("project_id", "projects"),
+    reference("member_user_id", "users", nullable=True),
     Column("secret_hash", String, nullable=False, unique=True),
     text_field("name"), text_field("prefix"), Column("permissions", JSON, nullable=False),
     text_field("expires_at", nullable=True), text_field("created_at"),
@@ -179,6 +180,10 @@ def open_database(data_dir: Path):
         ):
             if name not in user_columns:
                 conn.exec_driver_sql(f'ALTER TABLE users ADD COLUMN "{name}" {definition}')
+        token_columns = {column["name"] for column in inspect(conn).get_columns("api_tokens")}
+        if "member_user_id" not in token_columns:
+            conn.exec_driver_sql("ALTER TABLE api_tokens ADD COLUMN member_user_id TEXT REFERENCES users(id)")
+        conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_api_tokens_member_user_id ON api_tokens (member_user_id)")
         session_columns = {column["name"] for column in inspect(conn).get_columns("sessions")}
         for name in ("id", "created_at", "last_seen_at", "user_agent", "ip_address"):
             if name not in session_columns:
