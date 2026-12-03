@@ -1,6 +1,6 @@
 .tiptap .tableWrapper { overflow-x: auto; }
-.tiptap table { table-layout: fixed; border-collapse: collapse; }
-.tiptap td, .tiptap th { position: relative; min-width: 48px; }
+.tiptap .document-table { table-layout: fixed; border-collapse: collapse; }
+.tiptap .document-table > :is(tbody, thead, tfoot) > tr > :is(td, th) { position: relative; min-width: 48px; }
 .tiptap .selectedCell::after { content: ''; position: absolute; inset: 0; background: rgb(23 107 135 / 12%); pointer-events: none; }
 .tiptap .column-resize-handle { position: absolute; right: -2px; top: 0; bottom: -2px; width: 4px; background: var(--accent, #176b87); pointer-events: none; }
 .tiptap.resize-cursor { cursor: col-resize; }

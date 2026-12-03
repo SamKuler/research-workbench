@@ -1131,13 +1131,12 @@ td progress {
   pointer-events: none;
   color: #8595a1;
 }
-.tiptap table {
+.tiptap .document-table {
   table-layout: fixed;
   margin: 20px 0;
   width: 100%;
 }
-.tiptap td,
-.tiptap th {
+.tiptap .document-table > :is(tbody, thead, tfoot) > tr > :is(td, th) {
   border: 1px solid #cddae3;
   min-width: 50px;
   padding: 9px;

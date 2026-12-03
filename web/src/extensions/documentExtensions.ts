@@ -48,7 +48,7 @@ export function createDocumentExtensions(options: {
       HTMLAttributes: { referrerpolicy: 'no-referrer' },
       resize: options.editable === false ? false : { enabled: true, alwaysPreserveAspectRatio: true, minWidth: 32, minHeight: 32 },
     }),
-    TableKit.configure({ table: { resizable: options.editable !== false } }),
+    TableKit.configure({ table: { resizable: options.editable !== false, HTMLAttributes: { class: 'document-table' } } }),
     TextAlign.configure({ types: ['heading', 'paragraph'] }),
     Mathematics.configure({
       katexOptions: { throwOnError: false, trust: false },
