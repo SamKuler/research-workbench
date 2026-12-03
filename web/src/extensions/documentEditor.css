@@ -1,0 +1,14 @@
+.tiptap .tableWrapper { overflow-x: auto; }
+.tiptap table { table-layout: fixed; border-collapse: collapse; }
+.tiptap td, .tiptap th { position: relative; min-width: 48px; }
+.tiptap .selectedCell::after { content: ''; position: absolute; inset: 0; background: rgb(23 107 135 / 12%); pointer-events: none; }
+.tiptap .column-resize-handle { position: absolute; right: -2px; top: 0; bottom: -2px; width: 4px; background: var(--accent, #176b87); pointer-events: none; }
+.tiptap.resize-cursor { cursor: col-resize; }
+.tiptap [data-resize-container] { max-width: 100%; }
+.tiptap [data-resize-container]:has(img[data-alignment='center']) { justify-content: center; }
+.tiptap [data-resize-container]:has(img[data-alignment='right']) { justify-content: flex-end; }
+.tiptap [data-resize-handle] { background: var(--surface, #fff); border: 1px solid var(--accent, #176b87); width: 9px; height: 9px; }
+.tiptap .tiptap-mathematics-render { cursor: pointer; }
+.tiptap [data-type="inline-math"] { display: inline-block; }
+.tiptap .block-math { overflow-x: auto; }
+.tiptap .ProseMirror-selectednode { outline: 2px solid var(--accent, #176b87); }

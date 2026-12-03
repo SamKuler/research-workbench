@@ -1,0 +1,148 @@
+from json import dumps
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException
+from sqlalchemy import select
+
+from . import db
+from .access import Principal, authorize, scope
+from .schemas import DocumentArchive, DocumentCreate, DocumentPut, DocumentRestore, Kind
+
+DEFAULT_CONTENT = {
+    "doc": {"type": "doc", "content": [{"type": "paragraph"}]},
+    "deck": {},
+}
+
+
+def snapshot(conn, document, actor, restored_from=None):
+    conn.execute(db.document_versions.insert().values(
+        document_id=document["id"], version=document["version"], title=document["title"],
+        content=document["content"], created_at=document["updated_at"],
+        actor_name=actor.token["name"] if actor.token else actor.user["display_name"],
+        restored_from=restored_from,
+    ))
+
+
+def get_version(conn, document_id, version):
+    history = db.document_versions
+    row = conn.execute(select(history).where(
+        history.c.document_id == str(document_id), history.c.version == version,
+    )).mappings().first()
+    if row is None:
+        raise HTTPException(404, "Document version not found")
+    return dict(row)
+
+
+def router(engine):
+    api = APIRouter()
+    documents = db.documents
+
+    @api.get("/documents")
+    def list_documents(
+        actor: Principal, project_id: UUID | None = None, kind: Kind | None = None,
+        include_archived: bool = False,
+    ):
+        query = select(documents).order_by(documents.c.updated_at.desc())
+        if not include_archived:
+            query = query.where(documents.c.archived_at.is_(None))
+        if kind is not None:
+            query = query.where(documents.c.kind == kind)
+        with engine.connect() as conn:
+            return db.fetch(conn, scope(conn, actor, query, documents.c.project_id, project_id))
+
+    @api.post("/documents")
+    def create_document(payload: DocumentCreate, actor: Principal):
+        with db.write_transaction(engine) as conn:
+            authorize(conn, actor, payload.project_id, "documents:write")
+            db.get(conn, db.projects, payload.project_id)
+            content = (payload.content if "content" in payload.model_fields_set
+                       else DEFAULT_CONTENT[payload.kind])
+            document = db.create(
+                conn, documents, id=db.new_id(), project_id=str(payload.project_id),
+                title=payload.title, kind=payload.kind, content=content,
+                version=1, updated_at=db.now(),
+            )
+            snapshot(conn, document, actor)
+            return document
+
+    @api.get("/documents/{document_id}")
+    def read_document(document_id: UUID, actor: Principal):
+        with engine.connect() as conn:
+            doc = db.get(conn, documents, document_id)
+            authorize(conn, actor, doc["project_id"])
+            return doc
+
+    @api.get("/documents/{document_id}/versions")
+    def list_versions(document_id: UUID, actor: Principal):
+        with engine.connect() as conn:
+            document = db.get(conn, documents, document_id)
+            authorize(conn, actor, document["project_id"])
+            history = db.document_versions
+            return db.fetch(conn, select(
+                history.c.version, history.c.title, history.c.created_at,
+                history.c.actor_name, history.c.restored_from,
+            ).where(history.c.document_id == str(document_id)).order_by(history.c.version.desc()))
+
+    @api.get("/documents/{document_id}/versions/{version}")
+    def read_version(document_id: UUID, version: int, actor: Principal):
+        with engine.connect() as conn:
+            document = db.get(conn, documents, document_id)
+            authorize(conn, actor, document["project_id"])
+            return {**get_version(conn, document_id, version), "kind": document["kind"]}
+
+    @api.put("/documents/{document_id}")
+    def save_document(document_id: UUID, payload: DocumentPut, actor: Principal):
+        with db.write_transaction(engine) as conn:
+            document = db.get(conn, documents, document_id)
+            authorize(conn, actor, document["project_id"], "documents:write")
+            if document["version"] != payload.version:
+                raise HTTPException(409, "Document version has changed")
+            if document["archived_at"] is not None:
+                raise HTTPException(409, "Unarchive the document before editing")
+            title = payload.title if payload.title is not None else document["title"]
+            if title == document["title"] and (
+                dumps(payload.content, sort_keys=True) == dumps(document["content"], sort_keys=True)
+            ):
+                return document
+            saved = db.update(conn, documents, document_id, {
+                "title": title, "content": payload.content, "version": document["version"] + 1,
+                "updated_at": db.now(),
+            })
+            snapshot(conn, saved, actor)
+            return saved
+
+    @api.post("/documents/{document_id}/restore")
+    def restore_document(document_id: UUID, payload: DocumentRestore, actor: Principal):
+        with db.write_transaction(engine) as conn:
+            document = db.get(conn, documents, document_id)
+            authorize(conn, actor, document["project_id"], "documents:write")
+            if document["version"] != payload.version:
+                raise HTTPException(409, "Document version has changed")
+            if document["archived_at"] is not None:
+                raise HTTPException(409, "Unarchive the document before restoring a version")
+            source = get_version(conn, document_id, payload.source_version)
+            restored = db.update(conn, documents, document_id, {
+                "title": source["title"], "content": source["content"],
+                "version": document["version"] + 1, "updated_at": db.now(),
+            })
+            snapshot(conn, restored, actor, restored_from=payload.source_version)
+            return restored
+
+    @api.patch("/documents/{document_id}/archive")
+    def archive_document(document_id: UUID, payload: DocumentArchive, actor: Principal):
+        with db.write_transaction(engine) as conn:
+            document = db.get(conn, documents, document_id)
+            authorize(conn, actor, document["project_id"], "documents:write")
+            if document["version"] != payload.version:
+                raise HTTPException(409, "Document version has changed")
+            if (document["archived_at"] is not None) == payload.archived:
+                return document
+            timestamp = db.now()
+            saved = db.update(conn, documents, document_id, {
+                "archived_at": timestamp if payload.archived else None,
+                "version": document["version"] + 1, "updated_at": timestamp,
+            })
+            snapshot(conn, saved, actor)
+            return saved
+
+    return api

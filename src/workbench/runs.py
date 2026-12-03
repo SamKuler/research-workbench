@@ -1,0 +1,197 @@
+from datetime import datetime, timedelta, timezone
+from json import dumps
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException
+from sqlalchemy import select
+from sqlalchemy.dialects.sqlite import insert
+
+from . import db
+from .access import Principal, authorize, authorize_run, scope
+from .results import finalize_results, publish, publish_metrics
+from .schemas import Heartbeat, MetricBatch, RecordBatch, RunCreate, RunPatch
+
+STALE_AFTER = timedelta(seconds=120)
+TASK_OUTCOME = {"completed": "done", "failed": "failed", "cancelled": "todo"}
+
+
+def with_staleness(run):
+    is_stale = (run["status"] == "running" and datetime.now(timezone.utc)
+                - datetime.fromisoformat(run["heartbeat_at"]) > STALE_AFTER)
+    visible = {key: value for key, value in run.items() if key not in {"actor_user_id", "actor_token_id"}}
+    return {**visible, "is_stale": is_stale}
+
+
+def active_run(conn, run_id, actor):
+    run = db.get(conn, db.runs, run_id)
+    authorize_run(conn, actor, run, "runs:write")
+    if run["status"] != "running":
+        raise HTTPException(409, "The run has already ended")
+    return run
+
+
+def record_values(record):
+    values = record.values()
+    for name in ("y_true", "y_pred"):
+        if values[name] is not None:
+            values[name] = int(values[name])
+    return values
+
+
+def equal_record(current, new):
+    if current is None:
+        return False
+    return all(current[key] == value for key, value in new.items() if key != "metadata") and (
+        dumps(current["metadata"], sort_keys=True) == dumps(new["metadata"], sort_keys=True)
+    )
+
+
+def upsert(conn, table, rows, keys):
+    if rows:
+        statement = insert(table)
+        changes = {column.name: statement.excluded[column.name] for column in table.columns
+                   if column.name not in keys}
+        conn.execute(statement.on_conflict_do_update(index_elements=keys, set_=changes), rows)
+
+
+def router(engine):
+    api = APIRouter()
+    runs, tasks, records, metrics = db.runs, db.tasks, db.records, db.metric_history
+
+    @api.get("/runs")
+    def list_runs(actor: Principal, project_id: UUID | None = None, task_id: UUID | None = None):
+        query = select(runs).order_by(runs.c.created_at.desc())
+        if task_id is not None:
+            query = query.where(runs.c.task_id == str(task_id))
+        with engine.connect() as conn:
+            visible = scope(conn, actor, query, runs.c.project_id, project_id)
+            return [with_staleness(run) for run in db.fetch(conn, visible)]
+
+    @api.post("/runs")
+    def create_run(payload: RunCreate, actor: Principal):
+        with db.write_transaction(engine) as conn:
+            authorize(conn, actor, payload.project_id, "runs:write")
+            db.get(conn, db.projects, payload.project_id)
+            values = payload.values()
+            if payload.parent_run_id is not None:
+                parent = db.get(conn, runs, payload.parent_run_id)
+                authorize_run(conn, actor, parent)
+                if parent["project_id"] != str(payload.project_id):
+                    raise HTTPException(409, "Parent and new run must belong to the same project")
+                if "task_id" in payload.model_fields_set and values["task_id"] != parent["task_id"]:
+                    raise HTTPException(409, "Parent and new run must belong to the same task")
+                values["task_id"] = parent["task_id"]
+            timestamp = db.now()
+            if values["task_id"]:
+                task = db.get(conn, tasks, values["task_id"])
+                if task["project_id"] != str(payload.project_id):
+                    if not actor.is_admin:
+                        raise HTTPException(404, "Resource not found")
+                    raise HTTPException(409, "Task and run must belong to the same project")
+                db.update(conn, tasks, values["task_id"], {"status": "running", "updated_at": timestamp})
+            run = db.create(
+                conn, runs, id=db.new_id(), status="running", completed=0, cost_usd=0,
+                input_tokens=0, output_tokens=0, created_at=timestamp, heartbeat_at=timestamp,
+                result_id=db.new_id(), **actor.run_owner_fields(), **values,
+            )
+            publish(conn, run)
+            return with_staleness(run)
+
+    @api.get("/runs/{run_id}")
+    def read_run(run_id: UUID, actor: Principal):
+        with engine.connect() as conn:
+            run = db.get(conn, runs, run_id)
+            authorize_run(conn, actor, run)
+            return with_staleness(run)
+
+    def apply_run_update(run_id, payload, actor, *, allow_terminal_rate=False):
+        with db.write_transaction(engine) as conn:
+            old = db.get(conn, runs, run_id)
+            authorize_run(conn, actor, old, "runs:write")
+            changes = payload.values(patch=True)
+            if old["status"] != "running":
+                if not allow_terminal_rate or set(changes) != {"cny_usd_rate"}:
+                    raise HTTPException(409, "The run has already ended")
+                if changes["cny_usd_rate"] == old["cny_usd_rate"]:
+                    return with_staleness(old)
+                run = db.update(conn, runs, run_id, changes)
+                publish(conn, run)
+                return with_staleness(run)
+            timestamp = db.now()
+            changes["heartbeat_at"] = timestamp
+            if "cost_usd" in changes or "cost_cny" in changes:
+                changes["cost_reported"] = True
+            for field in ("completed", "cost_usd", "cost_cny", "input_tokens", "output_tokens"):
+                if field in changes:
+                    changes[field] = max(old[field], changes[field])
+            terminal = changes.get("status") in TASK_OUTCOME
+            if terminal:
+                changes["finished_at"] = timestamp
+            run = db.update(conn, runs, run_id, changes)
+            if terminal and run["task_id"]:
+                task_runs = select(runs.c.status).where(runs.c.task_id == run["task_id"])
+                running = conn.scalar(task_runs.where(runs.c.status == "running").limit(1))
+                latest = conn.scalar(task_runs.order_by(runs.c.created_at.desc(), runs.c.id.desc()).limit(1))
+                db.update(conn, tasks, run["task_id"], {
+                    "status": "running" if running else TASK_OUTCOME[latest], "updated_at": timestamp,
+                })
+            if terminal:
+                publish_metrics(conn, run)
+                finalize_results(conn, run)
+            if terminal or any(old[field] != run[field] for field in ("total", "cost_usd", "cost_cny", "cny_usd_rate", "cost_reported")):
+                publish(conn, run)
+            return with_staleness(run)
+
+    @api.patch("/runs/{run_id}")
+    def edit_run(run_id: UUID, payload: RunPatch, actor: Principal):
+        return apply_run_update(run_id, payload, actor, allow_terminal_rate=True)
+
+    @api.post("/runs/{run_id}/heartbeat")
+    def heartbeat(run_id: UUID, payload: Heartbeat, actor: Principal):
+        return apply_run_update(run_id, payload, actor)
+
+    @api.post("/runs/{run_id}/records")
+    def write_records(run_id: UUID, batch: RecordBatch, actor: Principal):
+        with db.write_transaction(engine) as conn:
+            run = active_run(conn, run_id, actor)
+            stored = {row["sample_id"]: row for row in db.fetch(
+                conn, select(records).where(records.c.run_id == run["id"]),
+            )}
+            incoming = {record.sample_id: record_values(record) for record in batch.records}
+            changes = [{"run_id": run["id"], **row} for sample_id, row in incoming.items()
+                       if not equal_record(stored.get(sample_id), row)]
+            upsert(conn, records, changes, ["run_id", "sample_id"])
+            run = db.update(conn, runs, run_id, {
+                "heartbeat_at": db.now(),
+                "completed": max(run["completed"], len(stored.keys() | incoming.keys())),
+            })
+            if changes:
+                publish(conn, run)
+            return with_staleness(run)
+
+    @api.get("/runs/{run_id}/records")
+    def list_records(run_id: UUID, actor: Principal):
+        columns = [column for column in records.columns if column.name != "run_id"]
+        with engine.connect() as conn:
+            authorize_run(conn, actor, db.get(conn, runs, run_id))
+            return db.fetch(conn, select(*columns).where(records.c.run_id == str(run_id))
+                            .order_by(records.c.sample_id))
+
+    @api.post("/runs/{run_id}/metrics")
+    def write_metrics(run_id: UUID, batch: MetricBatch, actor: Principal):
+        with db.write_transaction(engine) as conn:
+            run = active_run(conn, run_id, actor)
+            rows = [{"run_id": run["id"], **metric.values()} for metric in batch.metrics]
+            upsert(conn, metrics, rows, ["run_id", "name", "step"])
+            publish_metrics(conn, run, {metric.name for metric in batch.metrics})
+            return {"ok": True}
+
+    @api.get("/runs/{run_id}/metrics")
+    def list_metrics(run_id: UUID, actor: Principal):
+        query = select(metrics.c.name, metrics.c.step, metrics.c.value)
+        with engine.connect() as conn:
+            authorize_run(conn, actor, db.get(conn, runs, run_id))
+            return db.fetch(conn, query.where(metrics.c.run_id == str(run_id))
+                            .order_by(metrics.c.name, metrics.c.step))
+
+    return api

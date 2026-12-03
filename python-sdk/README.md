@@ -1,0 +1,85 @@
+# Research Workbench Python SDK
+
+支持 Python 3.10 及以上。在仓库根目录安装。
+
+```bash
+pip install ./python-sdk
+export WORKBENCH_URL=http://127.0.0.1:8765
+read -rs WORKBENCH_TOKEN
+export WORKBENCH_TOKEN
+```
+
+输入对应项目的 API token。运行与上报需要 `runs:write`，读取项目、任务与结果需要 `read`，创建和认领任务需要 `tasks:write`，上传图片或文件需要 `artifacts:write`。项目 token 的运行写权限仅覆盖该 token 创建的运行。
+
+```python
+from research_workbench import Client
+
+with Client.from_env() as client:
+    project = client.projects()[0]
+    with client.run(project["id"], "检测实验", total=1) as run:
+        run.heartbeat(stage="评估")
+        run.log_records([{"sample_id": "case-1", "y_true": True, "y_pred": True, "score": 0.9}])
+        run.log_metrics({"coverage": 1.0}, step=1)
+```
+
+运行上下文正常退出时标记完成，异常退出时记录失败并继续抛出原异常。通过 `run.heartbeat()` 显式更新心跳，长计算阶段可定期调用。费用、输入 token 和输出 token 均传入累计值。记录以 `sample_id` 覆盖，指标以名称和 step 覆盖。记录、指标和心跳遇暂时性传输错误或 HTTP 502、503、504 时最多重试两次。创建运行、上传附件、导入、聚合和提交最终状态各发送一次。稳定 key 的结果发布遇相同暂时性故障时至多重试两次，409 版本冲突直接返回。若最终状态请求未得到确认，可从页面或读取运行列表查看服务端状态。
+
+`client.results(project_id)` 读取当前结果列表。保存结果的 `id` 和 `revision`，再调用 `client.get_result(result_id, revision=revision)` 可重读固定版本。省略 `revision` 会读取最新版本。
+
+## 运行示例
+
+```bash
+python examples/demo_experiment.py --project-id PROJECT_ID --count 20 --delay 1
+python examples/general_results.py --project-id PROJECT_ID
+```
+
+合成样例每秒上报一条固定模式的记录，并模拟费用与 token 用量。可传入 `--task-id` 关联任务。
+
+## 重跑与双币费用
+
+`client.run(project_id, name, parent_run_id=previous_run_id)` 创建独立运行并关联来源；省略 task_id 时继承来源任务。旧运行和旧结果保持可读。
+
+`run.heartbeat(cost_usd=美元累计金额, cost_cny=人民币累计金额, cny_usd_rate=记录的汇率)` 分别上报原币费用；汇率表示 1 CNY 等于多少 USD。可只传使用的币种。缺失汇率的人民币费用保留原币并标记待折算，汇总范围会明确提示。
+
+## 通用结果
+
+同一运行可发布多份可版本化结果。以下接口接受实验脚本提供的普通 Python 字典和列表；数值必须有限，缺失值为 `None`。
+
+```python
+with client.run(project_id, "评估", config=experiment_config) as run:
+    metrics = run.log_result_metrics("evaluation", "评估汇总", measured_metrics)
+    table = run.log_table("samples", "样本结果", measured_rows, columns=[
+        {"key": "variant", "type": "string"},
+        {"key": "score", "type": "number"},
+    ])
+    chart = run.log_chart("curve", "迭代曲线", measured_series,
+                         x_label="迭代", y_label="得分")
+    note = run.log_text("analysis", "分析", analysis_markdown, format="markdown")
+    image = run.log_image("plot", "结果图", image_path)
+    file = run.log_file("raw", "原始输出", output_path)
+    imported = run.import_table("imported", "导入数据", csv_or_json_path)
+
+fixed = client.get_result(table["id"], revision=table["revision"])
+versions = client.revisions(table["id"])
+page = client.list_results(project_id, run_id=run.id, kind="table", limit=50, offset=0)
+```
+
+`run.publish_result(key, title, kind, payload, metadata=None, expected_revision=None)` 是统一入口，最后两项使用关键字参数。key 在运行内稳定；相同内容保留修订，更新同 key 保持 ID 并产生新 revision，kind 保持固定。`expected_revision=0` 要求新建；传入当前 revision 可检测并发更新。自动 key `summary` 和 `metric:` 前缀由服务器管理。`log_metrics(values, step)` 保留既有过程指标行为，并自动生成每个指标的曲线结果。
+
+便利方法接受关键字 `metadata`、`expected_revision`；图片与文件另支持 `caption`。`log_result_metrics` 支持 `units` 和 `directions`；`log_chart` 支持 `chart_type='line'|'bar'|'scatter'`，series 形如 `[{"name": "方案A", "points": [{"x": 0, "y": 0.5}]}]`。缺失 y 使用 `None` 保留曲线间断。表格 columns 必填，type 为 `number/string/boolean`，每行字典使用列 key。CSV/JSON 导入调用服务端推断类型；普通文件上传上限 50 MiB，PNG/JPEG 为 20 MiB、3,200 万像素。
+
+`run.aggregate_result(source_id, revision=N, key="grouped", title="分组统计", group_by=["variant"], aggregations=[{"column": "score", "op": "mean", "as": "mean"}])` 从固定表格修订生成源运行中的新表格。支持 count、mean、std、min、max、sum、median、rate、ci95_low、ci95_high。count 统计非缺失项，std 为样本标准差，CI95 使用 Student-t；std/CI 样本少于 2 时为 null。添加 count 列可同时展示有效样本数。
+
+运行完成后，已有 Run 对象仍可发布、导入、聚合结果并上传附件。心跳、样本和过程指标保持原有生命周期。`upload_image` 保留旧接口；`upload_file` 只上传附件，返回 ID 可交给 `publish_result`。`log_image/log_file` 先上传再发布；重新调用整个方法会创建新附件，网络故障时先核对服务器。SDK 返回结果为普通字典。列表默认省略 payload，`include_payload=True` 可包含内容。
+
+详细 payload 与 HTTP API 见 [产品 Skill 接入参考](../skills/research-workbench/references/sdk.md#通用结果)。
+
+```bash
+python examples/general_results.py --project-id PROJECT_ID --output /tmp/general-results.json
+```
+
+此示例向配置的工作台发布明确标注的合成结果，覆盖分类记录、数学分数、五轮曲线、分组统计、文本、PNG、CSV、JSON 和 PDF。它验证终态补充、固定版本与最新版本差异、相同内容幂等、版本列表与结果分页，输出可供网页验收使用的结果 ID。示例本身没有模型调用或付费实验。
+
+显式 `expected_revision` 的版本前置条件优先于相同内容判断。若服务器已经写入、响应在网络中丢失，SDK 重发同一 CAS 请求可能得到 409；此时读取最新内容和版本核对写入结果，再决定后续更新。省略版本前置条件的相同内容发布可直接幂等重试。
+
+运行终结会保存最终状态的结果修订。终态补写已有结果前，重新读取当前 revision 作为 CAS 前置条件；已保存的固定版本继续可读。

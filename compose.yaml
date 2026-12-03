@@ -1,0 +1,25 @@
+services:
+  workbench:
+    build:
+      context: .
+      target: ${WORKBENCH_BUILD_TARGET:-production}
+    init: true
+    restart: unless-stopped
+    environment:
+      FORWARDED_ALLOW_IPS: ${WORKBENCH_FORWARDED_ALLOW_IPS:-127.0.0.1}
+      WORKBENCH_SECURE_COOKIE: ${WORKBENCH_SECURE_COOKIE:-false}
+    ports:
+      - "${WORKBENCH_BIND_HOST:-127.0.0.1}:${WORKBENCH_PORT:-8765}:8765"
+    volumes:
+      - workbench-data:/data
+    cpus: 1.5
+    mem_limit: 1g
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+volumes:
+  workbench-data:

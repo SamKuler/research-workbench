@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1.0">
+    <title>研究工作台</title>
+    <script>try { document.documentElement.dataset.navigation = localStorage.getItem('workbench.navigation.compact') === '1' ? 'compact' : 'expanded'; } catch {}</script>
+    <link rel="stylesheet" href="/startup.css">
+  </head>
+  <body>
+    <div id="app"><main class="startup" aria-busy="true"><aside class="startup-sidebar" aria-hidden="true"><div class="startup-mark"></div><div class="startup-nav"></div><div class="startup-nav"></div><div class="startup-nav"></div><div class="startup-nav"></div><div class="startup-nav"></div><div class="startup-nav"></div><div class="startup-nav"></div></aside><div class="startup-main"><div class="startup-header" aria-hidden="true"></div><div class="startup-body"><div class="startup-title" aria-hidden="true"></div><div class="startup-row" aria-hidden="true"></div><div class="startup-row" aria-hidden="true"></div><div class="startup-row" aria-hidden="true"></div><div class="startup-row" aria-hidden="true"></div><div class="startup-row" aria-hidden="true"></div><p class="startup-status" role="status">正在打开研究工作台…</p></div></div></main></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

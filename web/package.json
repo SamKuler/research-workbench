@@ -1,0 +1,44 @@
+{
+  "name": "research-workbench-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1"
+  },
+  "dependencies": {
+    "@fontsource/ibm-plex-sans": "^5.0.0",
+    "@tiptap/extension-image": "^3.0.0",
+    "@tiptap/extension-mathematics": "^3.35.1",
+    "@tiptap/extension-placeholder": "^3.0.0",
+    "@tiptap/extension-table": "^3.0.0",
+    "@tiptap/extension-text-align": "^3.35.1",
+    "@tiptap/starter-kit": "^3.0.0",
+    "@tiptap/vue-3": "^3.0.0",
+    "docx": "^9.16.2",
+    "dompurify": "^3.5.1",
+    "echarts": "^6.0.0",
+    "idb-keyval": "^6.3.0",
+    "katex": "^0.18.10",
+    "lucide-vue-next": "^0.468.0",
+    "mammoth": "^1.13.0",
+    "markdown-it": "^15.0.3",
+    "reka-ui": "^2.12.0",
+    "turndown": "^7.2.5",
+    "vue": "^3.5.0",
+    "vue-router": "^4.5.0"
+  },
+  "devDependencies": {
+    "@types/katex": "^0.16.8",
+    "@types/markdown-it": "^14.2.0",
+    "@types/node": "^24.0.0",
+    "@types/turndown": "^5.0.6",
+    "@vitejs/plugin-vue": "^6.0.0",
+    "playwright": "^1.65.2",
+    "typescript": "^5.9.0",
+    "vite": "^7.0.0",
+    "vue-tsc": "^3.0.0"
+  }
+}

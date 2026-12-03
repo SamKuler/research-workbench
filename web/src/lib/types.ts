@@ -1,0 +1,85 @@
+import type { ResultKind, ResultPayload } from './resultTypes';
+export interface ProjectLink {
+  label: string;
+  url: string;
+}
+export interface Project {
+  id: string;
+  name: string;
+  description: string;
+  external_links: ProjectLink[];
+  budget_usd: number | null;
+  created_at: string;
+  role?: string;
+}
+export interface Task {
+  id: string;
+  project_id: string;
+  title: string;
+  description: string;
+  status: 'todo' | 'queued' | 'running' | 'done' | 'failed';
+  priority: 'p0' | 'p1' | 'p2';
+  due_at: string | null;
+  budget_usd: number | null;
+  created_at: string;
+  updated_at: string;
+}
+export interface Run {
+  id: string;
+  project_id: string;
+  task_id: string | null;
+  parent_run_id: string | null;
+  name: string;
+  status: string;
+  stage: string;
+  total: number | null;
+  completed: number;
+  cost_usd: number;
+  cost_reported: boolean;
+  cost_cny: number;
+  cny_usd_rate: number | null;
+  input_tokens: number;
+  output_tokens: number;
+  config: Record<string, unknown>;
+  error: string | null;
+  created_at: string;
+  heartbeat_at: string;
+  finished_at: string | null;
+  result_id: string | null;
+  is_stale: boolean;
+}
+export interface Result {
+  kind: ResultKind;
+  key: string;
+  payload: ResultPayload;
+  id: string;
+  project_id: string;
+  run_id: string;
+  title: string;
+  revision: number;
+  status: string;
+  created_at: string;
+  metrics: Record<string, number | null>;
+  counts: Record<string, number>;
+  source_config: Record<string, unknown>;
+}
+export interface Document {
+  id: string;
+  project_id: string;
+  title: string;
+  kind: 'doc' | 'deck';
+  archived_at: string | null;
+  content: Record<string, any>;
+  version: number;
+  updated_at: string;
+}
+export interface Artifact {
+  download_url?: string;
+  id: string;
+  name: string;
+  url: string;
+  mime: string;
+  size: number;
+  project_id: string;
+  run_id?: string;
+}

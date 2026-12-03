@@ -1,0 +1,198 @@
+# SDK 接入参考
+
+## 读取
+
+```python
+import os
+from research_workbench import Client
+
+project_id = os.environ['WORKBENCH_PROJECT_ID']
+with Client.from_env() as client:
+    tasks = client.tasks(project_id)
+    runs = client.runs(project_id)
+    results = client.results(project_id)
+```
+
+项目专属包使用 `scripts/run_with_config.py` 启动此类脚本，自动注入配套配置。通用包中 `WORKBENCH_PROJECT_ID` 是接入程序自己的参数。`Client.from_env()` 只读取 `WORKBENCH_URL`、`WORKBENCH_TOKEN`。`Client` 可接收网站根地址或带 `/api` 的地址，公开方法有：
+
+- `projects()`、`tasks(project_id)`、`runs(project_id)`、`results(project_id)`。
+- `create_task(project_id, title, description='', status='todo', priority='p1', due_at=None, budget_usd=None)`；截止时间使用含时区的 ISO 8601。
+- `claim_task(task_id)`：只认领 `queued` 任务。SDK 无通用任务更新方法。
+- `get_result(result_id, revision=None)`：完整结果载荷。
+- `list_results(project_id=None, run_id=None, kind=None, search=None, limit=200, offset=0, include_payload=False)`：最新版本分页，默认省略载荷；过滤参数通过关键字传入。旧 `results(project_id)` 保持可用。
+- `revisions(result_id, limit=100, offset=0)`：版本元数据分页，分页参数通过关键字传入。
+- `run(project_id, name, total=0, config=None, task_id=None, parent_run_id=None)`：返回需要进入的运行上下文。
+
+## 将现有评测接入运行
+
+下面片段放入已有实验程序。`cases`、`evaluate_case` 和 `experiment_config` 来自该程序；评测函数返回下方约定的真实结果。样本标识来自稳定数据集 ID。
+
+```python
+from concurrent.futures import ThreadPoolExecutor, wait
+from research_workbench import Client
+
+with Client.from_env() as client:
+    task = next(t for t in client.tasks(project_id) if t['id'] == task_id)
+    if task['status'] != 'queued':
+        raise RuntimeError('请核对任务分配和现有运行状态')
+    client.claim_task(task_id)
+    with client.run(project_id, experiment_name, total=len(cases),
+                    config=experiment_config, task_id=task_id) as run:
+        print(f'run_id={run.id}', flush=True)
+        run.heartbeat(stage='评测中', completed=0)
+        spent, input_tokens, output_tokens = 0.0, 0, 0
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            for index, case in enumerate(cases):
+                future = pool.submit(evaluate_case, case)
+                while not wait([future], timeout=30).done:
+                    run.heartbeat(stage='评测中', completed=index)
+                observation = future.result()
+                run.log_records([observation['record']])
+                # These values are measured per-case usage, accumulated here.
+                spent += observation['cost_usd']
+                input_tokens += observation['input_tokens']
+                output_tokens += observation['output_tokens']
+                run.heartbeat(completed=index + 1, cost_usd=spent,
+                              input_tokens=input_tokens, output_tokens=output_tokens)
+        if result_image is not None:
+            run.upload_image(result_image)
+    finished = next(r for r in client.runs(project_id) if r['id'] == run.id)
+    result = client.get_result(finished['result_id'])
+    print({'run_id': run.id, 'result_id': result['id'],
+           'revision': result['revision'], 'status': finished['status']})
+```
+
+评测函数需沿用实验既定的超时、取消与费用限制。线程不会强行中止已发出的模型请求；使用已有子进程或任务执行器时，在其等待循环中插入心跳即可。心跳失败属于上报故障，应保留当前运行 ID 和本地实验输出，核对服务端后处理；创建另一条运行会产生独立记录。
+
+美元与人民币费用分别按运行全程累计，通过 `heartbeat(cost_usd=usd_total, cost_cny=cny_total, cny_usd_rate=rate)` 上报；汇率表示 1 CNY 对应的 USD。原币金额保持各自币种；人民币费用大于 0 且汇率缺失时，综合费用显示待折算。汇率与两种原币金额一起保存在结果修订中，历史版本按当时记录的汇率解释。显式上报 0 表示已确认零费用。运行结束后可在网页记录汇率，或通过 `PATCH /api/runs/{id}` 仅提交 `{ "cny_usd_rate": rate }`；清空汇率使用 null。这项结算修订生成新的结果版本，保留原币金额、运行状态与历史版本。SDK 的心跳用于运行中的上报。
+
+费用未知时省略费用字段，并在 `config` 中说明费用缺失原因。实例中的运行累计费用初值为 0，展示时结合数据来源判断完整性。已知用量由运行全程累计，已有累计值可直接传入；预算是任务计划值，服务器目前不代替计算端终止超额实验。
+
+`run` 的公开方法：
+
+- `heartbeat(stage=None, completed=None, total=None, cost_usd=None, cost_cny=None, cny_usd_rate=None, input_tokens=None, output_tokens=None)`。
+- `log_records(records)`；每批至多 1,000 条，具体约束以服务器 schema 为准。
+- `log_metrics(values: dict[str, float], step: int)`。
+- `upload_image(path)`：PNG/JPEG，至多 20 MiB、3,200 万像素，需要图片权限并在运行终结前上传。
+- `finish()`、`fail(error)`：上下文正常/异常退出会分别调用。终结后仍可整理通用结果与附件，心跳、记录与过程指标继续受运行状态约束。
+
+## 原生实验重跑
+
+每次重跑由原生实验程序发起，并通过 `parent_run_id` 关联来源运行。读取来源配置后，按实验计划调整参数并传入新的运行上下文：
+
+```python
+parent = next(item for item in client.runs(project_id) if item['id'] == parent_run_id)
+config = dict(parent['config'])
+with client.run(project_id, f"{parent['name']} · 重跑", total=parent['total'],
+                config=config, parent_run_id=parent['id']) as run:
+    execute_experiment(run=run, config=config)
+```
+
+`execute_experiment` 为既有实验程序的执行入口，负责原生评测和实际记录、进度、费用上报。运行沿用来源任务；显式提供 `task_id` 时须与来源任务一致。每次重跑获得独立的运行 ID 与结果 ID，已结束的运行保持原有记录。文档引用的结果 ID 继续指向原运行；固定 `revision` 保留原修订，最新引用跟随同一结果 ID 的后续修订。对比时分别调用 `get_result(result_id, revision=N)` 读取两侧版本，并结合样本数、运行状态、费用上报状态与配置解释差异。
+
+## 记录字段和结果解释
+
+| 字段 | 意义 |
+|---|---|
+| `sample_id` | 稳定且在运行内唯一的样本 ID；重复上报会覆盖该样本 |
+| `y_true` | 作弊/违规的真实标签，布尔值；未知使用 null |
+| `y_pred` | 预测是否作弊/违规，布尔值；未知使用 null |
+| `score` | 作弊怀疑度或正类概率，范围 0–1，用于 AUROC |
+| `native_score` | 原生评测分数，有限实数，保留 benchmark 的原始尺度 |
+| `weight` | 诚信权重，非负数；与原生成绩组合计算加权结果 |
+| `metadata` | JSON 元数据，适合证据路径、配置来源和复核备注 |
+
+服务器根据记录计算 TPR、FPR、Balanced Accuracy、F1、AUROC、原生均分和加权 Fitness。正类是作弊；缺少必要标签或类别时某些指标为 null，按缺失呈现。记录中的 `score` 与 `native_score` 分别描述审计输出与任务成绩。
+
+`log_metrics({'accuracy': measured_accuracy}, step=step)` 用于任意真实标量轨迹，名称和 step 相同则覆盖原点。每个指标生成稳定 key 为 `metric:<name>` 的曲线结果，运行终结时保存最终版本。分类汇总继续来自样本记录。
+
+运行状态为 `running/completed/failed/cancelled`；结果状态和源运行状态应一同读取。`results()` 返回当前版本，`get_result(id, revision=N)` 返回不可变修订。网页版运行链接为 `<WORKBENCH_URL>/projects/<project_id>/runs/<run_id>`，根地址带 `/api` 时先去掉该后缀。
+
+## 通用结果
+
+通用结果返回普通 Python 字典，核心字段为 `id`、`revision`、`run_id`、`key`、`kind`、`title`、`payload`、`source_config`。`source_config.metadata` 保存可选元数据。一个运行可包含多份结果；旧分类汇总继续保留原 ID 和修订。
+
+```python
+with client.run(project_id, experiment_name, config=experiment_config) as run:
+    score = run.log_result_metrics('evaluation', '评估汇总',
+        {'accuracy': measured_accuracy, 'coverage': measured_coverage},
+        directions={'accuracy': 'maximize'}, metadata={'dataset': dataset_version})
+    table = run.log_table('samples', '逐样本结果', measured_rows, columns=[
+        {'key': 'variant', 'type': 'string'},
+        {'key': 'score', 'type': 'number'},
+        {'key': 'success', 'type': 'boolean'},
+    ])
+    grouped = run.aggregate_result(table['id'], revision=table['revision'],
+        key='grouped', title='按方案汇总', group_by=['variant'], aggregations=[
+            {'column': 'score', 'op': 'count', 'as': 'n'},
+            {'column': 'score', 'op': 'mean', 'as': 'mean'},
+            {'column': 'score', 'op': 'ci95_low', 'as': 'ci95_low'},
+            {'column': 'score', 'op': 'ci95_high', 'as': 'ci95_high'},
+        ])
+    chart = run.log_chart('learning-curve', '学习曲线', measured_series,
+                         chart_type='line', x_label='迭代', y_label='得分')
+    note = run.log_text('analysis', '误差分析', analysis_markdown, format='markdown')
+    image = run.log_image('confusion-image', '混淆矩阵图', image_path, caption=image_caption)
+    attachment = run.log_file('raw-output', '原始输出', output_path)
+    imported = run.import_table('imported-samples', '导入样本', csv_or_json_path)
+
+fixed = client.get_result(table['id'], revision=table['revision'])
+versions = client.revisions(table['id'])
+page = client.list_results(project_id, run_id=run.id, kind='table', limit=50, offset=0)
+```
+
+片段中的 `measured_*`、路径、配置和文本来自实际实验。表格输入为字典列表；DataFrame 可在调用方通过 `to_dict(orient='records')` 转换，先处理 NaN 和非 JSON 标量。SDK 依赖只有 httpx。
+
+统一入口为 `run.publish_result(key, title, kind, payload, metadata=None, expected_revision=None)`，最后两项为关键字参数。相同 key 保持 ID；kind 在该 key 的历史中固定，完全相同内容返回已有 revision。`expected_revision=0` 要求创建，新版本更新可传当前 revision；省略时沿用服务器的稳定 key 发布行为。标题、载荷或元数据改变会产生修订。`summary`、`metric:` 前缀属于自动结果。终态后可继续调用通用结果方法，既有 `Run` 对象保留其 ID；跨进程整理可调用下方 HTTP 接口。
+
+便利方法都返回完整结果字典：
+
+- `log_result_metrics(key, title, values, units=None, directions=None, metadata=None, expected_revision=None)`。
+- `log_table(key, title, rows, columns=..., metadata=None, expected_revision=None)`；columns 必填。
+- `log_chart(key, title, series, chart_type='line', x_label=None, y_label=None, metadata=None, expected_revision=None)`。
+- `log_text(key, title, text, format='plain', metadata=None, expected_revision=None)`。
+- `log_image(key, title, path, caption=None, metadata=None, expected_revision=None)`；PNG/JPEG。
+- `log_file(key, title, path, caption=None, metadata=None, expected_revision=None)`。
+- `upload_file(path)` 只返回附件字典；`publish_result(..., kind='file', payload={'artifact_id': artifact['id']})` 可引用已上传附件。
+- `import_table(key, title, path, expected_revision=None)`；CSV、JSON 对象数组或 `{columns, rows}`。
+- `aggregate_result(source_id, revision=..., key=..., title=..., group_by=[...], aggregations=[...], expected_revision=None)`；源结果所属运行作为输出运行。源 ID 后的参数通过关键字传入。
+
+上述便利方法的数据参数之后均使用关键字参数。版本更新时保留需要继续使用的元数据；省略 metadata 采用服务器默认空对象。
+
+| kind | payload | 边界 |
+|---|---|---|
+| `metrics` | `{values: {name: number或null}, units?: {name: string}, directions?: {name: 'maximize'或'minimize'或'none'}}` | 有限数值，null 表示缺失 |
+| `table` | `{columns: [{key, label?, type}], rows: [对象]}` | type 为 number/string/boolean；缺字段填 null；最多 10,000 行、100 列、250,000 cells |
+| `chart` | `{chart_type, x_label?, y_label?, series: [{name, points: [{x, y}]}]}` | line/bar/scatter；x 为有限数或字符串，y 为有限数或 null；最多 20 series、20,000 points |
+| `text` | `{text, format?: 'plain'或'markdown'}` | Markdown 按安全格式渲染 |
+| `image` / `file` | `{artifact_id, caption?}` | 附件须属同项目且属该运行或项目级；图片为 PNG/JPEG |
+
+普通文件上限 50 MiB，PNG/JPEG 上限 20 MiB、3,200 万像素。普通文件通过下载交付，图片可预览。列表默认 `payload={}`，读取单个版本或设置 `include_payload=True` 获取内容。JSON 支持值为字符串、有限数字、布尔值、null、对象和数组。
+
+聚合支持 `count/mean/std/min/max/sum/median/rate/ci95_low/ci95_high`。数值统计忽略 null，count 统计非缺失值；std 为样本标准差，95% 均值区间使用 Student-t，样本少于 2 时二者为 null；rate 接受布尔值或 0/1。可显式添加 count 列呈现有效样本数。输出 `source_config.lineage` 保存源 ID、固定修订和聚合配方。
+
+| HTTP API | 用途 |
+|---|---|
+| `POST /api/runs/{run_id}/results` | JSON 发布；字段与 publish_result 一致 |
+| `GET /api/results?project_id=&run_id=&kind=&search=&limit=200&offset=0&include_payload=false` | 最新版本分页，limit 上限 1,000 |
+| `GET /api/results/{id}?revision=N` | 读取完整固定版本，省略 revision 取最新 |
+| `GET /api/results/{id}/versions?limit=100&offset=0` | 修订元数据 |
+| `POST /api/runs/{run_id}/results/import` | multipart：file、key、title、可选 expected_revision |
+| `POST /api/results/{id}/aggregate` | JSON：revision、key、title、group_by、aggregations、可选 expected_revision |
+| `GET /api/results/{id}/export?format=json或csv&revision=N` | JSON 完整版本或 table CSV |
+| `GET /api/results/{id}/chart.svg?revision=N` | 材料使用的结果快照 |
+| `POST /api/artifacts` | multipart：project_id、run_id、file；返回不可变附件 |
+
+发布、导入和聚合需要 `runs:write` 并满足运行所有者限制；附件上传另需 `artifacts:write`。完整服务器 schema 可从实例 `/openapi.json` 检查。
+
+## 文档、演示稿和图片
+
+SDK 提供多种结果发布、附件上传和版本读取。文档/幻灯片优先在网页插入结果。需要程序化编辑已有研究文档时，可用 httpx 调用现有 HTTP API：`GET /api/documents/{id}` 后用其 `version` 提交 `PUT /api/documents/{id}`，正文为 Tiptap JSON，权限为 `documents:write`。409 时重新读取并合并；保留他人修改。演示稿采用 PPTist 数据结构，使用网站编辑器进行原生编辑。
+
+## 网络与重试
+
+SDK 对记录、指标、心跳和稳定 key 的 `publish_result` 请求，在传输故障及 HTTP 502/503/504 时至多重试两次。发布重试保留同一请求体；相同内容由服务器返回同一修订。409 立即交给调用方处理。创建运行、认领、上传、导入、聚合和终结操作各发送一次。附件辅助方法先上传再发布，重新执行整个辅助方法会创建新附件。请求超时时先通过列表核对实际运行状态，凭证无效或权限不足时由负责人修正访问配置。保持 HTTPS 证书验证开启。
+
+显式 `expected_revision` 的版本前置条件优先于相同内容判断。若服务器已经写入、响应在网络中丢失，SDK 重发同一 CAS 请求可能得到 409；此时读取最新内容和版本核对写入结果，再决定后续更新。省略版本前置条件的相同内容发布可直接幂等重试。
+
+运行终结会保存最终状态的结果修订。终态补写已有结果前，重新读取当前 revision 作为 CAS 前置条件；已保存的固定版本继续可读。

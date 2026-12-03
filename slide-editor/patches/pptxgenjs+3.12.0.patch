@@ -1,0 +1,42 @@
+diff --git a/node_modules/pptxgenjs/dist/pptxgen.cjs.js b/node_modules/pptxgenjs/dist/pptxgen.cjs.js
+--- a/node_modules/pptxgenjs/dist/pptxgen.cjs.js
++++ b/node_modules/pptxgenjs/dist/pptxgen.cjs.js
+@@ -3208,7 +3208,7 @@
+                                         var idxColLtr = 2;
+                                         for (var idy = 1; idy < data.length; idy++) {
+                                             // y-value
+-                                            strSheetXml_1 += "<c r=\"".concat(getExcelColName(idxColLtr)).concat(idx + 2, "\"><v>").concat(data[idy].values[idx] || '', "</v></c>");
++                                            strSheetXml_1 += "<c r=\"".concat(getExcelColName(idxColLtr)).concat(idx + 2, "\"><v>").concat(data[idy].values[idx] ?? '', "</v></c>");
+                                             idxColLtr++;
+                                             // y-size
+                                             strSheetXml_1 += "<c r=\"".concat(getExcelColName(idxColLtr)).concat(idx + 2, "\"><v>").concat(data[idy].sizes[idx] || '', "</v></c>");
+@@ -3296,7 +3296,7 @@
+                                                 strSheetXml_1 += '</c>';
+                                             }
+                                             for (var idy = 0; idy < data.length; idy++) {
+-                                                strSheetXml_1 += "<c r=\"".concat(getExcelColName(data[0].labels.length + idy + 1)).concat(idx + 2, "\"><v>").concat(data[idy].values[idx] || '', "</v></c>");
++                                                strSheetXml_1 += "<c r=\"".concat(getExcelColName(data[0].labels.length + idy + 1)).concat(idx + 2, "\"><v>").concat(data[idy].values[idx] ?? '', "</v></c>");
+                                             }
+                                             strSheetXml_1 += '</row>';
+                                         });
+diff --git a/node_modules/pptxgenjs/dist/pptxgen.es.js b/node_modules/pptxgenjs/dist/pptxgen.es.js
+--- a/node_modules/pptxgenjs/dist/pptxgen.es.js
++++ b/node_modules/pptxgenjs/dist/pptxgen.es.js
+@@ -3202,7 +3202,7 @@
+                                         var idxColLtr = 2;
+                                         for (var idy = 1; idy < data.length; idy++) {
+                                             // y-value
+-                                            strSheetXml_1 += "<c r=\"".concat(getExcelColName(idxColLtr)).concat(idx + 2, "\"><v>").concat(data[idy].values[idx] || '', "</v></c>");
++                                            strSheetXml_1 += "<c r=\"".concat(getExcelColName(idxColLtr)).concat(idx + 2, "\"><v>").concat(data[idy].values[idx] ?? '', "</v></c>");
+                                             idxColLtr++;
+                                             // y-size
+                                             strSheetXml_1 += "<c r=\"".concat(getExcelColName(idxColLtr)).concat(idx + 2, "\"><v>").concat(data[idy].sizes[idx] || '', "</v></c>");
+@@ -3290,7 +3290,7 @@
+                                                 strSheetXml_1 += '</c>';
+                                             }
+                                             for (var idy = 0; idy < data.length; idy++) {
+-                                                strSheetXml_1 += "<c r=\"".concat(getExcelColName(data[0].labels.length + idy + 1)).concat(idx + 2, "\"><v>").concat(data[idy].values[idx] || '', "</v></c>");
++                                                strSheetXml_1 += "<c r=\"".concat(getExcelColName(data[0].labels.length + idy + 1)).concat(idx + 2, "\"><v>").concat(data[idy].values[idx] ?? '', "</v></c>");
+                                             }
+                                             strSheetXml_1 += '</row>';
+                                         });
