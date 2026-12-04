@@ -13,8 +13,9 @@ import {
   Search,
   List,
   Columns3,
+  Trash2,
 } from 'lucide-vue-next';
-import { api, post, patch, money, date, statusNames } from '../lib/api';
+import { api, ApiError, post, patch, money, date, statusNames } from '../lib/api';
 import { projectRoleKey, canEditProject, canRun } from '../lib/access';
 import AppSelect from '../components/ui/AppSelect.vue';
 import type { Task, Run } from '../lib/types';
@@ -26,7 +27,9 @@ const tasks = ref<Task[]>([]),
   loading = ref(true);
 const editing = ref<Task | null>(null),
   formOpen = ref(false),
-  busy = ref(false);
+  busy = ref(false),
+  deleting = ref(false);
+const notice = ref('');
 const search = ref(''),
   filter = ref('all'),
   view = ref<'list' | 'board'>('list');
@@ -203,6 +206,30 @@ async function save() {
     busy.value = false;
   }
 }
+async function remove() {
+  const task = editing.value;
+  if (!task || !canEdit.value || busy.value) return;
+  if (!window.confirm(`删除任务「${task.title}」？已有实验运行、结果和费用会保留。${dirty.value ? '当前未保存的修改将丢弃。' : ''}`)) return;
+  busy.value = deleting.value = true;
+  error.value = '';
+  try {
+    await api(`/tasks/${task.id}`, { method: 'DELETE' });
+    tasks.value = tasks.value.filter(item => item.id !== task.id);
+    formOpen.value = false;
+    editing.value = null;
+    notice.value = '任务已删除。';
+    await router.replace(`/projects/${props.projectId}/tasks`);
+    await load();
+  } catch (cause) {
+    error.value = cause instanceof ApiError && cause.status === 409
+      ? '此任务仍有关联实验正在运行，请先在运行详情中结束或取消。'
+      : cause instanceof ApiError && cause.status === 404
+        ? '此任务已删除或当前账号无权访问。'
+        : cause instanceof Error ? cause.message : '删除失败，请重试。';
+  } finally {
+    busy.value = deleting.value = false;
+  }
+}
 async function move(task: Task, status: Task['status']) {
   if (!canEdit.value || task.status === status) return;
   try {
@@ -275,6 +302,7 @@ const taskRuns = computed(() =>
         <Plus :size="16" />新建任务
       </button>
     </header>
+    <p v-if="notice" role="status">{{ notice }}</p>
     <p v-if="error && !formOpen" class="error" role="alert">{{ error }}</p>
     <div class="task-controls">
       <label class="search-field"
@@ -458,7 +486,7 @@ const taskRuns = computed(() =>
               <p v-if="error" class="error">{{ error }}</p>
             </fieldset>
             <button v-if="canEdit" class="primary" :disabled="busy">
-              {{ busy ? '正在保存…' : '保存任务' }}
+              {{ busy && !deleting ? '正在处理…' : '保存任务' }}
             </button>
           </form>
           <section v-if="taskRuns.length" class="task-linked-runs">
@@ -478,6 +506,10 @@ const taskRuns = computed(() =>
               {{ busy ? '正在认领…' : '认领任务' }}
             </button>
           </template>
+          <div v-if="editing && canEdit" class="task-delete-area">
+            <button type="button" class="delete-task" :disabled="busy" @click="remove"><Trash2 :size="15" />{{ deleting ? '正在删除…' : '删除任务' }}</button>
+            <p class="help">已有实验运行、结果和费用会保留。</p>
+          </div>
         </DialogContent>
       </DialogPortal>
     </DialogRoot>
@@ -485,5 +517,8 @@ const taskRuns = computed(() =>
 </template>
 
 <style scoped>
+.task-delete-area { margin-top: var(--space-6); padding-top: var(--space-4); border-top: 1px solid var(--border); }
+.delete-task { display: inline-flex; align-items: center; gap: var(--space-2); padding-inline: 0; border: 0; background: transparent; color: var(--danger, #b83a3a); }
+.task-delete-area .help { margin-bottom: 0; }
 .task-filter-summary { display: flex; align-items: center; gap: 12px; margin: -4px 0 12px; color: var(--muted); font-size: 12px; }
 </style>

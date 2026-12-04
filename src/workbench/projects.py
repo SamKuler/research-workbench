@@ -75,6 +75,19 @@ def router(engine):
                 changes["updated_at"] = db.now()
             return db.update(conn, tasks, task_id, changes)
 
+    @api.delete("/tasks/{task_id}", status_code=204)
+    def delete_task(task_id: UUID, actor: Principal):
+        with db.write_transaction(engine) as conn:
+            task = db.get(conn, tasks, task_id)
+            authorize(conn, actor, task["project_id"], "tasks:write")
+            linked = db.runs.c.task_id == str(task_id)
+            if conn.scalar(select(db.runs.c.id).where(
+                linked, db.runs.c.status == "running",
+            ).limit(1)):
+                raise HTTPException(409, "A task with active runs cannot be deleted")
+            conn.execute(db.runs.update().where(linked).values(task_id=None))
+            conn.execute(tasks.delete().where(tasks.c.id == str(task_id)))
+
     @api.post("/tasks/{task_id}/claim")
     def claim_task(task_id: UUID, actor: Principal):
         with db.write_transaction(engine) as conn:
