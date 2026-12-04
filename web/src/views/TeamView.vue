@@ -400,7 +400,7 @@ function tokenStatus(token: TokenMetadata): string {
           <dt>查看者</dt>
           <dd>查看项目内容和实验结果。</dd>
         </dl>
-        <p class="help">站点管理员可访问所有项目并管理账号；项目管理员负责对应项目。</p>
+        <p class="help">项目角色决定此项目的访问权限。站点管理员通过成员身份参与项目。</p>
       </AppDisclosure>
     </section>
 

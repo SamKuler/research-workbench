@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import {
   BookOpen,
+  ArrowLeft,
   LayoutDashboard,
   KanbanSquare,
   Activity,
@@ -24,7 +26,7 @@ import {
 import AppSelect from './ui/AppSelect.vue';
 import { DropdownMenuRoot, DropdownMenuTrigger, DropdownMenuPortal, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from 'reka-ui';
 import type { AccessibleProject } from '../lib/access';
-defineProps<{
+const props = defineProps<{
   projects: AccessibleProject[];
   activeId?: string;
   routeName: string;
@@ -34,6 +36,8 @@ defineProps<{
   compact?: boolean;
   mobile?: boolean;
 }>();
+const siteManagement = computed(() => props.routeName === 'admin-users');
+const workspaceUrl = computed(() => props.activeId ? `/projects/${props.activeId}/overview` : '/');
 const emit = defineEmits<{
   navigate: [];
   'switch-project': [id: string];
@@ -56,7 +60,7 @@ const nav = [
 <template>
   <div class="sidebar-content">
     <div class="brand">
-      <BookOpen :size="23" /><strong v-if="!compact">研究工作台</strong
+      <ShieldCheck v-if="siteManagement" :size="23" /><BookOpen v-else :size="23" /><strong v-if="!compact">{{ siteManagement ? '站点管理' : '研究工作台' }}</strong
       ><button
         v-if="mobile"
         class="icon-button"
@@ -66,40 +70,48 @@ const nav = [
         <X :size="18" />
       </button>
     </div>
-    <label v-if="!compact" class="project-select"
-      >当前项目<AppSelect
-        :model-value="activeId || ''"
-        :options="projects.map((p) => ({ value: p.id, label: p.name }))"
-        :placeholder="projects.length ? '选择项目' : '还没有项目'"
-        aria-label="切换项目"
-        @update:model-value="emit('switch-project', $event)"
-    /></label>
-    <nav aria-label="项目导航">
-      <RouterLink
-        v-for="item in nav"
-        :key="item.key"
-        :to="activeId ? `/projects/${activeId}/${item.key}` : '/'"
-        :class="{
-          selected:
-            routeName === item.key ||
-            (item.key === 'materials' && routeName.startsWith('materials-')),
-        }"
-        :aria-label="item.label"
-        :title="compact ? item.label : undefined"
-        @click="emit('navigate')"
-        ><component :is="item.icon" :size="19" /><span v-if="!compact">{{
-          item.label
-        }}</span></RouterLink
+    <template v-if="siteManagement">
+      <RouterLink class="workspace-return" :class="{ compact }" :to="workspaceUrl" aria-label="返回项目工作区" :title="compact ? '返回项目工作区' : undefined" @click="emit('navigate')"><ArrowLeft :size="18" /><span v-if="!compact">返回项目工作区</span></RouterLink>
+      <nav v-if="isAdmin" aria-label="站点管理导航">
+        <RouterLink to="/admin/users" class="selected" aria-label="账号管理" :title="compact ? '账号管理' : undefined" @click="emit('navigate')"><Users :size="19" /><span v-if="!compact">账号管理</span></RouterLink>
+      </nav>
+    </template>
+    <template v-else>
+      <label v-if="!compact" class="project-select"
+        >当前项目<AppSelect
+          :model-value="activeId || ''"
+          :options="projects.map((p) => ({ value: p.id, label: p.name }))"
+          :placeholder="projects.length ? '选择项目' : '还没有项目'"
+          aria-label="切换项目"
+          @update:model-value="emit('switch-project', $event)"
+      /></label>
+      <nav aria-label="项目导航">
+        <RouterLink
+          v-for="item in nav"
+          :key="item.key"
+          :to="activeId ? `/projects/${activeId}/${item.key}` : '/'"
+          :class="{
+            selected:
+              routeName === item.key ||
+              (item.key === 'materials' && routeName.startsWith('materials-')),
+          }"
+          :aria-label="item.label"
+          :title="compact ? item.label : undefined"
+          @click="emit('navigate')"
+          ><component :is="item.icon" :size="19" /><span v-if="!compact">{{
+            item.label
+          }}</span></RouterLink
+        >
+      </nav>
+      <button
+        class="new-project"
+        aria-label="新建项目"
+        :title="compact ? '新建项目' : undefined"
+        @click="emit('new-project')"
       >
-    </nav>
-    <button
-      class="new-project"
-      aria-label="新建项目"
-      :title="compact ? '新建项目' : undefined"
-      @click="emit('new-project')"
-    >
-      <Plus :size="17" /><span v-if="!compact">新建项目</span>
-    </button>
+        <Plus :size="17" /><span v-if="!compact">新建项目</span>
+      </button>
+    </template>
     <div class="sidebar-foot account-footer">
       <DropdownMenuRoot>
         <DropdownMenuTrigger class="account-trigger" :class="{ compact }" :aria-label="`账号菜单：${displayName}`">
@@ -112,7 +124,7 @@ const nav = [
             <div class="account-menu-heading"><strong>{{ displayName }}</strong><span>@{{ username }}</span></div>
             <DropdownMenuItem as-child><RouterLink to="/account" @click="emit('navigate')"><UserRound :size="16" />账号设置</RouterLink></DropdownMenuItem>
             <DropdownMenuItem as-child><RouterLink to="/account#security" @click="emit('navigate')"><KeyRound :size="16" />密码与登录设备</RouterLink></DropdownMenuItem>
-            <DropdownMenuItem v-if="isAdmin" as-child><RouterLink to="/admin/users" @click="emit('navigate')"><ShieldCheck :size="16" />账号管理</RouterLink></DropdownMenuItem>
+            <DropdownMenuItem v-if="isAdmin" as-child><RouterLink to="/admin/users" @click="emit('navigate')"><ShieldCheck :size="16" />站点管理</RouterLink></DropdownMenuItem>
             <DropdownMenuSeparator class="account-menu-separator" />
             <DropdownMenuItem as-child><a href="/downloads/research-workbench-skill.zip" download><Download :size="16" />Agent Skill</a></DropdownMenuItem>
             <DropdownMenuItem as-child><a href="https://github.com/SamKuler/research-workbench" target="_blank" rel="noopener noreferrer"><Code :size="16" />源码</a></DropdownMenuItem>
@@ -133,6 +145,10 @@ const nav = [
   flex: 1;
   min-height: 100%;
 }
+.workspace-return { display: flex; align-items: center; gap: 10px; padding: 10px 8px; margin-bottom: 20px; color: var(--muted); font-size: 13px; text-decoration: none; }
+.workspace-return:hover { color: var(--ink); background: var(--border); }
+.workspace-return.compact { justify-content: center; }
+.workspace-return svg { flex-shrink: 0; }
 .brand button {
   margin-left: auto;
 }

@@ -5,9 +5,10 @@ import { X } from 'lucide-vue-next';
 import PageLoading from '../components/PageLoading.vue';
 import AppSelect from '../components/ui/AppSelect.vue';
 import { api, ApiError } from '../lib/api';
-import { accountKey } from '../lib/access';
+import { accountKey, type Account } from '../lib/access';
 import { accountDate, type AccountProfile, type AdminUser } from '../lib/account-types';
 
+const emit = defineEmits<{ 'account-updated': [account: Account] }>();
 const identity = inject(accountKey);
 const viewer = ref<AccountProfile>();
 const users = ref<AdminUser[]>([]);
@@ -60,6 +61,7 @@ async function load() {
     const account = await api<AccountProfile>('/account', { signal });
     if (signal.aborted) return;
     viewer.value = account;
+    emit('account-updated', { ...account, ok: true });
     if (account.is_admin) await refreshUsers(signal);
   } catch (cause) { if (!signal.aborted) error.value = message(cause); }
   finally { if (!signal.aborted) loading.value = false; }
@@ -137,7 +139,7 @@ onBeforeUnmount(() => { controller.abort(); clearDialog(); users.value = []; });
         <div v-if="filtered.length" class="users-list">
           <article v-for="user in filtered" :key="user.id" class="user-row" :aria-label="user.username">
             <div class="user-identity"><h2>{{ user.display_name }} <span v-if="user.id === viewer.id" class="muted small">（自己）</span></h2><p class="muted">{{ user.username }}</p></div>
-            <dl class="user-metadata"><div><dt>角色</dt><dd>{{ user.is_admin ? '站点管理员' : '成员' }}</dd></div><div><dt>状态</dt><dd :class="{ 'disabled-status': user.disabled_at }">{{ user.disabled_at ? '已停用' : '使用中' }}</dd></div><div><dt>项目</dt><dd>{{ user.project_count }}</dd></div><div class="last-login"><dt>最近登录</dt><dd>{{ accountDate(user.last_login_at) }}</dd></div></dl>
+            <dl class="user-metadata"><div><dt>站点角色</dt><dd>{{ user.is_admin ? '站点管理员' : '普通账号' }}</dd></div><div><dt>状态</dt><dd :class="{ 'disabled-status': user.disabled_at }">{{ user.disabled_at ? '已停用' : '使用中' }}</dd></div><div><dt>参与项目</dt><dd>{{ user.project_count }}</dd></div><div class="last-login"><dt>最近登录</dt><dd>{{ accountDate(user.last_login_at) }}</dd></div></dl>
             <div class="user-controls"><div class="actions">
               <button :disabled="!!user.disabled_at" :title="user.disabled_at ? '恢复账号后可签发链接' : undefined" @click="open(user, 'reset')">重置密码</button>
               <button :disabled="!!disabledReason(user)" :title="disabledReason(user) || undefined" @click="open(user, 'status')">{{ user.disabled_at ? '恢复账号' : '停用账号' }}</button>

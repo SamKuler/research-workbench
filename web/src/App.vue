@@ -22,7 +22,8 @@ const route = useRoute();
 const ready = ref(false);
 const account = ref<Account | null>(null);
 const sessionExpired = ref(false);
-const accountRoute = computed(() => route.name === 'account' || route.name === 'admin-users');
+const siteManagement = computed(() => route.name === 'admin-users');
+const accountRoute = computed(() => route.name === 'account' || siteManagement.value);
 const error = ref('');
 const busy = ref(false);
 const projects = ref<AccessibleProject[]>([]);
@@ -74,7 +75,11 @@ function navigate() {
   menu.value = false;
   adding.value = false;
 }
-function newProject() {
+async function newProject() {
+  if (accountRoute.value) {
+    const destination = navigationProject.value ? `/projects/${navigationProject.value.id}/overview` : '/';
+    if (isNavigationFailure(await router.push(destination))) return;
+  }
   adding.value = true;
   menu.value = false;
 }
@@ -176,7 +181,8 @@ watch(
   () => route.params.projectId,
   (projectId, previousId) => {
     if (typeof projectId === 'string') lastProjectId.value = projectId;
-    if (projectId && previousId && account.value) void refreshProjects();
+    else if (typeof previousId === 'string') lastProjectId.value = previousId;
+    if (projectId && account.value) void refreshProjects();
   },
 );
 
@@ -246,7 +252,7 @@ onUnmounted(() => {
         ><DialogOverlay class="mobile-nav-backdrop" /><DialogContent
           class="sidebar mobile-sidebar open"
           :aria-describedby="undefined"
-          ><DialogTitle class="visually-hidden">项目导航</DialogTitle>
+          ><DialogTitle class="visually-hidden">{{ siteManagement ? '站点管理导航' : '项目导航' }}</DialogTitle>
           <WorkspaceSidebar
             :projects="projects"
             :active-id="navigationProject?.id"
@@ -297,13 +303,14 @@ onUnmounted(() => {
           :to="`/projects/${active.id}/settings`"
           title="项目设置"
           >{{ active.name }}</RouterLink
-        ><span v-else>{{ route.name === 'account' ? '账号设置' : route.name === 'admin-users' ? '账号管理' : '项目空间' }}</span>
-        <span v-if="active" class="quiet-tag">{{
+        ><span v-else>{{ route.name === 'account' ? '账号设置' : siteManagement ? '站点管理' : '项目空间' }}</span>
+        <span v-if="siteManagement && account.is_admin" class="quiet-tag">站点管理员</span>
+        <span v-else-if="active" class="quiet-tag">{{
           roleLabels[active.role]
         }}</span>
       </header>
       <section
-        v-if="adding || (!projects.length && !accountRoute)"
+        v-if="!accountRoute && (adding || !projects.length)"
         class="page project-onboarding"
       >
         <header class="page-heading">
@@ -339,7 +346,7 @@ onUnmounted(() => {
           </div>
         </form>
       </section>
-      <div v-show="!adding && (projects.length || accountRoute)">
+      <div v-show="accountRoute || (!adding && projects.length)">
         <p v-if="error" class="page error" role="alert">{{ error }}</p>
         <RouterView v-if="active || accountRoute" :key="active?.id || 'account'" v-slot="{ Component }">
           <component

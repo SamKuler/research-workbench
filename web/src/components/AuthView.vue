@@ -185,7 +185,7 @@ async function submit(bootstrap = false) {
           <button v-if="!joining || mode === 'login'" type="button" class="text-button auth-help" :aria-expanded="forgotPassword" aria-controls="password-help" @click="forgotPassword = !forgotPassword">忘记密码</button>
           <div v-if="forgotPassword" id="password-help" class="recovery-help">
             <p>请联系站点管理员，提供你的用户名并申请一次性密码重置链接。</p>
-            <p class="muted">站点管理员在“账号管理”中签发链接。收到后打开链接，即可设置新密码。</p>
+            <p class="muted">站点管理员在“站点管理 → 账号管理”中签发链接。收到后打开链接，即可设置新密码。</p>
           </div>
           <button v-if="joining && currentAccount" type="button" :disabled="busy" @click="switchAccount(false)">返回当前账号</button>
         </template>
