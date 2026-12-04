@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import accounts, artifacts, auth, budget, comments, db, documents, planning, projects, references, results, runs, team, trash
+from . import accounts, artifacts, auth, budget, comments, db, documents, pins, planning, projects, references, results, runs, team, trash
 from .access import current_actor
 from .settings import data_directory, secure_cookie
 
@@ -76,6 +76,7 @@ def create_app(data_dir: Path | str | None = None, token: str | None = None) -> 
     protected_api.include_router(projects.router(engine))
     protected_api.include_router(trash.router(engine))
     protected_api.include_router(planning.router(engine))
+    protected_api.include_router(pins.router(engine))
     protected_api.include_router(budget.router(engine))
     protected_api.include_router(runs.router(engine))
     protected_api.include_router(results.router(engine, artifact_directory))

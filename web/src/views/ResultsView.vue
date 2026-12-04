@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useProjectPins } from '../lib/projectPins';
+import PinControl from '../components/PinControl.vue';
+import PinFeedback from '../components/PinFeedback.vue';
 import { ref, watch, onBeforeUnmount, inject, computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ChartNoAxesCombined, Plus, Search, Download, X, GitCompareArrows, RefreshCw, ArrowLeft, Ellipsis, Pencil, ChartColumn, RotateCw } from 'lucide-vue-next';
@@ -17,6 +20,7 @@ const route = useRoute(), router = useRouter(), detailError = ref('');
 const results = ref<Result[]>([]), artifacts = ref<Artifact[]>([]), runs = ref<Run[]>([]), error = ref(''), contextError = ref(''), loading = ref(true), contextLoading = ref(false), loaded = ref(false);
 const search = ref(''), appliedSearch = ref(''), kind = ref(''), runId = ref(''), page = ref(0), hasNext = ref(false), selected = ref<string[]>([]), comparing = ref(false), notice = ref('');
 const composer = ref<{ resultId?: string }>(), aggregate = ref<{ resultId: string; revision: number; outputResultId?: string }>(), detail = ref<{ resultId: string; revision?: number }>(), detailResult = ref<Result>();
+const pins = useProjectPins(() => props.projectId, () => { if (page.value) updateListQuery({ page: undefined }); else void loadResults(); });
 const pageSize = 20, detailReload = ref(0);
 const role = inject(projectRoleKey), canManage = computed(() => canRun(role?.value));
 const kinds = [{ value: '', label: '全部类型' }, { value: 'classification', label: '评估汇总' }, { value: 'metrics', label: '指标' }, { value: 'table', label: '数据表' }, { value: 'chart', label: '图表' }, { value: 'text', label: '文本' }, { value: 'image', label: '图片' }, { value: 'file', label: '文件' }];
@@ -34,12 +38,12 @@ async function loadResults(quiet = false) {
   const request = ++listGeneration;
   listController?.abort(); listController = new AbortController();
   loading.value = true; error.value = '';
-  const params = new URLSearchParams({ project_id: props.projectId, limit: String(pageSize + 1), offset: String(page.value * pageSize) });
+  const params = new URLSearchParams({ project_id: props.projectId, pinned_first: 'true', limit: String(pageSize + 1), offset: String(page.value * pageSize) });
   if (kind.value) params.set('kind', kind.value);
   if (runId.value) params.set('run_id', runId.value);
   if (appliedSearch.value.trim()) params.set('search', appliedSearch.value.trim());
   try {
-    const data = await api<Result[]>(`/results?${params}`, { signal: listController.signal });
+    const [data] = await Promise.all([api<Result[]>(`/results?${params}`, { signal: listController.signal }), pins.refresh()]);
     if (request !== listGeneration) return;
     results.value = data.slice(0, pageSize); hasNext.value = data.length > pageSize; loaded.value = true;
   } catch (reason) { if (request === listGeneration && !(reason instanceof DOMException && reason.name === 'AbortError')) error.value = reason instanceof Error ? reason.message : '读取结果失败'; }
@@ -114,9 +118,10 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
 </script>
 <template>
   <section class="page results-page">
+    <PinFeedback />
     <p v-if="notice" role="status" class="save-notice">{{ notice }} <button class="text-button" @click="notice = ''" aria-label="关闭保存提示"><X :size="14" /></button></p>
     <template v-if="detail">
-      <nav class="detail-navigation" aria-label="结果导航"><button class="text-button" @click="closeDetail"><ArrowLeft :size="16" />返回结果列表</button></nav>
+      <nav class="detail-navigation" aria-label="结果导航"><PinControl v-if="detailResult" kind="result" :resource-id="detailResult.id" :title="detailResult.title" /><button class="text-button" @click="closeDetail"><ArrowLeft :size="16" />返回结果列表</button></nav>
       <p v-if="detailError" class="error" role="alert">{{ detailError }}</p>
       <ResultCard v-else :key="`${detail.resultId}:${detail.revision ?? 'latest'}:${detailReload}`" :result-id="detail.resultId" :project-id="projectId" :revision="detail.revision" @loaded="detailResult = $event" />
       <p v-if="lineage" class="result-lineage">统计来源：<RouterLink :to="detailLocation(lineage.result_id!, lineage.revision)">来源数据表 v{{ lineage.revision }}</RouterLink></p>
@@ -127,11 +132,11 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
       </div>
     </template>
     <template v-else>
-    <header class="page-heading"><div><h1>结果与图表</h1></div><div class="heading-actions"><button aria-label="刷新结果" :disabled="loading" @click="loadResults(); loadContext()"><RefreshCw :size="16" /></button><button v-if="canManage" class="primary" :disabled="contextLoading || !runs.length" @click="composer = {}"><Plus :size="17" />添加结果</button></div></header>
+    <header class="page-heading"><div><h1>结果与图表</h1></div><div class="heading-actions"><button aria-label="刷新结果" :disabled="loading" @click="pins.refresh(); loadResults(); loadContext()"><RefreshCw :size="16" /></button><button v-if="canManage" class="primary" :disabled="contextLoading || !runs.length" @click="composer = {}"><Plus :size="17" />添加结果</button></div></header>
     <p v-if="contextError" class="error" role="alert">运行与附件读取失败：{{ contextError }} <button @click="loadContext">重试</button></p>
     <div class="result-filters"><label class="search-field"><span>搜索结果</span><div><Search :size="16" aria-hidden="true" /><input v-model="search" type="search" placeholder="搜索标题或标识" /></div></label><label>类型<AppSelect :model-value="kind" :options="kinds" @update:model-value="filter($event, 'kind')" /></label><label>运行<AppSelect :model-value="runId" :options="runOptions" @update:model-value="filter($event, 'run')" /></label></div>
     <div v-if="selected.length" class="comparison-bar"><span>已选 {{ selected.length }} / 6 份结果</span><button :disabled="selected.length < 2" @click="comparing = true"><GitCompareArrows :size="16" />比较所选</button><button class="text-button" @click="selected = []">清空选择</button></div>
-    <p v-if="error" class="error" role="alert">{{ loaded ? '更新失败，当前显示上次读取的结果。' : '' }}{{ error }} <button @click="loadResults(); loadContext()">重试</button></p>
+    <p v-if="error" class="error" role="alert">{{ loaded ? '更新失败，当前显示上次读取的结果。' : '' }}{{ error }} <button @click="pins.refresh(); loadResults(); loadContext()">重试</button></p>
     <PageLoading v-if="loading && !loaded" label="正在读取结果…" />
     <div v-else-if="loaded && !results.length" class="empty"><ChartNoAxesCombined :size="36" /><h2>{{ appliedSearch || kind || runId ? '当前筛选下暂无结果' : '暂无实验结果' }}</h2><p v-if="!appliedSearch && !kind && !runId">通过 SDK 上报，或为已有运行添加结果。</p><button v-if="appliedSearch || kind || runId" @click="clearFilters">清除筛选</button><RouterLink v-else-if="!runs.length" class="button" :to="`/projects/${projectId}/runs`">查看实验接入</RouterLink><button v-else-if="canManage" class="primary" @click="composer = {}">添加结果</button></div>
     <div v-else-if="loaded" class="result-list" :aria-busy="loading">
@@ -140,7 +145,7 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
         <input type="checkbox" :checked="selected.includes(result.id)" :disabled="selected.length >= 6 && !selected.includes(result.id)" :aria-label="`选择 ${result.title} 进行比较`" @change="toggleSelection(result.id, ($event.target as HTMLInputElement).checked)" />
         <div class="result-summary"><RouterLink class="result-title" :to="detailLocation(result.id)">{{ result.title }}</RouterLink><span v-if="result.status !== 'final'" class="result-status">{{ statusNames[result.status] || result.status }}</span></div>
         <div class="result-metadata"><span class="kind-label">{{ kindName(result.kind) }}</span><RouterLink class="result-source" :to="`/projects/${projectId}/runs/${result.run_id}`">{{ runNames.get(result.run_id) || '来源运行' }}</RouterLink><span>v{{ result.revision }}</span><time :datetime="result.created_at">{{ date(result.created_at) }}</time></div>
-        <div class="result-actions"><DropdownMenuRoot><DropdownMenuTrigger class="row-menu-trigger" :aria-label="`${result.title}的更多操作`"><Ellipsis :size="18" /></DropdownMenuTrigger><DropdownMenuPortal><DropdownMenuContent class="results-row-menu" align="end" :side-offset="4" :collision-padding="12">
+        <div class="result-actions"><PinControl kind="result" :resource-id="result.id" :title="result.title" /><DropdownMenuRoot><DropdownMenuTrigger class="row-menu-trigger" :aria-label="`${result.title}的更多操作`"><Ellipsis :size="18" /></DropdownMenuTrigger><DropdownMenuPortal><DropdownMenuContent class="results-row-menu" align="end" :side-offset="4" :collision-padding="12">
           <DropdownMenuItem v-if="canManage && isEditable(result)" class="results-row-menu-item" @select="editResult(result)"><Pencil :size="15" />编辑最新版本</DropdownMenuItem>
           <DropdownMenuItem v-if="canManage && result.kind === 'table'" class="results-row-menu-item" @select="aggregateResult(result)"><ChartColumn :size="15" />分组统计</DropdownMenuItem>
           <DropdownMenuItem v-if="canManage && result.kind === 'table' && result.source_config.lineage" class="results-row-menu-item" @select="recalculate(result)"><RotateCw :size="15" />重新计算</DropdownMenuItem>
@@ -168,10 +173,11 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
 .comparison-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--control-gap); padding-block: var(--space-3); border-block: 1px solid var(--border); margin-bottom: var(--space-3); }
 .comparison-bar > span { margin-right: auto; font-size: 13px; }
 .result-list { border-top: 1px solid var(--border); }
-.result-columns, .result-row { display: grid; grid-template-columns: 18px minmax(160px, 2fr) minmax(66px, .6fr) minmax(100px, 1fr) 46px 108px 34px; gap: var(--space-3); align-items: center; }
+.result-columns, .result-row { display: grid; grid-template-columns: 18px minmax(160px, 2fr) minmax(66px, .6fr) minmax(100px, 1fr) 46px 108px 68px; gap: var(--space-3); align-items: center; }
 .result-columns { color: var(--muted); font-size: 11px; padding-block: var(--space-3); border-bottom: 1px solid var(--border); }
 .result-row { padding-block: var(--space-4); border-bottom: 1px solid var(--border); }
 .result-row > input { width: 16px; min-height: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.result-actions { display: flex; align-items: center; justify-content: flex-end; }
 .result-summary { min-width: 0; }
 .result-title { display: block; color: var(--ink); line-height: 1.5; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .result-title:hover { color: var(--accent); text-decoration: underline; }
@@ -191,7 +197,7 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
 .artifact-item img { width: 56px; height: 56px; object-fit: contain; flex-shrink: 0; }
 .artifact-item svg { flex-shrink: 0; }
 .artifact-item small { display: block; color: var(--muted); font-size: 11px; }
-.detail-navigation { margin-bottom: var(--space-5); }
+.detail-navigation { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-5); }
 .detail-navigation button { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 13px; }
 .detail-actions { display: flex; flex-wrap: wrap; gap: var(--control-gap); margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--border); }
 .detail-actions button { font-size: 12px; }
@@ -207,9 +213,10 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
 .result-detail-body { padding: var(--panel-padding); overflow: auto; min-height: 0; }
 @media(max-width: 1100px) {
   .result-columns { display: none; }
-  .result-row { grid-template-columns: 18px minmax(0, 1fr) 34px; gap: var(--space-2) var(--space-3); }
+  .result-row { grid-template-columns: 18px minmax(0, 1fr) 68px; gap: var(--space-2) var(--space-3); }
   .result-row > input { grid-row: 1; }
-  .result-summary { grid-column: 2; }
+  .result-actions { display: flex; align-items: center; justify-content: flex-end; }
+.result-summary { grid-column: 2; }
   .result-actions { grid-column: 3; grid-row: 1; }
   .result-metadata { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
   .result-source { max-width: 100%; }

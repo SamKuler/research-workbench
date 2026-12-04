@@ -79,6 +79,9 @@ def router(engine):
             if kind == 'document':
                 conn.execute(db.document_comments.delete().where(db.document_comments.c.document_id == str(resource_id)))
                 conn.execute(db.document_versions.delete().where(db.document_versions.c.document_id == str(resource_id)))
+            conn.execute(db.project_pins.delete().where(
+                db.project_pins.c.kind == kind, db.project_pins.c.resource_id == str(resource_id),
+            ))
             conn.execute(table.delete().where(table.c.id == str(resource_id)))
         return Response(status_code=204)
 

@@ -73,6 +73,9 @@ def router(engine):
                                          .limit(1))
                 if linked_run:
                     raise HTTPException(409, "A task with runs cannot move to another project")
+                conn.execute(db.project_pins.delete().where(
+                    db.project_pins.c.kind == "task", db.project_pins.c.resource_id == str(task_id),
+                ))
             if "milestone_id" in changes or new_project != task["project_id"]:
                 validate_task_milestone(conn, new_project, changes.get("milestone_id", task["milestone_id"]))
             if changes:

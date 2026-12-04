@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useProjectPins } from '../lib/projectPins';
+import PinControl from '../components/PinControl.vue';
+import PinFeedback from '../components/PinFeedback.vue';
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router';
 import { ArrowLeft, Copy, ExternalLink, Plus, RefreshCw, Save, Search, Trash2 } from 'lucide-vue-next';
@@ -9,6 +12,7 @@ import { readingStatusLabels, referenceCitation, referenceSource } from '../lib/
 import type { ReadingStatus, Reference, ReferenceFields } from '../lib/references';
 
 const props = defineProps<{ projectId: string; itemId?: string }>();
+const pins = useProjectPins(() => props.projectId);
 const router = useRouter();
 const role = inject(projectRoleKey);
 const canEdit = computed(() => canEditProject(role?.value));
@@ -41,7 +45,7 @@ const filtered = computed(() => {
   return references.value.filter((entry) =>
     (!status.value || entry.reading_status === status.value) &&
     (!query || [entry.title, entry.authors, entry.notes].some((text) => text.toLocaleLowerCase().includes(query))),
-  );
+  ).sort((a, b) => pins.compare('reference', a, b));
 });
 const fields = computed<ReferenceFields>(() => ({
   ...draft.value,
@@ -235,7 +239,7 @@ onBeforeRouteLeave(canLeave);
 <template>
   <section class="page references-page">
     <header class="page-heading reference-heading">
-      <div><h1>文献库</h1></div>
+      <div><h1>文献库</h1><PinFeedback /></div>
       <button v-if="canEdit" class="primary" :disabled="busy || isNew" @click="navigate('new')">
         <Plus :size="16" />添加文献
       </button>
@@ -246,12 +250,13 @@ onBeforeRouteLeave(canLeave);
           <label class="reference-search"><span class="sr-label">搜索标题、作者或笔记</span><Search :size="16" aria-hidden="true" /><input v-model="search" type="search" placeholder="搜索标题、作者或笔记" /></label>
           <label class="reference-status"><span class="sr-label">阅读状态</span><AppSelect v-model="status" aria-label="阅读状态" :options="[{ value: '', label: '全部状态' }, ...readingOptions]" /></label>
         </div>
-        <div class="list-caption"><span>{{ filtered.length }} 篇文献<span v-if="search || status"> · 共 {{ references.length }} 篇</span></span><button class="icon-button" aria-label="刷新文献列表" :disabled="listLoading || busy" @click="loadList"><RefreshCw :size="15" /></button></div>
-        <div v-if="listError" class="error" role="alert">{{ listError }} <button class="text-button" @click="loadList">重试</button></div>
+        <div class="list-caption"><span>{{ filtered.length }} 篇文献<span v-if="search || status"> · 共 {{ references.length }} 篇</span></span><button class="icon-button" aria-label="刷新文献列表" :disabled="listLoading || busy" @click="pins.refresh(); loadList()"><RefreshCw :size="15" /></button></div>
+        <div v-if="listError" class="error" role="alert">{{ listError }} <button class="text-button" @click="pins.refresh(); loadList()">重试</button></div>
         <p v-if="listLoading && !references.length" class="reference-empty" role="status">正在加载文献…</p>
         <p v-else-if="!filtered.length && !listError" class="reference-empty">{{ search || status ? '没有匹配的文献，试试其他关键词或阅读状态。' : '暂无文献。' }}</p>
         <ul v-else class="reference-rows">
           <li v-for="entry in filtered" :key="entry.id">
+            <PinControl kind="reference" :resource-id="entry.id" :title="entry.title" />
             <button class="reference-row" :class="{ selected: entry.id === itemId }" :aria-current="entry.id === itemId ? 'page' : undefined" :disabled="busy" @click="navigate(entry.id)">
               <strong>{{ entry.title }}</strong>
               <span class="reference-authors">{{ entry.authors || '作者待补充' }}</span>
@@ -262,7 +267,7 @@ onBeforeRouteLeave(canLeave);
       </section>
       <section class="reference-detail" aria-label="文献详情">
         <template v-if="hasDetail">
-          <div class="detail-toolbar"><button class="text-button" :disabled="busy" @click="navigate()"><ArrowLeft :size="16" />返回列表</button><span v-if="current" class="muted">更新于 {{ date(current.updated_at) }}</span></div>
+          <div class="detail-toolbar"><PinControl v-if="current" kind="reference" :resource-id="current.id" :title="current.title" /><button class="text-button" :disabled="busy" @click="navigate()"><ArrowLeft :size="16" />返回列表</button><span v-if="current" class="muted">更新于 {{ date(current.updated_at) }}</span></div>
           <p v-if="loading" class="reference-empty" role="status">正在加载文献详情…</p>
           <div v-if="error" class="error" role="alert">{{ error }}<div v-if="conflict" class="conflict-actions"><button @click="copyDraft"><Copy :size="15" />复制草稿</button><button @click="reloadDetail"><RefreshCw :size="15" />重新载入</button></div><button v-else-if="!current && !isNew && !loading" class="text-button" @click="reloadDetail">重试</button></div>
           <template v-if="!loading && (current || isNew)">
@@ -308,8 +313,9 @@ onBeforeRouteLeave(canLeave);
 .sr-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .list-caption { display: flex; justify-content: space-between; align-items: center; margin: var(--space-3) 0 var(--space-1); color: var(--muted); font-size: 12px; }
 .reference-rows { list-style: none; padding: 0; margin: 0; }
-.reference-rows li { border-bottom: 1px solid var(--border); }
-.reference-row { display: flex; flex-direction: column; align-items: stretch; width: 100%; gap: 6px; border: 0; border-radius: 0; padding: var(--space-4) var(--space-3); text-align: left; white-space: normal; background: transparent; }
+.reference-rows li { display: flex; align-items: flex-start; border-bottom: 1px solid var(--border); }
+.reference-rows li > :deep(.pin-control), .reference-rows li > :deep(.pin-indicator) { margin-top: var(--space-3); }
+.reference-row { min-width: 0; flex: 1; display: flex; flex-direction: column; align-items: stretch; width: 100%; gap: 6px; border: 0; border-radius: 0; padding: var(--space-4) var(--space-3); text-align: left; white-space: normal; background: transparent; }
 .reference-row:hover { background: #f3f5f7; }
 .reference-row.selected { background: #edf2f5; }
 .reference-row strong { font-size: 14px; line-height: 1.55; font-weight: 600; overflow-wrap: anywhere; }

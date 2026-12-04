@@ -20,6 +20,7 @@ from fastapi import APIRouter, Form, HTTPException, Query, Response, UploadFile
 from pydantic import ValidationError
 
 from . import db
+from .pins import pinned_at
 from .costs import run_total_usd
 from .access import Principal, authorize, authorize_run, scope
 from .artifacts import artifact_view
@@ -236,7 +237,8 @@ def router(engine, artifact_directory: Path | None = None):
     def list_results(actor: Principal, project_id: UUID | None = None, run_id: UUID | None = None,
                      kind: str | None = None, search: str | None = None,
                      limit: Annotated[int, Query(ge=1, le=1000)] = 200,
-                     offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0, include_payload: bool = False):
+                     offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0, include_payload: bool = False,
+                     pinned_first: bool = False):
         latest_query = select(results.c.id, func.max(results.c.revision).label("revision"))
         with engine.connect() as conn:
             latest = scope(conn, actor, latest_query, results.c.project_id, project_id)
@@ -253,6 +255,8 @@ def router(engine, artifact_directory: Path | None = None):
             if search:
                 query = query.where(results.c.title.icontains(search, autoescape=True) |
                                     results.c.key.icontains(search, autoescape=True))
+            if pinned_first:
+                query = query.order_by(pinned_at(results, "result").desc())
             query = query.order_by(results.c.created_at.desc(), results.c.id).limit(limit).offset(offset)
             return [result_view(conn, row, include_payload=include_payload) for row in db.fetch(conn, query)]
 

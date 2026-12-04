@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useProjectPins } from '../lib/projectPins';
+import PinControl from '../components/PinControl.vue';
+import PinFeedback from '../components/PinFeedback.vue';
 import { ref, watch, computed, inject, onUnmounted } from 'vue';
 import {
   DialogRoot, DialogPortal, DialogOverlay, DialogContent,
@@ -21,6 +24,7 @@ import AppSelect from '../components/ui/AppSelect.vue';
 import MilestonePicker from '../components/MilestonePicker.vue';
 import type { Task, Run, Milestone } from '../lib/types';
 const props = defineProps<{ projectId: string; itemId?: string }>();
+const pins = useProjectPins(() => props.projectId);
 const router = useRouter(), route = useRoute();
 const milestones = ref<Milestone[]>([]);
 const milestoneFilter = computed(() => typeof route.query.milestone === 'string' ? route.query.milestone : 'all');
@@ -99,6 +103,7 @@ async function load() {
       api<Task[]>(`/tasks?project_id=${props.projectId}`),
       api<Run[]>(`/runs?project_id=${props.projectId}`),
       api<Milestone[]>(`/milestones?project_id=${props.projectId}`),
+      pins.refresh(),
     ]);
     if (seq !== request) return;
     tasks.value = nextTasks;
@@ -291,7 +296,7 @@ const visible = computed(() =>
     )
     .sort(
       (a, b) =>
-        a.priority.localeCompare(b.priority) ||
+        pins.compare('task', a, b) || a.priority.localeCompare(b.priority) ||
         (a.due_at ?? '9999').localeCompare(b.due_at ?? '9999'),
     ),
 );
@@ -307,6 +312,7 @@ const taskRuns = computed(() =>
 </script>
 <template>
   <section class="page wide tasks-page">
+    <PinFeedback />
     <header class="page-heading">
       <div>
         <h1>任务</h1>
@@ -370,9 +376,9 @@ const taskRuns = computed(() =>
           <tbody>
             <tr v-for="task in visible" :key="task.id">
               <td>
-                <button class="task-name" @click="open(task)">
+                <div class="task-title-actions"><PinControl kind="task" :resource-id="task.id" :title="task.title" /><button class="task-name" @click="open(task)">
                   {{ task.title }}
-                </button>
+                </button></div>
                 <p v-if="task.milestone_id" class="task-milestone"><RouterLink v-if="milestoneNames.has(task.milestone_id)" :to="`/projects/${projectId}/roadmap/${task.milestone_id}`">{{ milestoneNames.get(task.milestone_id) }}</RouterLink><span v-else>里程碑暂不可用</span></p>
                 <p v-if="task.description" class="task-summary">
                   {{ task.description }}
@@ -415,7 +421,7 @@ const taskRuns = computed(() =>
             }}</span>
           </header>
           <div class="board-items">
-            <button
+            <article
               v-for="task in visible.filter((t) => t.status === state)"
               :key="task.id"
               class="task-card"
@@ -426,15 +432,14 @@ const taskRuns = computed(() =>
                   task.id,
                 )
               "
-              @click="open(task)"
             >
-              <div class="task-meta">
+              <div class="task-meta"><PinControl kind="task" :resource-id="task.id" :title="task.title" />
                 <span :class="['priority', task.priority]">{{
                   { p0: '高优先级', p1: '普通', p2: '低优先级' }[task.priority]
                 }}</span
                 ><GripVertical v-if="canEdit" :size="14" />
               </div>
-              <strong>{{ task.title }}</strong>
+              <button class="task-card-open" @click="open(task)"><strong>{{ task.title }}</strong></button>
               <span v-if="task.milestone_id" class="task-milestone">{{ milestoneNames.get(task.milestone_id) || '里程碑暂不可用' }}</span>
               <p v-if="task.description">{{ task.description }}</p>
               <footer>
@@ -442,7 +447,7 @@ const taskRuns = computed(() =>
                   ><Calendar :size="12" />{{ date(task.due_at) }}</span
                 ><span>{{ money(task.budget_usd) }}</span>
               </footer>
-            </button>
+            </article>
             <p
               v-if="!visible.some((t) => t.status === state)"
               class="board-empty"
@@ -538,6 +543,14 @@ const taskRuns = computed(() =>
 </template>
 
 <style scoped>
+.task-title-actions { display: flex; align-items: center; gap: var(--space-1); }
+.task-card { position: relative; }
+.task-card-open { padding: 0; border: 0; background: transparent; white-space: normal; text-align: left; }
+.task-card-open::after { content: ''; position: absolute; inset: 0; }
+.task-card :deep(.pin-control) { position: relative; z-index: 1; }
+.task-card .task-meta { width: 100%; }
+.task-card .task-meta :deep(.pin-control), .task-card .task-meta :deep(.pin-indicator) { margin-right: auto; }
+
 .task-milestone { margin: 4px 0; color: var(--muted); font-size: 12px; }
 .task-milestone a { color: var(--muted); }
 .task-controls { flex-wrap: wrap; }

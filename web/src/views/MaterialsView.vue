@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { useProjectPins } from '../lib/projectPins';
+import PinControl from '../components/PinControl.vue';
+import PinFeedback from '../components/PinFeedback.vue';
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
@@ -31,6 +34,7 @@ import DocumentToSlides from '../components/DocumentToSlides.vue';
 const props = defineProps<{ projectId: string }>(),
   route = useRoute(),
   router = useRouter();
+const pins = useProjectPins(() => props.projectId);
 const role = inject(projectRoleKey),
   canEdit = computed(() => canEditProject(role?.value));
 const documents = ref<Document[]>([]),
@@ -98,9 +102,9 @@ const filtered = computed(() =>
           .includes(search.value.trim().toLocaleLowerCase()),
     )
     .sort((a, b) =>
-      sort.value === 'title'
+      pins.compare('document', a, b) || (sort.value === 'title'
         ? a.title.localeCompare(b.title, 'zh-CN')
-        : b.updated_at.localeCompare(a.updated_at),
+        : b.updated_at.localeCompare(a.updated_at)),
     ),
 );
 const counts = computed(() => ({
@@ -228,6 +232,7 @@ function generated(doc: Document) {
 </script>
 <template>
   <section class="page materials-page">
+    <PinFeedback />
     <header class="page-heading">
       <div>
         <h1>研究材料</h1>
@@ -321,6 +326,7 @@ function generated(doc: Document) {
             >
           </div>
           <div class="material-actions">
+            <PinControl kind="document" :resource-id="doc.id" :title="doc.title" />
             <button
               v-if="doc.kind === 'doc' && !doc.archived_at && canEdit"
               :disabled="busy"
@@ -523,7 +529,7 @@ function generated(doc: Document) {
   .material-actions {
     flex-shrink: 0;
   }
-  .material-actions span {
+  .material-actions button span {
     display: none;
   }
 

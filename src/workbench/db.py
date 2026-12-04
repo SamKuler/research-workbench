@@ -55,6 +55,11 @@ password_resets = table(
 projects = table("projects", identifier(), text_field("name"), text_field("description"),
                  text_field("created_at"), Column("budget_usd", Float),
                  Column("external_links", JSON, nullable=False, server_default="[]"))
+project_pins = table(
+    "project_pins", Column("kind", String, primary_key=True),
+    Column("resource_id", String, primary_key=True), reference("project_id", "projects"),
+    text_field("pinned_at"),
+)
 memberships = table(
     "memberships", reference("project_id", "projects", primary_key=True),
     reference("user_id", "users", primary_key=True), text_field("role"),
