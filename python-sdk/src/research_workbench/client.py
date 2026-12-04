@@ -100,6 +100,36 @@ class Client:
     def projects(self) -> list[dict[str, Any]]:
         return self._request("GET", "projects")
 
+    def milestones(self, project_id: str) -> list[dict[str, Any]]:
+        """Read the project roadmap with task-derived progress."""
+        return self._request("GET", "milestones", params={"project_id": project_id})
+
+    def get_milestone(self, milestone_id: str) -> dict[str, Any]:
+        """Read a milestone with its tasks, runs and latest result revisions."""
+        return self._request("GET", f"milestones/{_id(milestone_id)}")
+
+    def create_milestone(
+        self,
+        project_id: str,
+        title: str,
+        *,
+        description: str = "",
+        deliverable: str = "",
+        start_date: str | None = None,
+        due_date: str | None = None,
+    ) -> dict[str, Any]:
+        return self._request("POST", "milestones", json={
+            "project_id": project_id, "title": title, "description": description,
+            "deliverable": deliverable, "start_date": start_date, "due_date": due_date,
+        })
+
+    def update_milestone(
+        self, milestone_id: str, *, version: int, **fields: Any,
+    ) -> dict[str, Any]:
+        """Patch supplied fields; None clears a date and version detects concurrent edits."""
+        return self._request("PATCH", f"milestones/{_id(milestone_id)}",
+                             json={"version": version, **fields})
+
     def tasks(self, project_id: str) -> list[dict[str, Any]]:
         return self._request("GET", "tasks", params={"project_id": project_id})
 
@@ -113,20 +143,16 @@ class Client:
         priority: str = "p1",
         due_at: str | None = None,
         budget_usd: float | None = None,
+        milestone_id: str | None = None,
     ) -> dict[str, Any]:
-        return self._request(
-            "POST",
-            "tasks",
-            json={
-                "project_id": project_id,
-                "title": title,
-                "description": description,
-                "status": status,
-                "priority": priority,
-                "due_at": due_at,
-                "budget_usd": budget_usd,
-            },
-        )
+        payload = {
+            "project_id": project_id, "title": title, "description": description,
+            "status": status, "priority": priority, "due_at": due_at,
+            "budget_usd": budget_usd,
+        }
+        if milestone_id is not None:
+            payload["milestone_id"] = milestone_id
+        return self._request("POST", "tasks", json=payload)
 
     def claim_task(self, task_id: str) -> dict[str, Any]:
         return self._request("POST", f"tasks/{_id(task_id)}/claim")

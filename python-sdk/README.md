@@ -28,6 +28,28 @@ with Client.from_env() as client:
 
 `client.results(project_id)` 读取当前结果列表。保存结果的 `id` 和 `revision`，再调用 `client.get_result(result_id, revision=revision)` 可重读固定版本。省略 `revision` 会读取最新版本。
 
+## 路线图与里程碑
+
+`client.milestones(project_id)` 读取项目里程碑及任务进度。`client.get_milestone(milestone_id)` 返回该阶段的任务，每个任务包含 `runs`，每次运行包含最新修订的 `results`。读取需要 `read` 权限；仅查看计划和进度时使用这两个方法。
+
+创建、更新里程碑和创建关联任务需要 `tasks:write`。以下示例用于已授权的计划录入：
+
+```python
+milestone = client.create_milestone(
+    project_id, "完成验证", deliverable="验证结果表",
+    start_date="2027-01-04", due_date="2027-01-15",
+)
+task = client.create_task(
+    project_id, "执行验证实验", milestone_id=milestone["id"], status="queued",
+)
+```
+
+执行该任务时使用 `client.run(project_id, name, task_id=task["id"])`，上报结果沿运行关联回任务和里程碑。
+
+里程碑日期使用 `YYYY-MM-DD`，任务的 `due_at` 沿用带时区的 ISO 时间。`milestone_id` 可选，已有未归属任务保持原用法。阶段进度由有效任务状态自动汇总；无任务时 `progress.percent` 为 `None`。
+
+`client.update_milestone(milestone_id, version=milestone["version"], due_date=None)` 清除截止日期。可更新 `title`、`description`、`deliverable`、`start_date` 和 `due_date`；省略的字段保持原值。409 表示版本已变化，先调用 `get_milestone()` 核对最新计划，再决定如何更新。创建与更新均发送一次，网络结果不确定时先读取服务端状态。
+
 ## 运行示例
 
 ```bash
