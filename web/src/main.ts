@@ -17,6 +17,8 @@ const ReferencesView = () => import('./views/ReferencesView.vue');
 const ProjectSettingsView = () => import('./views/ProjectSettingsView.vue');
 const BudgetView = () => import('./views/BudgetView.vue');
 const MaterialsView = () => import('./views/MaterialsView.vue');
+const TrashView = () => import('./views/TrashView.vue');
+const RoadmapView = () => import('./views/RoadmapView.vue');
 import '@fontsource/ibm-plex-sans/400.css';
 import '@fontsource/ibm-plex-sans/500.css';
 import '@fontsource/ibm-plex-sans/600.css';
@@ -77,12 +79,14 @@ const router = createRouter({
     },
     ...Object.entries({
       overview: OverviewView,
+      roadmap: RoadmapView,
       tasks: TasksView,
       runs: RunsView,
       results: ResultsView,
       references: ReferencesView,
       settings: ProjectSettingsView,
       budget: BudgetView,
+      trash: TrashView,
     }).map(([name, component]) => ({
       path: `/projects/:projectId/${name}/:itemId?`,
       name,

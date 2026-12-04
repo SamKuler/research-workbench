@@ -124,9 +124,36 @@ class ProjectCreate(ProjectPatch):
     external_links: ProjectLinks = Field(default_factory=list)
 
 
+class MilestoneFields(Input):
+    nonnull = ("title", "description", "deliverable")
+    title: Name | None = None
+    description: Text | None = None
+    deliverable: Text | None = None
+    start_date: calendar_date | None = None
+    due_date: calendar_date | None = None
+
+    @model_validator(mode="after")
+    def ordered_dates(self):
+        if self.start_date and self.due_date and self.start_date > self.due_date:
+            raise ValueError("due_date must be on or after start_date")
+        return self
+
+
+class MilestoneCreate(MilestoneFields):
+    project_id: UUID
+    title: Name
+    description: Text = ""
+    deliverable: Text = ""
+
+
+class MilestonePatch(MilestoneFields):
+    version: Annotated[int, Field(strict=True, ge=1)]
+
+
 class TaskPatch(Input):
     nonnull = ("project_id", "title", "description", "status", "priority")
     project_id: UUID | None = None
+    milestone_id: UUID | None = None
     title: Name | None = None
     description: Text | None = None
     status: TaskStatus | None = None

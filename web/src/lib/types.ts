@@ -21,6 +21,7 @@ export interface Task {
   priority: 'p0' | 'p1' | 'p2';
   due_at: string | null;
   budget_usd: number | null;
+  milestone_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -82,4 +83,26 @@ export interface Artifact {
   size: number;
   project_id: string;
   run_id?: string;
+}
+
+export interface Milestone {
+  id: string;
+  project_id: string;
+  title: string;
+  description: string;
+  deliverable: string;
+  start_date: string | null;
+  due_date: string | null;
+  created_at: string;
+  updated_at: string;
+  version: number;
+  deleted_at: string | null;
+  status: 'todo' | 'running' | 'done';
+  progress: { total: number; done: number; running: number; failed: number; percent: number | null };
+  overdue: boolean;
+}
+export interface MilestoneDetail extends Milestone {
+  tasks: (Task & { runs: (Pick<Run, 'id' | 'name' | 'status' | 'completed' | 'total' | 'cost_usd' | 'cost_cny' | 'created_at' | 'finished_at'> & {
+    results: Pick<Result, 'id' | 'title' | 'kind' | 'revision' | 'status' | 'key'>[];
+  })[] })[];
 }

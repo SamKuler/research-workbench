@@ -73,8 +73,16 @@ api_tokens = table(
     text_field("expires_at", nullable=True), text_field("created_at"),
     text_field("last_used_at", nullable=True), text_field("revoked_at", nullable=True),
 )
+milestones = table(
+    "milestones", identifier(), reference("project_id", "projects"), text_field("title"),
+    text_field("description"), text_field("deliverable"),
+    text_field("start_date", nullable=True), text_field("due_date", nullable=True),
+    text_field("created_at"), text_field("updated_at"),
+    Column("version", Integer, nullable=False, server_default="1"), text_field("deleted_at", nullable=True),
+)
 tasks = table(
-    "tasks", identifier(), reference("project_id", "projects"), text_field("title"),
+    "tasks", identifier(), text_field("deleted_at", nullable=True), reference("project_id", "projects"),
+    reference("milestone_id", "milestones", nullable=True), text_field("title"),
     text_field("description"), text_field("status"), text_field("priority"),
     text_field("due_at", nullable=True), Column("budget_usd", Float),
     text_field("created_at"), text_field("updated_at"),
@@ -116,7 +124,7 @@ results = table(
     Column("payload", JSON, nullable=False, server_default="{}"),
 )
 documents = table(
-    "documents", identifier(), reference("project_id", "projects"), text_field("title"),
+    "documents", identifier(), text_field("deleted_at", nullable=True), reference("project_id", "projects"), text_field("title"),
     text_field("kind"), Column("content", JSON, nullable=False),
     Column("version", Integer, nullable=False), text_field("updated_at"),
     text_field("archived_at", nullable=True),
@@ -140,13 +148,13 @@ document_comments = table(
                          ["document_versions.document_id", "document_versions.version"]),
 )
 references = table(
-    "references", identifier(), reference("project_id", "projects"), text_field("title"),
+    "references", identifier(), text_field("deleted_at", nullable=True), reference("project_id", "projects"), text_field("title"),
     text_field("authors"), Column("year", Integer), text_field("venue"), text_field("url"),
     text_field("doi"), text_field("notes"), text_field("reading_status"),
     Column("version", Integer, nullable=False), text_field("created_at"), text_field("updated_at"),
 )
 expenses = table(
-    "expenses", identifier(), reference("project_id", "projects"), text_field("title"),
+    "expenses", identifier(), text_field("deleted_at", nullable=True), reference("project_id", "projects"), text_field("title"),
     text_field("category"), Column("amount_usd", Float, nullable=False),
     Column("amount", Float, nullable=False),
     Column("currency", String, nullable=False, server_default="USD"), Column("usd_rate", Float),
@@ -161,6 +169,9 @@ artifacts = table(
 )
 
 
+TRASH_TABLES = (tasks, documents, references, expenses, milestones)
+
+
 def open_database(data_dir: Path):
     engine = create_engine(URL.create("sqlite+pysqlite", database=str(data_dir / "workbench.sqlite3")))
 
@@ -173,6 +184,14 @@ def open_database(data_dir: Path):
     with engine.begin() as conn:
         conn.exec_driver_sql("BEGIN IMMEDIATE")
         metadata.create_all(conn)
+        for relation in TRASH_TABLES:
+            columns = {column["name"] for column in inspect(conn).get_columns(relation.name)}
+            if "deleted_at" not in columns:
+                conn.exec_driver_sql(f'ALTER TABLE "{relation.name}" ADD COLUMN deleted_at TEXT')
+        task_columns = {column["name"] for column in inspect(conn).get_columns("tasks")}
+        if "milestone_id" not in task_columns:
+            conn.exec_driver_sql("ALTER TABLE tasks ADD COLUMN milestone_id TEXT REFERENCES milestones(id)")
+        conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_tasks_milestone_id ON tasks (milestone_id)")
         user_columns = {column["name"] for column in inspect(conn).get_columns("users")}
         for name, definition in (
             ("version", "INTEGER NOT NULL DEFAULT 1"),
@@ -266,8 +285,11 @@ def fetch(conn, query):
     return [dict(row) for row in conn.execute(query).mappings()]
 
 
-def get(conn, relation, row_id):
-    row = conn.execute(select(relation).where(relation.c.id == str(row_id))).mappings().first()
+def get(conn, relation, row_id, *, include_deleted=False):
+    query = select(relation).where(relation.c.id == str(row_id))
+    if relation in TRASH_TABLES and not include_deleted:
+        query = query.where(relation.c.deleted_at.is_(None))
+    row = conn.execute(query).mappings().first()
     if row is None:
         raise HTTPException(404, "Resource not found")
     return dict(row)

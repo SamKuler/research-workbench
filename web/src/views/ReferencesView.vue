@@ -113,7 +113,7 @@ watch(() => [props.projectId, props.itemId], loadDetail, { immediate: true, flus
 
 function canLeave() {
   if (busy.value) {
-    message.value = saving.value ? '正在保存，请稍候。' : '正在删除，请稍候。';
+    message.value = saving.value ? '正在保存，请稍候。' : '正在移入回收站，请稍候。';
     return false;
   }
   return !dirty.value || window.confirm('当前文献有尚未保存的修改。确定离开并丢弃这些修改？');
@@ -168,7 +168,7 @@ async function save() {
 
 async function remove() {
   if (!current.value || !canEdit.value || busy.value) return;
-  if (!window.confirm(`确定删除“${current.value.title}”及其阅读笔记？${dirty.value ? '当前草稿也会被丢弃。' : ''}`)) return;
+  if (!window.confirm(`将“${current.value.title}”及阅读笔记移入回收站？可在回收站恢复。${dirty.value ? '当前草稿也会被丢弃。' : ''}`)) return;
   const session = detailSession;
   const id = current.value.id;
   deleting.value = true;
@@ -277,7 +277,7 @@ onBeforeRouteLeave(canLeave);
                 <label>DOI<input v-model="draft.doi" maxlength="100000" placeholder="10.… 或 DOI 链接" /></label>
                 <label class="notes-label">阅读笔记<textarea v-model="draft.notes" maxlength="100000" rows="9" placeholder="研究问题、方法、主要结论，以及与当前项目的联系" /></label>
               </fieldset>
-              <div class="form-footer"><button class="primary" type="submit" :disabled="busy || (!dirty && !isNew)"><Save :size="16" />{{ saving ? '保存中…' : '保存文献' }}</button><button v-if="current" class="delete-reference" type="button" :disabled="busy" @click="remove"><Trash2 :size="15" />{{ deleting ? '删除中…' : '删除' }}</button></div>
+              <div class="form-footer"><button class="primary" type="submit" :disabled="busy || (!dirty && !isNew)"><Save :size="16" />{{ saving ? '保存中…' : '保存文献' }}</button><button v-if="current" class="delete-reference" type="button" :disabled="busy" @click="remove"><Trash2 :size="15" />{{ deleting ? '正在移入…' : '移入回收站' }}</button></div>
             </form>
             <div v-else-if="current" class="reference-readonly"><h3>{{ current.title }}</h3><p>{{ current.authors || '作者待补充' }}</p><p class="muted">{{ [current.year, current.venue, readingStatusLabels[current.reading_status]].filter(Boolean).join(' · ') }}</p><h3 class="notes-heading">阅读笔记</h3><p class="readonly-notes">{{ current.notes || '暂无阅读笔记。' }}</p></div>
             <p v-else class="reference-empty">当前项目角色可查看文献，请联系项目管理员添加条目。</p>

@@ -1,7 +1,8 @@
 from json import dumps
 from uuid import UUID
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query, Response
 from sqlalchemy import select
 
 from . import db
@@ -42,7 +43,7 @@ def router(engine):
         actor: Principal, project_id: UUID | None = None, kind: Kind | None = None,
         include_archived: bool = False,
     ):
-        query = select(documents).order_by(documents.c.updated_at.desc())
+        query = select(documents).where(documents.c.deleted_at.is_(None)).order_by(documents.c.updated_at.desc())
         if not include_archived:
             query = query.where(documents.c.archived_at.is_(None))
         if kind is not None:
@@ -127,6 +128,20 @@ def router(engine):
             })
             snapshot(conn, restored, actor, restored_from=payload.source_version)
             return restored
+
+    @api.delete("/documents/{document_id}", status_code=204)
+    def delete_document(document_id: UUID, actor: Principal, version: Annotated[int, Query(ge=1)]):
+        with db.write_transaction(engine) as conn:
+            document = db.get(conn, documents, document_id)
+            authorize(conn, actor, document["project_id"], "documents:write")
+            if document["version"] != version:
+                raise HTTPException(409, "Document version has changed")
+            timestamp = db.now()
+            conn.execute(documents.update().where(documents.c.id == str(document_id)).values(
+                deleted_at=timestamp, updated_at=timestamp, version=version + 1,
+            ))
+            snapshot(conn, db.get(conn, documents, document_id, include_deleted=True), actor)
+        return Response(status_code=204)
 
     @api.patch("/documents/{document_id}/archive")
     def archive_document(document_id: UUID, payload: DocumentArchive, actor: Principal):

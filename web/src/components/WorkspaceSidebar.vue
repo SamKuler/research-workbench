@@ -4,6 +4,7 @@ import {
   BookOpen,
   ArrowLeft,
   LayoutDashboard,
+  Route,
   KanbanSquare,
   Activity,
   FileText,
@@ -11,6 +12,7 @@ import {
   Users,
   Library,
   Settings,
+  Trash2,
   Wallet,
   Plus,
   LogOut,
@@ -47,6 +49,7 @@ const emit = defineEmits<{
 }>();
 const nav = [
   { key: 'overview', label: '项目概览', icon: LayoutDashboard },
+  { key: 'roadmap', label: '路线图', icon: Route },
   { key: 'materials', label: '研究材料', icon: FileText },
   { key: 'references', label: '文献库', icon: Library },
   { key: 'tasks', label: '任务看板', icon: KanbanSquare },
@@ -55,6 +58,7 @@ const nav = [
   { key: 'results', label: '结果与图表', icon: ChartNoAxesCombined },
   { key: 'team', label: '成员与访问', icon: Users },
   { key: 'settings', label: '项目设置', icon: Settings },
+  { key: 'trash', label: '回收站', icon: Trash2 },
 ];
 </script>
 <template>

@@ -14,7 +14,7 @@ def router(engine):
 
     @api.get("/references")
     def list_references(actor: Principal, project_id: UUID | None = None):
-        query = select(references).order_by(references.c.updated_at.desc(), references.c.id)
+        query = select(references).where(references.c.deleted_at.is_(None)).order_by(references.c.updated_at.desc(), references.c.id)
         with engine.connect() as conn:
             return db.fetch(conn, scope(conn, actor, query, references.c.project_id, project_id))
 
@@ -50,7 +50,7 @@ def router(engine):
         with db.write_transaction(engine) as conn:
             reference = db.get(conn, references, reference_id)
             authorize(conn, actor, reference["project_id"], "documents:write")
-            conn.execute(references.delete().where(references.c.id == str(reference_id)))
+            conn.execute(references.update().where(references.c.id == str(reference_id)).values(deleted_at=db.now(), updated_at=db.now(), version=reference["version"] + 1))
         return Response(status_code=204)
 
     return api

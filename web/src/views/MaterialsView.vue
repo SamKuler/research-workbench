@@ -10,6 +10,8 @@ import {
   ArchiveRestore,
   ArrowUpRight,
   Plus,
+  Ellipsis,
+  Trash2,
 } from 'lucide-vue-next';
 import {
   DropdownMenuRoot,
@@ -75,6 +77,8 @@ watch(
     history.value = undefined;
     conversion.value = undefined;
     search.value = '';
+    busy.value = false;
+    notice.value = error.value = '';
     void load();
   },
   { immediate: true },
@@ -158,6 +162,29 @@ async function archive(doc: Document) {
         : e.message;
   } finally {
     busy.value = false;
+  }
+}
+async function remove(doc: Document) {
+  if (!canEdit.value || busy.value) return;
+  if (!window.confirm(`将「${doc.title}」移入回收站？内容、历史版本和评论会保留，可在回收站恢复。`)) return;
+  const projectId = props.projectId;
+  request++;
+  busy.value = true;
+  error.value = notice.value = '';
+  try {
+    await api(`/documents/${doc.id}?version=${doc.version}`, { method: 'DELETE' });
+    if (disposed || props.projectId !== projectId) return;
+    documents.value = documents.value.filter(item => item.id !== doc.id);
+    if (history.value?.id === doc.id) history.value = undefined;
+    if (conversion.value?.id === doc.id) conversion.value = undefined;
+    notice.value = '材料已移入回收站。';
+  } catch (cause) {
+    if (disposed || props.projectId !== projectId) return;
+    error.value = cause instanceof ApiError && cause.status === 409
+      ? '材料已有更新，请刷新后重新操作。'
+      : cause instanceof Error ? cause.message : '移入回收站失败，请重试。';
+  } finally {
+    if (!disposed && props.projectId === projectId) busy.value = false;
   }
 }
 async function restore(version: number) {
@@ -308,17 +335,7 @@ function generated(doc: Document) {
               @click="openHistory(doc)"
             >
               <History :size="16" /></button
-            ><button
-              v-if="canEdit"
-              :disabled="busy"
-              :aria-label="`${doc.archived_at ? '恢复归档' : '归档'}：${doc.title}`"
-              :title="doc.archived_at ? '恢复归档' : '归档'"
-              @click="archive(doc)"
-            >
-              <ArchiveRestore v-if="doc.archived_at" :size="16" /><Archive
-                v-else
-                :size="16"
-              /></button
+            ><DropdownMenuRoot v-if="canEdit"><DropdownMenuTrigger :disabled="busy" :aria-label="`更多操作：${doc.title}`" title="更多操作"><Ellipsis :size="16" /></DropdownMenuTrigger><DropdownMenuPortal><DropdownMenuContent as-child align="end" :side-offset="5" :collision-padding="10"><div class="material-row-menu"><DropdownMenuItem class="material-row-menu-item" @select="archive(doc)"><ArchiveRestore v-if="doc.archived_at" :size="15" /><Archive v-else :size="15" />{{ doc.archived_at ? '恢复归档' : '归档' }}</DropdownMenuItem><DropdownMenuItem class="material-row-menu-item" @select="remove(doc)"><Trash2 :size="15" />移入回收站</DropdownMenuItem></div></DropdownMenuContent></DropdownMenuPortal></DropdownMenuRoot
             ><RouterLink
               class="button"
               :to="materialPath(projectId, doc.id, doc.kind)"
@@ -457,6 +474,9 @@ function generated(doc: Document) {
   padding: var(--section-gap) 0;
   color: var(--muted);
 }
+.material-row-menu { z-index: 200; min-width: 170px; padding: var(--space-1); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+.material-row-menu-item { display: flex; align-items: center; gap: var(--space-2); padding: 10px 12px; border-radius: 4px; outline: 0; cursor: pointer; font-size: 13px; }
+.material-row-menu-item[data-highlighted] { background: var(--canvas); }
 .material-create-menu {
   z-index: 200;
   width: 180px;

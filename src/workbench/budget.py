@@ -52,14 +52,14 @@ def router(engine):
             authorize(conn, actor, project_id)
             project = db.get(conn, db.projects, project_id)
             project_tasks = db.fetch(conn, select(tasks.c.id, tasks.c.title, tasks.c.budget_usd)
-                                     .where(tasks.c.project_id == project_key)
+                                     .where(tasks.c.project_id == project_key, tasks.c.deleted_at.is_(None))
                                      .order_by(tasks.c.created_at, tasks.c.id))
             project_runs = db.fetch(conn, select(
                 runs.c.task_id, runs.c.cost_usd, runs.c.cost_cny, runs.c.cny_usd_rate, runs.c.cost_reported,
                 runs.c.created_at, runs.c.finished_at,
             ).where(runs.c.project_id == project_key))
             project_expenses = db.fetch(conn, select(expenses)
-                                        .where(expenses.c.project_id == project_key)
+                                        .where(expenses.c.project_id == project_key, expenses.c.deleted_at.is_(None))
                                         .order_by(expenses.c.date.desc(), expenses.c.created_at.desc()))
         project_expenses = [public_expense(expense) for expense in project_expenses]
         task_runs = defaultdict(list)
@@ -108,7 +108,7 @@ def router(engine):
 
     @api.get("/expenses")
     def list_expenses(actor: Principal, project_id: UUID | None = None):
-        query = select(expenses).order_by(expenses.c.date.desc(), expenses.c.created_at.desc())
+        query = select(expenses).where(expenses.c.deleted_at.is_(None)).order_by(expenses.c.date.desc(), expenses.c.created_at.desc())
         with engine.connect() as conn:
             return [public_expense(expense) for expense in db.fetch(
                 conn, scope(conn, actor, query, expenses.c.project_id, project_id))]
@@ -141,7 +141,7 @@ def router(engine):
             authorize(conn, actor, expense["project_id"], "tasks:write")
             if expense["version"] != version:
                 raise HTTPException(409, "Expense version has changed")
-            conn.execute(expenses.delete().where(expenses.c.id == str(expense_id)))
+            conn.execute(expenses.update().where(expenses.c.id == str(expense_id)).values(deleted_at=db.now(), updated_at=db.now(), version=expense["version"] + 1))
         return Response(status_code=204)
 
     return api

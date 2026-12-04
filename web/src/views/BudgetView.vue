@@ -199,12 +199,12 @@ async function reloadExpense() {
   }
   const latest = budget.value?.expenses.find(expense => expense.id === id);
   if (latest) open(latest);
-  else formError.value = '此支出已被删除。可关闭表单返回支出列表。';
+  else formError.value = '此支出已移入回收站。可关闭表单返回支出列表。';
 }
 async function remove() {
   if (!canEdit.value || busy.value || !editing.value) return;
   const original = editing.value;
-  if (!window.confirm(`删除支出「${original.title}」？${dirty.value ? '当前草稿也将丢弃。' : ''}`)) return;
+  if (!window.confirm(`将支出「${original.title}」移入回收站？恢复后会重新计入预算。${dirty.value ? '当前草稿也将丢弃。' : ''}`)) return;
   const currentSession = session;
   busy.value = true;
   formError.value = '';
@@ -213,14 +213,14 @@ async function remove() {
     await api(`/expenses/${original.id}?version=${original.version}`, { method: 'DELETE' });
     if (disposed || currentSession !== session) return;
     formOpen.value = false;
-    notice.value = '支出已删除。';
+    notice.value = '支出已移入回收站。';
     await load();
   } catch (cause) {
     if (!disposed && currentSession === session) {
       conflict.value = cause instanceof ApiError && cause.status === 409;
       formError.value = conflict.value
-        ? '此支出已被其他成员修改。请读取最新记录，核对后再删除。'
-        : cause instanceof Error ? cause.message : '删除失败，请重试。';
+        ? '此支出已被其他成员修改。请读取最新记录，核对后再移入回收站。'
+        : cause instanceof Error ? cause.message : '移入回收站失败，请重试。';
     }
   } finally {
     if (!disposed && currentSession === session) busy.value = false;
@@ -297,7 +297,7 @@ async function remove() {
           </fieldset>
           <div v-if="formError" role="alert"><p class="error">{{ formError }}</p><button v-if="conflict" type="button" :disabled="busy" @click="reloadExpense">读取最新记录</button></div>
           <p v-if="!canEdit" class="help">当前账号可查看支出，修改权限由项目管理员管理。</p>
-          <footer class="expense-footer"><button v-if="editing && canEdit" type="button" class="delete-expense" :disabled="busy || conflict" @click="remove">删除支出</button><span v-if="dirty" class="help draft-status">有未保存的修改</span><button type="button" :disabled="busy" @click="setOpen(false)">取消</button><button v-if="canEdit" class="primary" :disabled="busy || conflict || !form.title.trim() || Boolean(editing && !dirty)">{{ busy ? '正在处理…' : '保存支出' }}</button></footer>
+          <footer class="expense-footer"><button v-if="editing && canEdit" type="button" class="delete-expense" :disabled="busy || conflict" @click="remove">移入回收站</button><span v-if="dirty" class="help draft-status">有未保存的修改</span><button type="button" :disabled="busy" @click="setOpen(false)">取消</button><button v-if="canEdit" class="primary" :disabled="busy || conflict || !form.title.trim() || Boolean(editing && !dirty)">{{ busy ? '正在处理…' : '保存支出' }}</button></footer>
         </form>
       </DialogContent></DialogPortal>
     </DialogRoot>

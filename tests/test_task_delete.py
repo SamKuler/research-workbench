@@ -19,7 +19,10 @@ def test_delete_task_retains_completed_runs_and_results(client):
     assert client.delete('/api/tasks/' + item['id']).status_code == 204
     assert client.get('/api/tasks', params={'project_id': pid}).json() == []
     after_runs = client.get('/api/runs', params={'project_id': pid}).json()
-    assert after_runs == [{**r, 'task_id': None} for r in before_runs]
+    assert after_runs == before_runs
+    row = client.get('/api/trash', params={'project_id': pid}).json()[0]
+    assert client.delete('/api/trash/task/' + item['id'], params={'deleted_at': row['deleted_at']}).status_code == 204
+    assert client.get('/api/runs', params={'project_id': pid}).json() == [{**r, 'task_id': None} for r in before_runs]
     assert client.get('/api/results', params={'project_id': pid}).json() == before_results
     assert client.delete('/api/tasks/' + item['id']).status_code == 404
 

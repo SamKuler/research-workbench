@@ -4,7 +4,7 @@ import {
   DialogRoot, DialogPortal, DialogOverlay, DialogContent,
   DialogTitle, DialogDescription, DialogClose,
 } from 'reka-ui';
-import { useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
+import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import {
   Plus,
   Calendar,
@@ -18,9 +18,21 @@ import {
 import { api, ApiError, post, patch, money, date, statusNames } from '../lib/api';
 import { projectRoleKey, canEditProject, canRun } from '../lib/access';
 import AppSelect from '../components/ui/AppSelect.vue';
-import type { Task, Run } from '../lib/types';
+import MilestonePicker from '../components/MilestonePicker.vue';
+import type { Task, Run, Milestone } from '../lib/types';
 const props = defineProps<{ projectId: string; itemId?: string }>();
-const router = useRouter();
+const router = useRouter(), route = useRoute();
+const milestones = ref<Milestone[]>([]);
+const milestoneFilter = computed(() => typeof route.query.milestone === 'string' ? route.query.milestone : 'all');
+const milestoneNames = computed(() => new Map(milestones.value.map(item => [item.id, item.title])));
+const milestoneOptions = computed(() => [{ value: 'all', label: '全部里程碑' }, { value: 'none', label: '未关联里程碑' }, ...milestones.value.map(item => ({ value: item.id, label: item.title })), ...(!['all', 'none'].includes(milestoneFilter.value) && !milestoneNames.value.has(milestoneFilter.value) ? [{ value: milestoneFilter.value, label: '当前里程碑暂不可用' }] : [])]);
+function setMilestoneFilter(value: string) {
+  const query = { ...route.query };
+  if (value === 'all') delete query.milestone; else query.milestone = value;
+  void router.replace({ query });
+}
+function taskLocation(id?: string) { return { path: `/projects/${props.projectId}/tasks${id ? `/${id}` : ''}`, query: route.query }; }
+function clearFilters() { search.value = ''; filter.value = 'all'; setMilestoneFilter('all'); }
 const tasks = ref<Task[]>([]),
   runs = ref<Run[]>([]),
   error = ref(''),
@@ -59,6 +71,7 @@ const empty = () => ({
   priority: 'p1' as Task['priority'],
   due_at: '',
   budget_usd: '',
+  milestone_id: null as string | null,
 });
 const form = ref(empty()),
   baseline = ref(JSON.stringify(empty()));
@@ -82,13 +95,15 @@ let request = 0;
 async function load() {
   const seq = ++request;
   try {
-    const [nextTasks, nextRuns] = await Promise.all([
+    const [nextTasks, nextRuns, nextMilestones] = await Promise.all([
       api<Task[]>(`/tasks?project_id=${props.projectId}`),
       api<Run[]>(`/runs?project_id=${props.projectId}`),
+      api<Milestone[]>(`/milestones?project_id=${props.projectId}`),
     ]);
     if (seq !== request) return;
     tasks.value = nextTasks;
     runs.value = nextRuns;
+    milestones.value = nextMilestones;
     error.value = '';
     loading.value = false;
     syncSelection();
@@ -115,8 +130,9 @@ function populate(task?: Task) {
               .slice(0, 16)
           : '',
         budget_usd: task.budget_usd?.toString() ?? '',
+        milestone_id: task.milestone_id ?? null,
       }
-    : empty();
+    : { ...empty(), milestone_id: milestoneNames.value.has(milestoneFilter.value) ? milestoneFilter.value : null };
   baseline.value = JSON.stringify(form.value);
   formOpen.value = true;
   error.value = '';
@@ -153,17 +169,17 @@ function beforeUnload(e: BeforeUnloadEvent) {
 window.addEventListener('beforeunload', beforeUnload);
 async function open(task?: Task) {
   if (task) {
-    await router.push(`/projects/${props.projectId}/tasks/${task.id}`);
+    await router.push(taskLocation(task.id));
     return;
   }
   if (!canLeave()) return;
   formOpen.value = false;
-  if (props.itemId) await router.push(`/projects/${props.projectId}/tasks`);
+  if (props.itemId) await router.push(taskLocation());
   populate();
 }
 async function close() {
   if (busy.value) return;
-  if (props.itemId) await router.push(`/projects/${props.projectId}/tasks`);
+  if (props.itemId) await router.push(taskLocation());
   else if (canLeave()) formOpen.value = false;
 }
 async function save() {
@@ -198,7 +214,7 @@ async function save() {
     formOpen.value = false;
     editing.value = null;
     if (props.itemId)
-      await router.replace(`/projects/${props.projectId}/tasks`);
+      await router.replace(taskLocation());
     await load();
   } catch (e: any) {
     error.value = e.message;
@@ -209,7 +225,7 @@ async function save() {
 async function remove() {
   const task = editing.value;
   if (!task || !canEdit.value || busy.value) return;
-  if (!window.confirm(`删除任务「${task.title}」？已有实验运行、结果和费用会保留。${dirty.value ? '当前未保存的修改将丢弃。' : ''}`)) return;
+  if (!window.confirm(`将任务「${task.title}」移入回收站？任务可恢复，实验运行、结果和费用会保留。${dirty.value ? '当前未保存的修改将丢弃。' : ''}`)) return;
   busy.value = deleting.value = true;
   error.value = '';
   try {
@@ -217,15 +233,15 @@ async function remove() {
     tasks.value = tasks.value.filter(item => item.id !== task.id);
     formOpen.value = false;
     editing.value = null;
-    notice.value = '任务已删除。';
-    await router.replace(`/projects/${props.projectId}/tasks`);
+    notice.value = '任务已移入回收站。';
+    await router.replace(taskLocation());
     await load();
   } catch (cause) {
     error.value = cause instanceof ApiError && cause.status === 409
       ? '此任务仍有关联实验正在运行，请先在运行详情中结束或取消。'
       : cause instanceof ApiError && cause.status === 404
-        ? '此任务已删除或当前账号无权访问。'
-        : cause instanceof Error ? cause.message : '删除失败，请重试。';
+        ? '此任务已移入回收站或当前账号无权访问。'
+        : cause instanceof Error ? cause.message : '移入回收站失败，请重试。';
   } finally {
     busy.value = deleting.value = false;
   }
@@ -249,7 +265,7 @@ async function claim() {
     await post(`/tasks/${editing.value.id}/claim`, {});
     formOpen.value = false;
     editing.value = null;
-    await router.replace(`/projects/${props.projectId}/tasks`);
+    await router.replace(taskLocation());
     await load();
   } catch (e: any) {
     error.value = e.message;
@@ -268,6 +284,7 @@ const visible = computed(() =>
     .filter(
       (t) =>
         (filter.value === 'all' || t.status === filter.value) &&
+        (milestoneFilter.value === 'all' || (milestoneFilter.value === 'none' ? !t.milestone_id : t.milestone_id === milestoneFilter.value)) &&
         `${t.title} ${t.description}`
           .toLowerCase()
           .includes(search.value.toLowerCase()),
@@ -298,7 +315,7 @@ const taskRuns = computed(() =>
           {{ tasks.filter((t) => t.status === 'done').length }} 项完成
         </p>
       </div>
-      <button v-if="canEdit" class="primary" @click="open()">
+      <button v-if="canEdit" class="primary" :disabled="loading" @click="open()">
         <Plus :size="16" />新建任务
       </button>
     </header>
@@ -316,6 +333,7 @@ const taskRuns = computed(() =>
         ><span class="visually-hidden">筛选状态</span
         ><AppSelect v-model="filter" aria-label="筛选状态" :options="[{ value: 'all', label: '全部状态' }, ...states.map(value => ({ value, label: statusNames[value] }))]" /></label
       >
+      <label class="filter-field"><span class="visually-hidden">筛选里程碑</span><AppSelect :model-value="milestoneFilter" :options="milestoneOptions" aria-label="筛选里程碑" @update:model-value="setMilestoneFilter" /></label>
       <div class="view-switch" aria-label="任务视图">
         <button
           :class="{ selected: view === 'list' }"
@@ -332,9 +350,9 @@ const taskRuns = computed(() =>
         </button>
       </div>
     </div>
-    <div v-if="search || filter !== 'all'" class="task-filter-summary">
+    <div v-if="search || filter !== 'all' || milestoneFilter !== 'all'" class="task-filter-summary">
       <span role="status">当前 {{ visible.length }} / 共 {{ tasks.length }} 项任务</span>
-      <button class="text-button" @click="search = ''; filter = 'all'">清除筛选</button>
+      <button class="text-button" @click="clearFilters">清除筛选</button>
     </div>
     <p v-if="loading" class="muted">正在读取任务…</p>
     <template v-else>
@@ -355,6 +373,7 @@ const taskRuns = computed(() =>
                 <button class="task-name" @click="open(task)">
                   {{ task.title }}
                 </button>
+                <p v-if="task.milestone_id" class="task-milestone"><RouterLink v-if="milestoneNames.has(task.milestone_id)" :to="`/projects/${projectId}/roadmap/${task.milestone_id}`">{{ milestoneNames.get(task.milestone_id) }}</RouterLink><span v-else>里程碑暂不可用</span></p>
                 <p v-if="task.description" class="task-summary">
                   {{ task.description }}
                 </p>
@@ -416,6 +435,7 @@ const taskRuns = computed(() =>
                 ><GripVertical v-if="canEdit" :size="14" />
               </div>
               <strong>{{ task.title }}</strong>
+              <span v-if="task.milestone_id" class="task-milestone">{{ milestoneNames.get(task.milestone_id) || '里程碑暂不可用' }}</span>
               <p v-if="task.description">{{ task.description }}</p>
               <footer>
                 <span v-if="task.due_at" class="task-date"
@@ -461,6 +481,7 @@ const taskRuns = computed(() =>
                   placeholder="目标、运行配置与完成标准"
                 />
               </label>
+              <label>里程碑<MilestonePicker v-model="form.milestone_id" :project-id="projectId" :disabled="!canEdit || busy" /></label>
               <div class="form-grid">
                 <label
                   >状态<AppSelect v-model="form.status" aria-label="状态" :disabled="busy || !canEdit" :options="states.map(value => ({ value, label: statusNames[value] }))" /></label
@@ -507,8 +528,8 @@ const taskRuns = computed(() =>
             </button>
           </template>
           <div v-if="editing && canEdit" class="task-delete-area">
-            <button type="button" class="delete-task" :disabled="busy" @click="remove"><Trash2 :size="15" />{{ deleting ? '正在删除…' : '删除任务' }}</button>
-            <p class="help">已有实验运行、结果和费用会保留。</p>
+            <button type="button" class="delete-task" :disabled="busy" @click="remove"><Trash2 :size="15" />{{ deleting ? '正在移入…' : '移入回收站' }}</button>
+            <p class="help">可在回收站恢复任务。已有实验运行、结果和费用会保留。</p>
           </div>
         </DialogContent>
       </DialogPortal>
@@ -517,6 +538,9 @@ const taskRuns = computed(() =>
 </template>
 
 <style scoped>
+.task-milestone { margin: 4px 0; color: var(--muted); font-size: 12px; }
+.task-milestone a { color: var(--muted); }
+.task-controls { flex-wrap: wrap; }
 .task-delete-area { margin-top: var(--space-6); padding-top: var(--space-4); border-top: 1px solid var(--border); }
 .delete-task { display: inline-flex; align-items: center; gap: var(--space-2); padding-inline: 0; border: 0; background: transparent; color: var(--danger, #b83a3a); }
 .task-delete-area .help { margin-bottom: 0; }

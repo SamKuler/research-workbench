@@ -37,6 +37,20 @@ Research Workbench 用于协作跟踪实验任务和运行，查看进度、分�
 
 文献写入使用 `documents:write` 权限；网页项目管理员和研究协作者可编辑，实验执行者和查看者可查看。条目保存使用版本检查，冲突时保留当前草稿。已有实验结果仍可选择实时引用或固定版本。
 
+## 路线图与里程碑
+
+“路线图”按时间展示里程碑，支持阶段目标、交付物说明、计划开始日与截止日。任务可归属一个里程碑，详情沿着“里程碑 → 任务 → 实验运行 → 最新结果”查看执行情况。任务列表支持按里程碑筛选，从里程碑进入任务列表后新建任务会预选该阶段。
+
+进度按有效任务中的完成数量计算。无任务时显示待关联任务；存在排队、运行、失败或部分完成任务时为进行中，全部任务完成后为已完成。失败数量和延期状态分别提示。项目管理员和研究协作者可维护计划，其他成员可查看。
+
+## 回收站
+
+任务、里程碑、文献、手工支出、文档和幻灯片的删除会移入项目回收站，保留至手动彻底删除。项目管理员和研究协作者可恢复内容，彻底删除由项目管理员执行。恢复和彻底删除核验条目的删除时间，旧页面发生冲突时需刷新。
+
+软删除保留任务与里程碑、任务与实验的关联，恢复后继续使用原ID。彻底删除任务或里程碑时解除相应关联，实验运行、结果和费用保持独立。活动实验所属任务须先结束运行再移入回收站。文档和幻灯片恢复时保留历史版本与评论，彻底删除时清理这些记录；项目附件独立管理。
+
+回收站中的手工支出暂停计入预算汇总，恢复后重新计入。材料归档继续用于收纳保留内容，与回收站分别管理。
+
 ## 历史版本、重跑与预算
 
 归档材料保留内容和历史，恢复后可继续编辑。文档和演示稿的“历史版本”保留每次成功保存的内容、时间和修改人。可选择旧版本只读预览，恢复时新增版本；保存冲突仍会保留当前草稿。升级前的文件从当前内容建立历史基线，旧的已覆盖内容无法补回。
@@ -196,7 +210,7 @@ uv run --project python-sdk python examples/seed_demo.py
 uv run pytest -q
 (cd python-sdk && uv run pytest -q)
 npm --prefix web exec -- playwright install chromium
-node --test web/src/lib/*.test.mjs
+node --test web/src/*.test.mjs web/src/components/*.test.mjs web/src/lib/*.test.mjs
 npm --prefix web run build
 npm --prefix slide-editor run type-check
 npm --prefix slide-editor run build-only
@@ -204,4 +218,4 @@ node --test slide-editor/tests/*.test.mjs
 node slide-editor/tests/text-layout.browser.mjs
 ```
 
-已安装 Chrome 的环境可用 `PLAYWRIGHT_CHANNEL=chrome node --test web/src/lib/*.test.mjs` 运行前端行为测试。
+已安装 Chrome 的环境可用 `PLAYWRIGHT_CHANNEL=chrome node --test web/src/*.test.mjs web/src/components/*.test.mjs web/src/lib/*.test.mjs` 运行前端行为测试。

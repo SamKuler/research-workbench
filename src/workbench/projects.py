@@ -6,6 +6,7 @@ from sqlalchemy import select
 from . import db
 from .access import Principal, authorize, project_role, scope
 from .schemas import ProjectCreate, ProjectPatch, TaskCreate, TaskPatch
+from .planning import validate_task_milestone
 
 
 def router(engine):
@@ -44,7 +45,7 @@ def router(engine):
 
     @api.get("/tasks")
     def list_tasks(actor: Principal, project_id: UUID | None = None):
-        query = select(tasks).order_by(tasks.c.created_at.desc())
+        query = select(tasks).where(tasks.c.deleted_at.is_(None)).order_by(tasks.c.created_at.desc())
         with engine.connect() as conn:
             return db.fetch(conn, scope(conn, actor, query, tasks.c.project_id, project_id))
 
@@ -53,6 +54,7 @@ def router(engine):
         with db.write_transaction(engine) as conn:
             authorize(conn, actor, payload.project_id, "tasks:write")
             db.get(conn, projects, payload.project_id)
+            validate_task_milestone(conn, payload.project_id, payload.milestone_id)
             timestamp = db.now()
             return db.create(conn, tasks, id=db.new_id(), created_at=timestamp,
                              updated_at=timestamp, **payload.values())
@@ -71,6 +73,8 @@ def router(engine):
                                          .limit(1))
                 if linked_run:
                     raise HTTPException(409, "A task with runs cannot move to another project")
+            if "milestone_id" in changes or new_project != task["project_id"]:
+                validate_task_milestone(conn, new_project, changes.get("milestone_id", task["milestone_id"]))
             if changes:
                 changes["updated_at"] = db.now()
             return db.update(conn, tasks, task_id, changes)
@@ -85,8 +89,7 @@ def router(engine):
                 linked, db.runs.c.status == "running",
             ).limit(1)):
                 raise HTTPException(409, "A task with active runs cannot be deleted")
-            conn.execute(db.runs.update().where(linked).values(task_id=None))
-            conn.execute(tasks.delete().where(tasks.c.id == str(task_id)))
+            conn.execute(tasks.update().where(tasks.c.id == str(task_id)).values(deleted_at=db.now(), updated_at=db.now()))
 
     @api.post("/tasks/{task_id}/claim")
     def claim_task(task_id: UUID, actor: Principal):
