@@ -1,4 +1,5 @@
-import { mergeAttributes, type AnyExtension } from '@tiptap/core';
+import { Extension, mergeAttributes, type AnyExtension } from '@tiptap/core';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
 import StarterKit from '@tiptap/starter-kit';
 import Image from '@tiptap/extension-image';
 import { TableKit } from '@tiptap/extension-table';
@@ -10,6 +11,43 @@ import 'katex/dist/katex.min.css';
 import './documentEditor.css';
 
 export type MathKind = 'inlineMath' | 'blockMath';
+
+const DocumentLinkNavigation = Extension.create({
+  name: 'documentLinkNavigation',
+  addProseMirrorPlugins() {
+    return [new Plugin({
+      key: new PluginKey('documentLinkNavigation'),
+      props: {
+        handleDOMEvents: {
+          mousedown(view, event) {
+            if (!view.editable || event.button !== 0 || !(event.metaKey || event.ctrlKey)) return false;
+            const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
+            if (!(anchor instanceof HTMLAnchorElement) || !view.dom.contains(anchor)) return false;
+            // Preserve the caret/range before the browser and ProseMirror select link text.
+            event.preventDefault();
+            return true;
+          },
+          click(view, event) {
+            if (!view.editable || event.button !== 0 || !(event.metaKey || event.ctrlKey)) return false;
+            const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
+            if (!(anchor instanceof HTMLAnchorElement) || !view.dom.contains(anchor)) return false;
+            event.preventDefault();
+            const href = anchor.getAttribute('href')?.trim();
+            if (!href) return true;
+            try {
+              const url = new URL(href, view.dom.ownerDocument.baseURI);
+              if (['http:', 'https:', 'mailto:', 'tel:'].includes(url.protocol)) {
+                view.dom.ownerDocument.defaultView?.open(url.href, '_blank', 'noopener,noreferrer');
+              }
+            } catch { /* Keep malformed links inside the editor. */ }
+            return true;
+          },
+        },
+      },
+    })];
+  },
+});
+
 
 export const DocumentImage = Image.extend({
   addAttributes() {
@@ -44,6 +82,7 @@ export function createDocumentExtensions(options: {
 } = {}): AnyExtension[] {
   return [
     StarterKit.configure({ link: { openOnClick: false } }),
+    DocumentLinkNavigation,
     DocumentImage.configure({
       HTMLAttributes: { referrerpolicy: 'no-referrer' },
       resize: options.editable === false ? false : { enabled: true, alwaysPreserveAspectRatio: true, minWidth: 32, minHeight: 32 },
