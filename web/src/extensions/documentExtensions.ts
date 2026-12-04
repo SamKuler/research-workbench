@@ -28,7 +28,7 @@ const DocumentLinkNavigation = Extension.create({
             return true;
           },
           click(view, event) {
-            if (!view.editable || event.button !== 0 || !(event.metaKey || event.ctrlKey)) return false;
+            if (!view.editable || event.button !== 0) return false;
             const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
             if (!(anchor instanceof HTMLAnchorElement) || !view.dom.contains(anchor)) return false;
             event.preventDefault();

@@ -54,12 +54,13 @@ test('Cmd/Ctrl-click opens a nested editable link without selecting its paragrap
   }
 });
 
-test('plain clicks retain editable caret and attachment/hash links preserve exact targets', async () => {
+test('plain clicks open links and attachment/hash links preserve exact targets', async () => {
   await page.getByRole('link',{name:'实验结果',exact:true}).click();
-  assert.equal(await page.evaluate(()=>window.opens.length),0);
+  assert.deepEqual(await page.evaluate(()=>window.opens),[[base+'/projects/sample/results/result?revision=2','_blank','noopener,noreferrer']]);
   assert.equal(await page.evaluate(()=>window.editor.state.selection.toJSON().type),'text');
+  assert.equal(await page.locator('.ProseMirror-selectednode').count(),0);
   for (const [name,path] of [['下载附件','/api/artifacts/sample/content?download=true'],['外部论文','https://example.test/paper'],['章节','#section']]) {
-    await page.getByRole('link',{name,exact:true}).click({modifiers:['Meta']});
+    await page.getByRole('link',{name,exact:true}).click();
     const href=await page.evaluate(()=>window.opens.at(-1)[0]);
     assert.equal(href,new URL(path,base+'/__document_links.html').href);
   }
@@ -68,6 +69,7 @@ test('plain clicks retain editable caret and attachment/hash links preserve exac
 test('unsupported and empty URL marks cannot navigate', async () => {
   for(const href of ['javascript:alert(1)','data:text/html,unsafe','file:///tmp/private','']){
     await page.evaluate(href=>window.editor.commands.setContent({type:'doc',content:[{type:'paragraph',content:[{type:'text',text:'无效链接',marks:[{type:'link',attrs:{href}}]}]}]}),href);
+    await page.getByText('无效链接',{exact:true}).click();
     await page.getByText('无效链接',{exact:true}).click({modifiers:['Meta']});
   }
   assert.equal(await page.evaluate(()=>window.opens.length),0);
@@ -86,4 +88,18 @@ test('read-only documents use native links and retain keyboard focus indication'
   const popup=await popupPromise;await popup.waitForLoadState();
   assert.equal(await popup.evaluate(()=>window.opener),null);await popup.close();
   assert.equal(await page.evaluate(()=>JSON.stringify(window.editor.getJSON())===window.original),true);
+});
+
+
+test('single click in editable content opens one real tab with no opener and leaves content unchanged', async () => {
+  await page.evaluate(()=>{window.open=window.realOpen;});
+  await page.context().route('**/projects/sample/results/result?revision=2',route=>route.fulfill({body:'Synthetic result'}));
+  const popupPromise=page.waitForEvent('popup');
+  await page.getByRole('link',{name:'实验结果',exact:true}).click();
+  const popup=await popupPromise;await popup.waitForLoadState();
+  assert.equal(popup.url(),base+'/projects/sample/results/result?revision=2');
+  assert.equal(await popup.evaluate(()=>window.opener),null);
+  assert.equal(await page.locator('.ProseMirror-selectednode').count(),0);
+  assert.equal(await page.evaluate(()=>JSON.stringify(window.editor.getJSON())===window.original),true);
+  await popup.close();
 });
