@@ -15,10 +15,10 @@ defineProps<{ title: string }>();
 </template>
 
 <style scoped>
-.app-disclosure { border-top: 1px solid var(--border); }
-.app-disclosure-trigger { width: 100%; justify-content: flex-start; gap: 8px; padding: 12px 0; border: 0; border-radius: 0; background: transparent; color: var(--muted); font-size: 13px; text-align: left; white-space: normal; }
+.app-disclosure { min-width: 0; }
+.app-disclosure-trigger { width: fit-content; max-width: 100%; min-height: 36px; justify-content: flex-start; gap: 8px; padding: var(--space-2) 0; border: 0; border-radius: 0; background: transparent; color: var(--muted); font-size: 13px; text-align: left; white-space: normal; }
 .app-disclosure-trigger:hover { background: transparent; color: var(--ink); }
 .app-disclosure-chevron { flex-shrink: 0; }
 .app-disclosure-trigger[data-state='open'] .app-disclosure-chevron { transform: rotate(90deg); }
-.app-disclosure-body { padding: 0 0 14px 24px; }
+.app-disclosure-body { padding: var(--space-2) 0 var(--space-3) var(--space-6); }
 </style>

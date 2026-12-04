@@ -8,6 +8,7 @@ import { conversionNotice, createImportedDocument, exportMarkdown, prepareExport
 import { exportDocx } from '../lib/documentTransferDocx';
 import { snapshotResult } from '../lib/resultSnapshot';
 import { loadArtifactSnapshot } from '../lib/artifactSnapshot';
+import AppSelect from './ui/AppSelect.vue';
 
 const props = defineProps<{ projectId: string; documentId: string; title: string; content: Record<string, any>; editable: boolean }>();
 const emit = defineEmits<{ imported: [document: Document] }>();
@@ -103,7 +104,7 @@ async function exportDocument() {
         <header><div><DialogTitle>导入 / 导出</DialogTitle><DialogDescription>导出使用当前草稿，包含结果快照与来源。公式保留 LaTeX。</DialogDescription></div><DialogClose :disabled="busy" aria-label="关闭导入导出"><X :size="18" /></DialogClose></header>
         <div class="transfer-body" :aria-busy="busy">
           <form class="transfer-export" @submit.prevent="exportDocument">
-            <label>导出格式<select v-model="format" :disabled="busy"><option value="docx">Word（.docx）</option><option value="md">Markdown（.md）</option><option value="html">独立 HTML</option><option value="pdf">打印 / PDF</option></select></label>
+            <label>导出格式<AppSelect v-model="format" :disabled="busy" :options="[{ value: 'docx', label: 'Word（.docx）' }, { value: 'md', label: 'Markdown（.md）' }, { value: 'html', label: '独立 HTML' }, { value: 'pdf', label: '打印 / PDF' }]" /></label>
             <button class="primary" :disabled="busy" type="submit">{{ format === 'pdf' ? '打开打印' : '导出' }}</button>
           </form>
           <section v-if="editable" class="transfer-import">

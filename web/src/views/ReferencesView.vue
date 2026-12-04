@@ -296,7 +296,6 @@ onBeforeRouteLeave(canLeave);
 </template>
 
 <style scoped>
-.references-page { max-width: 1600px; }
 .reference-heading { margin-bottom: var(--space-6); }
 .reference-heading p { margin-bottom: 0; font-size: 13px; }
 .reference-workspace { display: grid; grid-template-columns: minmax(260px, 0.85fr) minmax(320px, 1.15fr); border-top: 1px solid var(--border); }

@@ -305,7 +305,6 @@ async function remove() {
 </template>
 
 <style scoped>
-.budget-page { max-width: 1280px; }
 .budget-error { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
 .budget-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-6); margin: 0; padding: var(--space-6) 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .budget-summary dt { color: var(--muted); font-size: 13px; }

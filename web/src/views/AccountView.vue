@@ -193,7 +193,6 @@ onBeforeUnmount(() => { controller.abort(); clearPasswords(); sessions.value = [
 </template>
 
 <style scoped>
-.account-page { max-width: 1000px; margin-left: 0; }
 .account-nav { display: flex; flex-wrap: wrap; gap: var(--space-6); margin-bottom: var(--section-gap); }
 .account-nav a { display: inline-flex; align-items: center; min-height: 44px; }
 .account-section { max-width: 760px; scroll-margin-top: var(--space-6); }

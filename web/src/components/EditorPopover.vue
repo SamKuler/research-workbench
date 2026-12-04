@@ -89,9 +89,9 @@ function focusSearch(event: Event) {
   z-index: 1200;
   padding: var(--space-4);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--popup-radius);
   background: var(--surface, #fff);
-  box-shadow: 0 8px 28px #20252b1a;
+  box-shadow: var(--popup-shadow);
   color: var(--ink);
 }
 .editor-insert-popover > header {

@@ -167,12 +167,12 @@ const nav = [
 </style>
 
 <style>
-.account-menu { z-index: 220; min-width: 230px; max-width: calc(100vw - 16px); padding: 5px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 22px rgb(20 28 36 / 10%); }
+.account-menu { z-index: 220; min-width: 230px; max-width: calc(100vw - 16px); padding: var(--popup-padding); background: var(--surface); border: 1px solid var(--border); border-radius: var(--popup-radius); box-shadow: var(--popup-shadow); }
 .account-menu-heading { display: grid; gap: 3px; padding: 8px 10px 12px; border-bottom: 1px solid var(--border); margin-bottom: 4px; overflow-wrap: anywhere; }
 .account-menu-heading strong { font-size: 14px; font-weight: 600; }
 .account-menu-heading span { font-size: 12px; color: var(--muted); }
-.account-menu [role='menuitem'] { display: flex; align-items: center; gap: 10px; padding: 9px 10px; min-height: 36px; border-radius: 3px; font-size: 13px; text-decoration: none; color: var(--ink); cursor: pointer; outline: none; }
-.account-menu [role='menuitem'][data-highlighted] { background: #edf2f5; }
+.account-menu [role='menuitem'] { display: flex; align-items: center; gap: var(--menu-item-gap); padding: var(--menu-item-padding); min-height: var(--menu-item-height); border-radius: var(--menu-item-radius); font-size: 13px; text-decoration: none; color: var(--ink); cursor: pointer; outline: none; }
+.account-menu [role='menuitem'][data-highlighted] { background: var(--control-hover); }
 .account-menu-separator { height: 1px; background: var(--border); margin: 4px 5px; }
 @media (max-width: 850px) { .account-menu [role='menuitem'] { min-height: 44px; } }
 </style>

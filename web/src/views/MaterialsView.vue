@@ -377,9 +377,6 @@ function generated(doc: Document) {
   </section>
 </template>
 <style scoped>
-.materials-page {
-  max-width: 1240px;
-}
 .materials-tools {
   display: flex;
   gap: var(--control-gap);
@@ -474,28 +471,30 @@ function generated(doc: Document) {
   padding: var(--section-gap) 0;
   color: var(--muted);
 }
-.material-row-menu { z-index: 200; min-width: 170px; padding: var(--space-1); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
-.material-row-menu-item { display: flex; align-items: center; gap: var(--space-2); padding: 10px 12px; border-radius: 4px; outline: 0; cursor: pointer; font-size: 13px; }
-.material-row-menu-item[data-highlighted] { background: var(--canvas); }
+.material-row-menu { z-index: 200; min-width: 176px; padding: var(--popup-padding); background: var(--surface); border: 1px solid var(--border); border-radius: var(--popup-radius); box-shadow: var(--popup-shadow); }
+.material-row-menu-item { display: flex; align-items: center; gap: var(--space-2); padding: var(--menu-item-padding); min-height: var(--menu-item-height); border-radius: var(--menu-item-radius); outline: 0; cursor: pointer; font-size: 13px; }
+.material-row-menu-item[data-highlighted] { background: var(--control-hover); }
 .material-create-menu {
   z-index: 200;
   width: 180px;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  background: #fff;
-  padding: var(--space-1);
+  border-radius: var(--popup-radius);
+  background: var(--surface);
+  padding: var(--popup-padding);
+  box-shadow: var(--popup-shadow);
 }
 .material-create-item {
   display: flex;
-  gap: var(--control-gap);
-  padding: 10px 12px;
+  gap: var(--menu-item-gap);
+  padding: var(--menu-item-padding);
+  min-height: var(--menu-item-height);
   align-items: center;
-  border-radius: 4px;
+  border-radius: var(--menu-item-radius);
   cursor: pointer;
   outline: 0;
 }
 .material-create-item[data-highlighted] {
-  background: #f1f3f5;
+  background: var(--control-hover);
 }
 .material-create-item strong {
   display: block;

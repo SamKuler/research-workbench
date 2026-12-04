@@ -343,7 +343,7 @@ function tokenStatus(token: TokenMetadata): string {
       {{ error }}
     </p>
 
-    <section class="form-panel team-section" aria-labelledby="members-heading">
+    <section class="team-section" aria-labelledby="members-heading">
       <h2 id="members-heading">项目成员</h2>
       <p v-if="loading" class="muted" role="status">正在查询项目成员…</p>
       <div v-else-if="members.length" class="table-scroll">
@@ -405,7 +405,7 @@ function tokenStatus(token: TokenMetadata): string {
     </section>
 
     <section v-if="owner"
-      class="form-panel team-section"
+      class="team-section"
       aria-labelledby="invites-heading"
     >
       <h2 id="invites-heading">邀请成员</h2>
@@ -487,7 +487,7 @@ function tokenStatus(token: TokenMetadata): string {
       <p v-else-if="!loading && !error" class="muted">暂无邀请记录。</p>
     </section>
 
-    <section v-if="canManageTokens" class="form-panel team-section" aria-labelledby="tokens-heading">
+    <section v-if="canManageTokens" class="team-section" aria-labelledby="tokens-heading">
       <h2 id="tokens-heading">{{ owner ? '项目实验凭证' : '我的实验凭证' }}</h2>
       <p v-if="owner" class="muted">
         查看和撤销全项目 Token，包括成员凭证。此处新建的项目凭证独立于个人成员角色。
@@ -634,11 +634,13 @@ function tokenStatus(token: TokenMetadata): string {
 }
 .team-form {
   gap: var(--form-gap);
+  width: 100%;
+  max-width: 1040px;
 }
 .team-section {
-  max-width: min(100%, 1040px);
   min-width: 0;
 }
+.team-section + .team-section { border-top: 1px solid var(--border); padding-top: var(--space-6); }
 .team-section h2,
 .team-section p {
   margin: 0;

@@ -231,10 +231,6 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
   </section>
 </template>
 <style scoped>
-.settings-page {
-  max-width: 1000px;
-  margin-left: 0;
-}
 .settings-form {
   max-width: 680px;
   display: grid;

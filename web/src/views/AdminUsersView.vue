@@ -174,7 +174,6 @@ onBeforeUnmount(() => { controller.abort(); clearDialog(); users.value = []; });
 </template>
 
 <style scoped>
-.admin-users-page { max-width: 1280px; margin-left: 0; }
 .users-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-4); margin-block: var(--space-6); }
 .users-search { flex: 1 1 220px; max-width: 420px; }
 .users-filter { width: 150px; }
