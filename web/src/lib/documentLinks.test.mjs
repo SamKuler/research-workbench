@@ -15,7 +15,7 @@ before(async () => {
 });
 after(async () => { await page?.close(); await browser?.close(); if (server && server.exitCode === null) { server.kill(); await once(server, 'exit'); } });
 beforeEach(async () => {
-  await page?.close(); page = await browser.newPage(); 
+  await page?.close(); page = await browser.newPage();
   await page.route('**/__document_links.html', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head><meta charset="utf-8"></head><body><button id="before">Before</button><div id="editor-root" style="margin:24px"></div><button id="after">After</button><script type="module">
     import {Editor} from '/node_modules/.vite/deps/@tiptap_core.js';
     import {createDocumentExtensions} from '/src/extensions/documentExtensions.ts';
