@@ -91,20 +91,21 @@ def bootstrap_admin(engine, directory):
             )
             admin = db.create(conn, db.users, id=db.new_id(), username="admin",
                               display_name="Admin", password_hash=password_operation(passwords.hash, secret), is_admin=True)
-        members = db.memberships
-        orphaned = select(db.projects.c.id).where(~exists(
-            select(members.c.project_id).where(members.c.project_id == db.projects.c.id)
-        ))
-        conn.execute(members.insert().from_select(
-            [members.c.project_id, members.c.user_id, members.c.role],
-            orphaned.add_columns(
-                select(db.users.c.id).where(db.users.c.id == admin["id"]).scalar_subquery(),
-                literal("owner"),
-            ),
-        ))
-        conn.execute(db.runs.update().where(
-            db.runs.c.actor_user_id.is_(None), db.runs.c.actor_token_id.is_(None),
-        ).values(actor_user_id=admin["id"]))
+            # Adopt data from the original single-user installation once.
+            members = db.memberships
+            orphaned = select(db.projects.c.id).where(~exists(
+                select(members.c.project_id).where(members.c.project_id == db.projects.c.id)
+            ))
+            conn.execute(members.insert().from_select(
+                [members.c.project_id, members.c.user_id, members.c.role],
+                orphaned.add_columns(
+                    select(db.users.c.id).where(db.users.c.id == admin["id"]).scalar_subquery(),
+                    literal("owner"),
+                ),
+            ))
+            conn.execute(db.runs.update().where(
+                db.runs.c.actor_user_id.is_(None), db.runs.c.actor_token_id.is_(None),
+            ).values(actor_user_id=admin["id"]))
         return admin
 
 

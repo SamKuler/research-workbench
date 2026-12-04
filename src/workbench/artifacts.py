@@ -54,8 +54,7 @@ def router(engine, directory: Path):
         if run_id:
             run = db.get(conn, db.runs, run_id)
             if run["project_id"] != str(project_id):
-                if not actor.is_admin:
-                    raise HTTPException(404, "Resource not found")
+                authorize(conn, actor, run["project_id"])
                 raise HTTPException(409, "Artifact and run must belong to the same project")
             authorize_run(conn, actor, run, "artifacts:write")
 

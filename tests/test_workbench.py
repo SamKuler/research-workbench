@@ -411,7 +411,10 @@ def test_concurrent_membership_changes_preserve_a_project_owner(collaboration):
             statuses = list(pool.map(lambda pair: pair[0].delete(f"{members}/{pair[1]}").status_code,
                                      ((admin, admin_id), (second, other))))
         assert sorted(statuses) == [204, 409]
-        assert sum(member["role"] == "owner" for member in admin.get(members).json()) == 1
+        survivor = (admin, second)[statuses.index(409)]
+        removed = (admin, second)[statuses.index(204)]
+        assert sum(member["role"] == "owner" for member in survivor.get(members).json()) == 1
+        assert removed.get(members).status_code == 404
 
 
 def test_charts_render_cjk_run_names_without_missing_glyph_warnings(client, recwarn):

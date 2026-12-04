@@ -22,10 +22,6 @@ class Actor:
     token: dict | None = None
     session_hash: str | None = None
 
-    @property
-    def is_admin(self):
-        return bool(self.user and self.user["is_admin"])
-
     def public(self):
         if self.token:
             return {"ok": True, "limited": True, "permissions": self.token["permissions"]}
@@ -50,8 +46,6 @@ Principal = Annotated[Actor, Depends(current_actor)]
 
 
 def project_role(conn, actor: Actor, project_id):
-    if actor.is_admin:
-        return "owner"
     if actor.token:
         if actor.token["project_id"] != str(project_id):
             return None
@@ -129,8 +123,6 @@ def scope(conn, actor: Actor, query, column, project_id: UUID | None):
     if project_id is not None:
         authorize(conn, actor, project_id)
         return query.where(column == str(project_id))
-    if actor.is_admin:
-        return query
     if actor.token:
         authorize(conn, actor, actor.token["project_id"])
         return query.where(column == actor.token["project_id"])

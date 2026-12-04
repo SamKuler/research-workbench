@@ -85,8 +85,7 @@ def router(engine):
             if values["task_id"]:
                 task = db.get(conn, tasks, values["task_id"])
                 if task["project_id"] != str(payload.project_id):
-                    if not actor.is_admin:
-                        raise HTTPException(404, "Resource not found")
+                    authorize(conn, actor, task["project_id"])
                     raise HTTPException(409, "Task and run must belong to the same project")
                 db.update(conn, tasks, values["task_id"], {"status": "running", "updated_at": timestamp})
             run = db.create(
