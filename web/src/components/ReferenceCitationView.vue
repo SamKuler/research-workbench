@@ -2,6 +2,8 @@
 import { computed, ref, onBeforeUnmount } from 'vue';
 import { useRoute } from 'vue-router';
 import { NodeViewWrapper, nodeViewProps } from '@tiptap/vue-3';
+import { PopoverRoot, PopoverTrigger, PopoverPortal, PopoverContent, PopoverClose } from 'reka-ui';
+import { X, ExternalLink, RefreshCw } from 'lucide-vue-next';
 import { api } from '../lib/api';
 import type { Reference } from '../lib/references';
 import { parseCitation, citationLabel, citationSnapshot } from '../lib/citations';
@@ -27,17 +29,50 @@ async function refresh() {
 </script>
 <template>
   <NodeViewWrapper as="span" class="reference-citation" contenteditable="false">
-    <button type="button" class="citation-label" :aria-expanded="expanded" @click="expanded = !expanded">{{ citation ? citationLabel(citation) : '文献引用信息不完整' }}</button>
-    <span v-if="expanded && citation" class="citation-details">
-      <a :href="`/projects/${encodeURIComponent(String(route.params.projectId || ''))}/references/${encodeURIComponent(citation.referenceId)}`" target="_blank" rel="noopener noreferrer">打开文献</a>
-      <span>快照 v{{ citation.snapshot.version }}</span>
-      <button v-if="editable" type="button" :disabled="busy" @click="refresh">{{ busy ? '正在更新…' : '更新为最新元数据' }}</button>
-      <span v-if="error" role="alert">{{ error }}</span>
-    </span>
+    <PopoverRoot v-model:open="expanded">
+      <PopoverTrigger as-child>
+        <button type="button" class="citation-label">{{ citation ? citationLabel(citation) : '文献引用信息不完整' }}</button>
+      </PopoverTrigger>
+      <PopoverPortal>
+        <PopoverContent v-if="citation" as-child side="bottom" align="start" :side-offset="8" :collision-padding="12" aria-label="文献引用详情">
+          <div class="citation-details">
+            <header>
+              <strong>文献引用</strong>
+              <PopoverClose as-child><button type="button" class="icon-button" aria-label="关闭文献引用详情"><X :size="16" /></button></PopoverClose>
+            </header>
+            <p class="citation-title">{{ citation.snapshot.title }}</p>
+            <p class="citation-version">快照 v{{ citation.snapshot.version }}<span v-if="editable"> · 元数据更新后可手动刷新</span></p>
+            <div class="citation-actions">
+              <a :href="`/projects/${encodeURIComponent(String(route.params.projectId || ''))}/references/${encodeURIComponent(citation.referenceId)}`" target="_blank" rel="noopener noreferrer"><ExternalLink :size="14" />打开文献</a>
+              <button v-if="editable" type="button" :disabled="busy" @click="refresh"><RefreshCw :size="14" />{{ busy ? '正在更新…' : '更新为最新元数据' }}</button>
+            </div>
+            <p v-if="error" class="error" role="alert">{{ error }}</p>
+          </div>
+        </PopoverContent>
+      </PopoverPortal>
+    </PopoverRoot>
   </NodeViewWrapper>
 </template>
 <style scoped>
-.reference-citation { display:inline; position:relative; }
-.citation-label { display:inline; border:0; padding:0 2px; background:var(--surface-alt, #f0f4f7); color:var(--accent, #245580); font:inherit; text-align:left; }
-.citation-details { display:inline-flex; align-items:center; flex-wrap:wrap; gap:8px; padding:6px; border:1px solid var(--border, #ccd3da); border-radius:4px; font-size:12px; }
+.reference-citation { display: inline; }
+.citation-label {
+  display: inline; min-height: 0; border: 0; padding: 0 2px;
+  border-radius: 3px; background: var(--canvas); color: var(--accent);
+  font: inherit; text-align: left; white-space: normal; overflow-wrap: anywhere;
+  box-decoration-break: clone; -webkit-box-decoration-break: clone;
+}
+.citation-details {
+  width: min(360px, calc(100vw - 24px)); max-height: var(--reka-popover-content-available-height);
+  overflow: auto; z-index: 1200; padding: var(--space-4);
+  border: 1px solid var(--border); border-radius: var(--popup-radius);
+  background: var(--surface); box-shadow: var(--popup-shadow); color: var(--ink); font-size: 13px;
+}
+.citation-details header { display: flex; align-items: center; justify-content: space-between; gap: var(--control-gap); }
+.citation-details header strong { font-size: 14px; }
+.citation-title { margin: var(--space-3) 0 var(--space-2); line-height: 1.6; overflow-wrap: anywhere; }
+.citation-version { margin: 0 0 var(--space-3); color: var(--muted); font-size: 12px; line-height: 1.6; }
+.citation-actions { display: flex; align-items: center; gap: var(--control-gap); flex-wrap: wrap; }
+.citation-actions a { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; }
+.citation-actions button { font-size: 12px; }
+.citation-details .error { margin: var(--space-3) 0 0; overflow-wrap: anywhere; }
 </style>

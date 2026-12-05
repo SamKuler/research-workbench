@@ -793,6 +793,7 @@ progress::-moz-progress-bar {
 }
 .edit-drawer > header h2 {
   margin: 0;
+  font-size: 18px;
 }
 .edit-drawer form {
   display: grid;

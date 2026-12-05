@@ -165,9 +165,7 @@ const upcoming = computed(() =>
           ><span :class="['status-dot', t.status]"></span>
           <div>
             <strong>{{ t.title }}</strong
-            ><small>{{
-              t.due_at ? `截止 ${date(t.due_at)}` : '尚未设置截止时间'
-            }}</small>
+            ><small v-if="t.due_at">截止 {{ date(t.due_at) }}</small>
           </div>
           <span :class="['status', t.status]">{{
             statusNames[t.status]

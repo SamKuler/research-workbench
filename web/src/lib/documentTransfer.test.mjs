@@ -214,3 +214,25 @@ test('print export keeps citation identity and version in visible provenance', a
     assert.ok(pdf.length > 3000);
   } finally { await printable.close(); }
 });
+
+
+test('citation details preserve paragraph layout and wrap within a mobile viewport', async () => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const citation = { referenceId: '12345678-1234-1234-1234-123456789abc', snapshot: {
+    version: 1, title: 'Reliable evaluation with reproducible methods and long literature titles', authors: 'Research Team', year: 2026, venue: 'Methods Review', doi: '', url: '',
+  } };
+  await page.evaluate(async citation => { window.unmountCitation = await window.mountCitation({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Before ' }, { type: 'referenceCitation', attrs: citation }, { type: 'text', text: ' After' }] }] }); }, citation);
+  const before = await page.locator('.tiptap p').boundingBox();
+  const content = await page.evaluate(() => window.citationEditor.getJSON());
+  await page.locator('.citation-label').click();
+  await page.getByRole('button', { name: '关闭文献引用详情', exact: true }).waitFor();
+  const after = await page.locator('.tiptap p').boundingBox();
+  assert.equal(after.height, before.height);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  const popup = await page.locator('.citation-details').boundingBox();
+  assert.ok(popup.x >= 0 && popup.x + popup.width <= 390);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.activeElement?.classList.contains('citation-label'));
+  assert.deepEqual(await page.evaluate(() => window.citationEditor.getJSON()), content);
+  await page.evaluate(() => window.unmountCitation());
+});

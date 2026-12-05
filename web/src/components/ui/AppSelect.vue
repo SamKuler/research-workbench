@@ -16,7 +16,7 @@ const props = defineProps<{
   required?: boolean;
   name?: string;
 }>();
-const emit = defineEmits<{ 'update:modelValue': [value: T] }>();
+const emit = defineEmits<{ 'update:modelValue': [value: T]; closeAutoFocus: [event: Event] }>();
 const trigger = ref<ComponentPublicInstance>();
 const nativeSelect = ref<HTMLSelectElement>();
 // Prefix every value so an empty filter value stays a selectable Reka item.
@@ -46,7 +46,7 @@ function focusTrigger() {
       <SelectIcon as-child><ChevronDown class="app-select-chevron" :size="16" aria-hidden="true" /></SelectIcon>
     </SelectTrigger>
     <SelectPortal>
-      <SelectContent class="app-select-content" position="popper" align="start" :side-offset="4" :collision-padding="8">
+      <SelectContent class="app-select-content" position="popper" align="start" :side-offset="4" :collision-padding="8" @close-auto-focus="emit('closeAutoFocus', $event)">
         <SelectScrollUpButton class="app-select-scroll"><ChevronUp :size="15" aria-hidden="true" /></SelectScrollUpButton>
         <SelectViewport class="app-select-viewport">
           <SelectItem v-for="option in options" :key="option.value" class="app-select-item" :value="`value:${option.value}`" :disabled="option.disabled">

@@ -340,7 +340,7 @@ onBeforeRouteLeave(canLeave);
         </div>
         <div class="reference-export"><AppSelect v-model="exportFormat" aria-label="导出格式" :options="[{value:'bibtex', label:'BibTeX'}, {value:'ris', label:'RIS'}]" /><button class="text-button" :disabled="exporting" @click="downloadReferences(false)">导出全部</button><button v-if="selected.length" class="text-button" :disabled="exporting" @click="downloadReferences(true)">导出选中 {{ selected.length }} 条</button></div>
         <div v-if="references.length" class="batch-controls">
-          <label class="select-visible"><input type="checkbox" :checked="allVisibleSelected" :disabled="busy || !filtered.length" @change="toggleVisible" />选择筛选结果</label><span class="muted">已选 {{ selected.length }} 条</span>
+          <label class="select-visible"><input type="checkbox" :checked="allVisibleSelected" :disabled="busy || !filtered.length" @change="toggleVisible" />选择筛选结果</label><span v-if="selected.length" class="muted">已选 {{ selected.length }} 条</span>
           <template v-if="selected.length && canEdit"><AppSelect v-model="batchStatus" aria-label="批量阅读状态" :disabled="busy" :options="readingOptions" /><button :disabled="busy" @click="runBatch('reading_status')">设置状态</button><button :disabled="busy" @click="runBatch('trash')">移入回收站</button></template>
           <button v-if="selected.length" class="text-button" :disabled="busy" @click="selected = []">清空选择</button>
         </div>
@@ -435,8 +435,9 @@ onBeforeRouteLeave(canLeave);
 .reference-meta > :first-child { overflow-wrap: anywhere; }
 .reading-state { flex-shrink: 0; }
 .reference-detail { min-width: 0; border-left: 1px solid var(--border); padding: var(--space-6) 0 var(--space-6) var(--space-6); }
-.detail-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--control-gap); margin-bottom: var(--space-6); font-size: 12px; }
+.detail-toolbar { display: flex; align-items: center; gap: var(--control-gap); margin-bottom: var(--space-6); font-size: 12px; }
 .detail-toolbar button { font-size: 12px; }
+.detail-toolbar > .muted { margin-left: auto; }
 .detail-title { display: flex; justify-content: space-between; gap: var(--control-gap); align-items: baseline; margin-bottom: var(--space-6); }
 .detail-title h2 { margin: 0; font-size: 17px; }
 .detail-title > span { font-size: 12px; }
@@ -448,8 +449,9 @@ onBeforeRouteLeave(canLeave);
 .reference-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); }
 .notes-label { margin-top: var(--space-2); }
 .notes-label textarea { line-height: 1.8; }
-.form-footer { display: flex; justify-content: space-between; gap: var(--control-gap); margin-top: var(--space-5); }
-.delete-reference { color: var(--danger); border-color: transparent; background: transparent; }
+.form-footer { display: flex; align-items: center; flex-wrap: wrap; gap: var(--control-gap); margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--border); }
+.form-footer .primary { min-width: 112px; }
+.delete-reference { margin-left: auto; color: var(--danger); border-color: transparent; background: transparent; }
 .citation-section { margin-top: var(--section-gap); padding-top: var(--space-6); border-top: 1px solid var(--border); }
 .citation-heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--control-gap); }
 .citation-heading h3 { font-size: 14px; font-weight: 500; }
@@ -477,15 +479,6 @@ onBeforeRouteLeave(canLeave);
   .references-page.importing { grid-template-rows: auto auto minmax(0, 1fr); }
   .reference-workspace { min-height: 0; overflow: hidden; }
   .reference-list, .reference-detail { min-height: 0; overflow-y: auto; }
-  .reference-detail { scroll-padding-bottom: 76px; }
-  .form-footer {
-    position: sticky;
-    bottom: 0;
-    z-index: 1;
-    padding: 12px 0;
-    border-top: 1px solid var(--border);
-    background: #fff;
-  }
 }
 @media (max-width: 1100px) {
   .reference-workspace { grid-template-columns: minmax(230px, 0.8fr) minmax(280px, 1.2fr); }

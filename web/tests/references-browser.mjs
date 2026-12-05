@@ -113,6 +113,19 @@ try {
  await page.getByRole('button',{name:'移入回收站',exact:true}).click();
  await page.getByRole('checkbox',{name:'选择 Imported paper',exact:true}).waitFor({state:'detached'});
  assert.equal((await request(`/references?project_id=${project}`)).length,38);
+ for(const width of [1280,390]) {
+  await page.setViewportSize({width,height:844});
+  await page.goto(`${base}/projects/${project}/references/${first.id}`);
+  const notes=page.getByRole('textbox',{name:'阅读笔记',exact:true});
+  await notes.waitFor();
+  const bounds=await page.locator('.reference-detail').evaluate(element=>({notes:element.querySelector('.notes-label textarea').getBoundingClientRect().toJSON(),actions:element.querySelector('.form-footer').getBoundingClientRect().toJSON()}));
+  assert.ok(bounds.actions.top>=bounds.notes.bottom, `save actions overlap reading notes at ${width}px`);
+  await notes.fill(`Saved notes at ${width}px`);
+  const save=page.getByRole('button',{name:'保存文献',exact:true});assert.equal(await save.isEnabled(),true);
+  await save.click();await page.waitForFunction(()=>document.querySelector('.form-footer .primary')?.disabled);
+  assert.equal((await request(`/references/${first.id}`)).notes,`Saved notes at ${width}px`);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ }
  assert.deepEqual(errors,[]);
  console.log('PASS: real temporary API + browser import preview/default skip/update conflicts; selected/all BibTeX/RIS downloads; batch conflict retry + trash; backlinks; filter + internal scroll return; mobile detail return + cross-material scroll; no JS errors');
  console.log(`SCREENSHOT=${directory}/references-desktop.png`);

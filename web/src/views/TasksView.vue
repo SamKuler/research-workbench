@@ -650,10 +650,11 @@ const taskRuns = computed(() =>
             <button v-if="canEdit && draftChanges.length" :disabled="busy" @click="retryDraft">保留这些修改并重试</button>
             <button :disabled="busy" @click="populate(conflict)">采用最新内容</button>
           </section>
-          <section v-if="canRelease" class="task-release">
-            <button :disabled="busy" @click="release()">释放任务</button>
+          <section v-if="canRelease" class="task-release" aria-label="任务交接">
+            <h3>任务交接</h3>
+            <button class="task-secondary-action" :disabled="busy" @click="release()">释放任务</button>
             <label>转交给<AppSelect v-model="transferTo" aria-label="转交给" :disabled="busy" :options="members.map(member => ({ value: member.id, label: member.display_name }))" /></label>
-            <button :disabled="busy || !transferTo" @click="release(true)">转交并等待领取</button>
+            <button class="task-secondary-action" :disabled="busy || !transferTo" @click="release(true)">转交并等待领取</button>
           </section>
           <section v-if="taskRuns.length" class="task-linked-runs">
             <h3>关联运行</h3>
@@ -664,14 +665,15 @@ const taskRuns = computed(() =>
               >{{ run.name }} <span>{{ statusNames[run.status] }}</span></RouterLink
             >
           </section>
-          <template v-if="canClaim && editing?.status === 'queued'">
+          <section v-if="canClaim && editing?.status === 'queued'" class="task-execution" aria-label="执行任务">
+            <h3>执行任务</h3>
             <p class="help">
               认领后任务进入运行中，请在实验机器启动脚本并使用此任务 ID 上报进度。
             </p>
-            <button type="button" class="primary" :disabled="busy" @click="claim">
+            <button type="button" class="task-secondary-action" :disabled="busy" @click="claim">
               {{ busy ? '正在认领…' : '认领任务' }}
             </button>
-          </template>
+          </section>
           <div v-if="editing && canEdit" class="task-delete-area">
             <button type="button" class="delete-task" :disabled="busy" @click="remove"><Trash2 :size="15" />{{ deleting ? '正在移入…' : '移入回收站' }}</button>
             <p class="help">可在回收站恢复任务。已有实验运行、结果和费用会保留。</p>
@@ -698,7 +700,11 @@ const taskRuns = computed(() =>
 .task-people { min-width: 115px; font-size: 12px; }
 .task-people span, .task-people small { display: block; }
 .task-people small { color: var(--muted); margin-top: 4px; }
-.task-release { display: grid; gap: 12px; padding-top: 20px; }
+.task-release, .task-execution { display: grid; gap: var(--space-3); margin-top: var(--space-6); padding-top: var(--space-4); border-top: 1px solid var(--border); }
+.task-release h3, .task-execution h3 { margin: 0; font-size: 14px; }
+.task-execution .help { margin: 0; }
+.task-secondary-action { width: 100%; border: 1px solid var(--border); background: var(--surface); }
+.task-secondary-action:hover:not(:disabled) { background: var(--control-hover); }
 .task-conflict { padding: 16px 0; }
 .task-conflict table { width: 100%; table-layout: fixed; font-size: 12px; }
 .task-conflict td, .task-conflict th { overflow-wrap: anywhere; white-space: pre-wrap; padding: 6px; vertical-align: top; }

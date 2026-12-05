@@ -8,8 +8,8 @@ import AppSelect from './ui/AppSelect.vue';
 import type { MathKind } from '../extensions/documentExtensions';
 import { findDocumentText, replaceDocumentMatches } from '../lib/documentSearch';
 
-const props = defineProps<{ editor: Editor; editable: boolean }>();
-const emit = defineEmits<{ 'insert-result': []; 'insert-reference': []; 'upload-image': [] }>();
+const props = defineProps<{ editor: Editor; editable: boolean; hasCitations?: boolean }>();
+const emit = defineEmits<{ 'insert-result': []; 'insert-reference': []; 'insert-bibliography': []; 'upload-image': [] }>();
 type Panel = 'table' | 'image' | 'outline' | 'search' | 'link' | 'math';
 const panel = ref<Panel>();
 const revision = ref(0);
@@ -175,6 +175,7 @@ defineExpose({ openMath });
         <button type="button" :aria-expanded="panel === 'math'" @click="openMath()">公式</button>
         <button type="button" @mousedown.prevent @click="emit('insert-result')">实验结果</button>
         <button type="button" @mousedown.prevent @click="emit('insert-reference')">文献引用</button>
+        <button type="button" :disabled="!hasCitations" @mousedown.prevent @click="emit('insert-bibliography')">生成参考文献</button>
       </template>
       <button type="button" :aria-expanded="panel === 'outline'" @click="togglePanel('outline')">目录</button>
       <button type="button" :aria-expanded="panel === 'search'" @click="togglePanel('search')">{{ editable ? '查找与替换' : '查找' }}</button>

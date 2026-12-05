@@ -812,9 +812,8 @@ onBeforeRouteLeave(canLeave);
             >
             <p v-if="message" role="status">{{ message }}</p>
           </div>
-          <DocumentTools v-if="editor" ref="documentTools" :editor="editor" :editable="canEdit && !restoring"
-            @insert-result="openPicker('result')" @insert-reference="openPicker('reference')" @upload-image="uploadInput?.click()" />
-          <button v-if="canEdit && editor" type="button" :disabled="restoring || !documentCitations(draftContent).length" @click="insertBibliography">生成参考文献</button>
+          <DocumentTools v-if="editor" ref="documentTools" :editor="editor" :editable="canEdit && !restoring" :has-citations="Boolean(documentCitations(draftContent).length)"
+            @insert-result="openPicker('result')" @insert-reference="openPicker('reference')" @insert-bibliography="insertBibliography" @upload-image="uploadInput?.click()" />
           <input ref="uploadInput" type="file" accept="image/png,image/jpeg" class="visually-hidden" aria-label="上传文档图片" @change="upload" />
           <EditorPopover
             :open="Boolean(activePicker)"

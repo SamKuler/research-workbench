@@ -5,6 +5,7 @@ import { useRoute } from 'vue-router';
 import { X, RefreshCw } from 'lucide-vue-next';
 import { api, post, patch, ApiError, date } from '../lib/api';
 import { canEditProject, projectRoleKey } from '../lib/access';
+import AppSelect from './ui/AppSelect.vue';
 
 export type CommentAnchor = { kind: 'text'; quote: string } | { kind: 'slide'; slide_id: string };
 interface MaterialComment {
@@ -52,19 +53,34 @@ async function loadMembers() {
     if (activeSession === session) mentionMembers.value = result;
   } catch { if (activeSession === session) mentionsError.value = '成员列表读取失败，可输入 @用户名 提及成员'; }
 }
-function insertMention(event: Event) {
-  const select = event.target as HTMLSelectElement;
-  const textarea = select.closest('form')?.querySelector('textarea');
-  if (!select.value || !textarea) return;
-  const start = textarea.selectionStart;
-  const end = textarea.selectionEnd;
+const mentionOptions = computed(() => [
+  { value: '', label: '@ 选择成员' },
+  ...mentionMembers.value.map(member => ({ value: member.username, label: `${member.display_name} (@${member.username})` })),
+]);
+let mentionSelection: { textarea: HTMLTextAreaElement; start: number; end: number } | undefined;
+let mentionFocus: HTMLTextAreaElement | undefined;
+function captureMention(event: Event) {
+  const textarea = (event.currentTarget as HTMLElement).closest('form')?.querySelector('textarea');
+  mentionSelection = textarea ? { textarea, start: textarea.selectionStart, end: textarea.selectionEnd } : undefined;
+  mentionFocus = undefined;
+}
+function insertMention(username: string) {
+  if (!username || !mentionSelection) return;
+  const { textarea, start, end } = mentionSelection;
   const prefix = start && !/\s/.test(textarea.value[start - 1]!) ? ' ' : '';
-  const insertion = `${prefix}@${select.value} `;
-  if (textarea.value.length - (end - start) + insertion.length > 10000) { select.value = ''; return; }
+  const insertion = `${prefix}@${username} `;
+  if (textarea.value.length - (end - start) + insertion.length > 10000) return;
   textarea.setRangeText(insertion, start, end, 'end');
   textarea.dispatchEvent(new Event('input', { bubbles: true }));
-  textarea.focus();
-  select.value = '';
+  mentionFocus = textarea;
+  // Typeahead can select while closed; wait for its key event before focusing.
+  requestAnimationFrame(() => {
+    textarea.focus();
+    mentionFocus = undefined;
+  });
+}
+function restoreMentionFocus(event: Event) {
+  if (mentionFocus) event.preventDefault();
 }
 async function revealLinkedComment() {
   const id = route.query.comment;
@@ -220,7 +236,10 @@ watch(() => props.selection, selection => {
   draftAnchor.value = selection ? { ...selection } : undefined;
   draftVersion.value = props.version;
 }, { immediate: true, deep: true });
-watch(() => route.query.comment, () => { revealedComment = undefined; void revealLinkedComment(); });
+watch(() => route.query.comment, id => {
+  revealedComment = undefined;
+  if (typeof id === 'string') void load();
+});
 watch(() => props.version, () => { void load(); });
 watch(() => props.open, open => { if (open) void load(); });
 onBeforeUnmount(() => {
@@ -271,7 +290,7 @@ onBeforeUnmount(() => {
                 <p v-else class="comment-body">{{ comment.body }}</p>
                 <form v-if="edits[comment.id]" class="comment-form" @submit.prevent="saveEdit(comment)">
                   <label>编辑评论<textarea v-model="edits[comment.id]!.body" rows="3" maxlength="10000" :disabled="locked" :readonly="!writable" /></label>
-                  <label v-if="mentionMembers.length" class="mention-select">提及成员<select aria-label="选择要提及的成员" :disabled="locked" @change="insertMention"><option value="">@ 选择成员</option><option v-for="member in mentionMembers" :key="member.user_id" :value="member.username">{{ member.display_name }} (@{{ member.username }})</option></select></label>
+                  <label v-if="mentionMembers.length" class="mention-select">提及成员<AppSelect model-value="" aria-label="选择要提及的成员" :options="mentionOptions" :disabled="locked" @pointerdown="captureMention" @keydown="captureMention" @update:model-value="insertMention" @close-auto-focus="restoreMentionFocus" /></label>
                   <p v-if="edits[comment.id]!.version !== comment.version" class="comment-conflict">上方为最新内容，编辑框保留你的草稿。</p>
                   <p v-if="!comment.can_edit || !writable" class="comment-conflict">编辑权限已变更，草稿可复制保存。</p>
                   <div class="comment-actions">
@@ -296,7 +315,7 @@ onBeforeUnmount(() => {
               <template v-if="writable">
                 <form v-if="replyOpen[thread.root.id]" class="comment-form reply-form" @submit.prevent="submitReply(thread.root)">
                   <label>回复<textarea v-model="replies[thread.root.id]" rows="2" maxlength="10000" :disabled="locked" /></label>
-                  <label v-if="mentionMembers.length" class="mention-select">提及成员<select aria-label="选择要提及的成员" :disabled="locked" @change="insertMention"><option value="">@ 选择成员</option><option v-for="member in mentionMembers" :key="member.user_id" :value="member.username">{{ member.display_name }} (@{{ member.username }})</option></select></label>
+                  <label v-if="mentionMembers.length" class="mention-select">提及成员<AppSelect model-value="" aria-label="选择要提及的成员" :options="mentionOptions" :disabled="locked" @pointerdown="captureMention" @keydown="captureMention" @update:model-value="insertMention" @close-auto-focus="restoreMentionFocus" /></label>
                   <div class="comment-actions"><button class="primary" type="submit" :disabled="locked || !replies[thread.root.id]?.trim()">发送回复</button>
                     <button type="button" :disabled="busy" @click="replyOpen[thread.root.id] = false">收起</button></div>
                 </form>
@@ -310,7 +329,7 @@ onBeforeUnmount(() => {
               <button type="button" aria-label="移除评论引用" :disabled="busy" @click="clearAnchor"><X :size="14" /></button>
             </div>
             <label>添加评论<textarea v-model="draft" rows="3" maxlength="10000" :disabled="locked" /></label>
-            <label v-if="mentionMembers.length" class="mention-select">提及成员<select aria-label="选择要提及的成员" :disabled="locked" @change="insertMention"><option value="">@ 选择成员</option><option v-for="member in mentionMembers" :key="member.user_id" :value="member.username">{{ member.display_name }} (@{{ member.username }})</option></select></label>
+            <label v-if="mentionMembers.length" class="mention-select">提及成员<AppSelect model-value="" aria-label="选择要提及的成员" :options="mentionOptions" :disabled="locked" @pointerdown="captureMention" @keydown="captureMention" @update:model-value="insertMention" @close-auto-focus="restoreMentionFocus" /></label>
             <div class="comment-actions"><button class="primary" type="submit" :disabled="locked || !draft.trim()">发送</button></div>
           </form>
         </aside>
@@ -321,17 +340,17 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .material-comments { width: 340px; max-width: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--border); }
-.comments-heading { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px 8px; gap: 8px; }
+.comments-heading { display: flex; align-items: center; justify-content: space-between; padding: var(--space-3) var(--space-4) var(--space-2); gap: var(--space-2); }
 .comments-heading h2 { margin: 0; font-size: 16px; }
 .heading-actions { display: flex; }
 .heading-actions button { padding: 8px; }
-.comments-filter { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 16px 12px; border-bottom: 1px solid var(--border); }
+.comments-filter { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 var(--space-4) var(--space-3); border-bottom: 1px solid var(--border); }
 .comments-filter label { display: flex; flex-direction: row; align-items: center; gap: 6px; font-weight: 400; }
 .comments-filter input { width: 16px; min-height: 16px; margin: 0; accent-color: var(--accent); }
 .comments-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .comments-empty { margin: 0; padding: 24px 16px; color: var(--muted); }
 .comments-error { margin: 0; padding: 12px 16px; color: var(--danger); overflow-wrap: anywhere; border-bottom: 1px solid var(--border); }
-.comment-thread { padding: 16px; border-bottom: 1px solid var(--border); }
+.comment-thread { padding: var(--space-4); border-bottom: 1px solid var(--border); }
 .comment-reference { border-left: 2px solid var(--border); padding-left: 10px; margin-bottom: 8px; }
 .comment-reference button { display: block; width: 100%; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; padding: 0; min-height: 28px; color: var(--accent); }
 .comment-reference span, .comment-meta, .comment-byline time, .thread-status, .new-reference small { color: var(--muted); font-size: 12px; }
@@ -350,10 +369,10 @@ onBeforeUnmount(() => {
 .reply-button { color: var(--accent); margin-top: 8px; }
 .comment-form { margin-top: 10px; }
 .mention-select { display: flex; flex-direction: row; align-items: center; gap: 8px; font-size: 12px; margin-top: 8px; }
-.mention-select select { flex: 1; min-width: 0; font-size: 12px; }
+.mention-select :deep(.app-select-trigger) { flex: 1; min-width: 0; font-size: 12px; }
 .comment-form textarea { min-height: 68px; max-height: 220px; }
 .comment-conflict { font-size: 12px; color: var(--danger); margin: 8px 0; }
-.new-comment { margin: 0; padding: 12px 16px 16px; border-top: 1px solid var(--border); }
+.new-comment { margin: 0; padding: var(--space-3) var(--space-4) var(--space-4); border-top: 1px solid var(--border); }
 .new-reference { display: flex; gap: 8px; justify-content: space-between; align-items: flex-start; padding-bottom: 10px; }
 .new-reference > div { min-width: 0; }
 .new-reference span { display: block; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 90px; overflow-y: auto; }
