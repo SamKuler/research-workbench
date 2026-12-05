@@ -7,6 +7,7 @@ import Placeholder from '@tiptap/extension-placeholder';
 import TextAlign from '@tiptap/extension-text-align';
 import Mathematics from '@tiptap/extension-mathematics';
 import { ExperimentResult } from './ExperimentResult';
+import { ReferenceCitation } from './ReferenceCitation';
 import 'katex/dist/katex.min.css';
 import './documentEditor.css';
 
@@ -96,5 +97,6 @@ export function createDocumentExtensions(options: {
     }),
     Placeholder.configure({ placeholder: options.placeholder ?? '开始输入…' }),
     options.resultExtension ?? ExperimentResult,
+    ReferenceCitation,
   ];
 }

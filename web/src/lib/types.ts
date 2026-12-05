@@ -13,6 +13,14 @@ export interface Project {
   role?: string;
 }
 export interface Task {
+  version: number;
+  assignee_user_id: string | null;
+  assignee_name: string | null;
+  claimed_by_user_id: string | null;
+  claimed_by_token_id: string | null;
+  claimed_by_member_user_id: string | null;
+  claimed_at: string | null;
+  claimant_name: string | null;
   id: string;
   project_id: string;
   title: string;

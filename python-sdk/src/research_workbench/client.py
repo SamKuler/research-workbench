@@ -144,6 +144,7 @@ class Client:
         due_at: str | None = None,
         budget_usd: float | None = None,
         milestone_id: str | None = None,
+        assignee_user_id: str | None = None,
     ) -> dict[str, Any]:
         payload = {
             "project_id": project_id, "title": title, "description": description,
@@ -152,10 +153,29 @@ class Client:
         }
         if milestone_id is not None:
             payload["milestone_id"] = milestone_id
+        if assignee_user_id is not None:
+            payload["assignee_user_id"] = assignee_user_id
         return self._request("POST", "tasks", json=payload)
 
     def claim_task(self, task_id: str) -> dict[str, Any]:
         return self._request("POST", f"tasks/{_id(task_id)}/claim")
+
+    def get_task(self, task_id: str) -> dict[str, Any]:
+        return self._request("GET", f"tasks/{_id(task_id)}")
+
+    def update_task(self, task_id: str, *, version: int, **fields: Any) -> dict[str, Any]:
+        """Update a task using its observed version; conflicts retain the caller's fields."""
+        return self._request("PATCH", f"tasks/{_id(task_id)}", json={"version": version, **fields})
+
+    def release_task(self, task_id: str, *, version: int) -> dict[str, Any]:
+        return self._request("POST", f"tasks/{_id(task_id)}/release", json={"version": version})
+
+    def transfer_task(self, task_id: str, assignee_user_id: str, *, version: int) -> dict[str, Any]:
+        return self._request("POST", f"tasks/{_id(task_id)}/transfer",
+                             json={"version": version, "assignee_user_id": assignee_user_id})
+
+    def delete_task(self, task_id: str, *, version: int) -> None:
+        self._request("DELETE", f"tasks/{_id(task_id)}", params={"version": version})
 
     def runs(self, project_id: str) -> list[dict[str, Any]]:
         return self._request("GET", "runs", params={"project_id": project_id})

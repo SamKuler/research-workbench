@@ -739,7 +739,7 @@ onBeforeUnmount(() => {
         </div>
       </template>
     </div>
-    <MaterialComments v-if="current && current.id === itemId" :key="current.id" ref="commentsPanel" :open="commentsOpen"
+    <MaterialComments v-if="current && current.id === itemId" :key="current.id" ref="commentsPanel" :open="commentsOpen" @open-request="commentsOpen = true"
       :document-id="current.id" :version="current.version" kind="deck" :readonly="!canEdit" :selection="commentSelection"
       @close="commentsOpen = false" @clear-selection="commentSelection = undefined" @navigate-anchor="navigateComment" />
     <HistoryPanel v-if="current && current.id === itemId" v-model:open="historyOpen"

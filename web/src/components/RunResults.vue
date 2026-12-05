@@ -5,7 +5,7 @@ import { kindLabels } from '../lib/resultTypes';
 import type { Result } from '../lib/types';
 import ResultCard from './ResultCard.vue';
 import PageLoading from './PageLoading.vue';
-const props = defineProps<{ runId: string; running: boolean }>();
+const props = defineProps<{ runId: string; running: boolean; refreshKey?: number }>();
 const selected = ref('');
 const results = ref<Result[]>([]), page = ref(0), hasMore = ref(false), loading = ref(true), error = ref('');
 let request = 0;
@@ -25,7 +25,7 @@ async function load() {
   } finally { if (seq === request) loading.value = false; }
 }
 watch(() => props.runId, () => { results.value = []; selected.value = ''; page.value = 0; error.value = ''; void load(); }, { immediate: true });
-watch(() => props.running, () => void load());
+watch(() => [props.running, props.refreshKey], () => void load());
 function changePage(delta: number) { page.value += delta; results.value = []; void load(); }
 const timer = setInterval(() => { if (props.running && !document.hidden) void load(); }, 5000);
 onBeforeUnmount(() => { request++; clearInterval(timer); });
@@ -37,7 +37,7 @@ onBeforeUnmount(() => { request++; clearInterval(timer); });
     <PageLoading v-if="loading" label="正在读取运行结果…" compact />
     <div v-else-if="results.length" class="run-result-grid">
       <div class="run-result-list" aria-label="选择运行结果"><button v-for="result in results" :key="result.id" type="button" :aria-pressed="selected === result.id" @click="selected = result.id"><strong>{{ result.title }}</strong><small>{{ kindLabels[result.kind || 'classification'] }} · v{{ result.revision }}</small></button></div>
-      <ResultCard v-if="selected" :key="selected" :result-id="selected" />
+      <ResultCard v-if="selected" :key="selected" :result-id="selected" :auto-refresh="running" :refresh-key="refreshKey" />
     </div>
     <p v-else-if="!error" class="muted">{{ running ? '结果上报后将自动显示。' : '此次运行暂无结果。' }}</p>
     <div v-if="page || hasMore" class="run-result-pages"><button type="button" :disabled="loading || !page" @click="changePage(-1)">上一页</button><span>{{ page + 1 }} 页</span><button type="button" :disabled="loading || !hasMore" @click="changePage(1)">下一页</button></div>

@@ -150,7 +150,7 @@ test('comparison loads independently, aligns key and unit, and shares selected d
 });
 
 
-test('run comparison treats removed summaries as an empty state and recovers on a later report', async () => {
+test('historical run comparison treats removed summaries as empty and recovers on explicit refresh', async () => {
   let missing = true;
   handler = url => missing ? { status: 404, contentType: 'application/json', body: '{"detail":"Not found"}' } : response(fixture(url.pathname.split('/').at(-1)));
   const runs = ['A', 'B'].map(id => ({ id, name: `合成运行 ${id}`, status: 'completed', result_id: id, config: {} }));
@@ -159,7 +159,10 @@ test('run comparison treats removed summaries as an empty state and recovers on 
   assert.equal(await page.getByRole('alert').count(), 0);
   assert.equal(await page.getByRole('button', { name: '固定当前版本' }).first().isDisabled(), true);
   missing = false;
-  await page.clock.fastForward(5000);
+  const count = requests.length;
+  await page.clock.fastForward(10000);
+  assert.equal(requests.length, count);
+  await page.evaluate(() => { window.state.refreshKey = 1; });
   await page.locator('.result-version').first().waitFor();
   assert.equal(await page.getByRole('button', { name: '固定当前版本' }).first().isEnabled(), true);
 });

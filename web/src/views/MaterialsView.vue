@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useListState } from '../lib/useListState';
 import { useProjectPins } from '../lib/projectPins';
 import PinControl from '../components/PinControl.vue';
 import PinFeedback from '../components/PinFeedback.vue';
@@ -48,12 +49,32 @@ const search = ref(''),
   history = ref<Document>(),
   restoreError = ref(''),
   conversion = ref<Document>();
-const kind = computed(() =>
-  route.query.kind === 'doc' || route.query.kind === 'deck'
-    ? String(route.query.kind)
-    : 'all',
-);
-const archived = computed(() => route.query.archived === '1');
+const kind = ref('all'), archived = ref(false);
+const listState = useListState('materials', () => props.projectId, () => loaded.value);
+const selected = ref(new Set<string>());
+type BatchAction = 'archive' | 'restore' | 'trash';
+const batchAction = ref<BatchAction>('archive');
+const batchFailures = ref<{ id: string; title: string; message: string }[]>([]);
+const batchProgress = ref({ done: 0, total: 0 });
+const batchRunning = ref(false);
+function readFilters() {
+  const saved = listState.filters.value;
+  if (['kind', 'archived', 'q', 'sort'].some(key => Object.hasOwn(route.query, key) && route.query[key] !== saved[key])) listState.resetScroll();
+  const value = (key: string, fallback: string) => Object.hasOwn(route.query, key)
+    ? typeof route.query[key] === 'string' ? route.query[key] as string : fallback
+    : saved[key] ?? fallback;
+  const nextKind = value('kind', 'all');
+  kind.value = ['doc', 'deck'].includes(nextKind) ? nextKind : 'all';
+  archived.value = value('archived', '0') === '1';
+  search.value = value('q', '');
+  sort.value = value('sort', 'updated') === 'title' ? 'title' : 'updated';
+}
+watch(() => route.query, readFilters);
+watch([kind, archived, search, sort], () => {
+  const next = { kind: kind.value, archived: archived.value ? '1' : '0', q: search.value, sort: sort.value };
+  if (Object.entries(next).some(([key, value]) => key in listState.filters.value && listState.filters.value[key] !== value)) listState.resetScroll();
+  listState.setFilters(next);
+});
 let request = 0;
 let disposed = false;
 async function load() {
@@ -80,7 +101,11 @@ watch(
     documents.value = [];
     history.value = undefined;
     conversion.value = undefined;
-    search.value = '';
+    readFilters();
+    selected.value = new Set();
+    batchFailures.value = [];
+    batchProgress.value = { done: 0, total: 0 };
+    batchRunning.value = false;
     busy.value = false;
     notice.value = error.value = '';
     void load();
@@ -113,8 +138,7 @@ const counts = computed(() => ({
 }));
 function setFilter(key: string, value: string) {
   const query = { ...route.query };
-  if (value === 'all' || value === '0') delete query[key];
-  else query[key] = value;
+  query[key] = value;
   return router.replace({ query });
 }
 async function create(kind: Document['kind']) {
@@ -142,55 +166,76 @@ async function create(kind: Document['kind']) {
 function open(doc: Document) {
   return router.push(materialPath(props.projectId, doc.id, doc.kind));
 }
-async function archive(doc: Document) {
-  if (!canEdit.value || busy.value) return;
-  const next = !doc.archived_at;
-  if (next && !confirm(`归档「${doc.title}」？内容与历史会保留，可随时恢复。`))
-    return;
-  busy.value = true;
-  error.value = '';
-  notice.value = '';
-  try {
-    const saved = await patch<Document>(`/documents/${doc.id}/archive`, {
-      archived: next,
-      version: doc.version,
-    });
-    documents.value = documents.value.map((d) =>
-      d.id === saved.id ? saved : d,
-    );
-    notice.value = next ? '材料已归档。' : '材料已恢复到研究材料。';
-  } catch (e: any) {
-    error.value =
-      e instanceof ApiError && e.status === 409
-        ? '材料已有更新，请刷新后重新操作。'
-        : e.message;
-  } finally {
-    busy.value = false;
-  }
+const selectedDocuments = computed(() => documents.value.filter(doc => selected.value.has(doc.id)));
+const allVisibleSelected = computed(() => filtered.value.length > 0 && filtered.value.every(doc => selected.value.has(doc.id)));
+function toggleSelection(id: string) {
+  if (busy.value) return;
+  if (selected.value.has(id)) selected.value.delete(id);
+  else selected.value.add(id);
 }
-async function remove(doc: Document) {
-  if (!canEdit.value || busy.value) return;
-  if (!window.confirm(`将「${doc.title}」移入回收站？内容、历史版本和评论会保留，可在回收站恢复。`)) return;
+function toggleVisible() {
+  if (busy.value) return;
+  if (allVisibleSelected.value) filtered.value.forEach(doc => selected.value.delete(doc.id));
+  else filtered.value.forEach(doc => selected.value.add(doc.id));
+}
+function clearSelection() { selected.value = new Set(); batchFailures.value = []; }
+async function runBatch(action: BatchAction, items: Document[], refresh = false) {
+  if (!canEdit.value || busy.value || !items.length) return;
+  const targets = items.map(doc => ({ ...doc }));
+  const verb = action === 'trash' ? '移入回收站' : action === 'archive' ? '归档' : '恢复归档';
+  const detail = action === 'trash' ? '内容、历史版本和评论会保留，可在回收站恢复。'
+    : action === 'archive' ? '内容与历史版本会保留，可随时恢复。' : '材料将返回当前材料列表。';
+  if (!window.confirm(`将选中的 ${targets.length} 份材料${verb}？${detail}`)) return;
   const projectId = props.projectId;
   request++;
-  busy.value = true;
+  loading.value = false;
+  busy.value = batchRunning.value = true;
+  batchAction.value = action;
+  batchProgress.value = { done: 0, total: targets.length };
+  batchFailures.value = [];
   error.value = notice.value = '';
+  let succeeded = 0;
   try {
-    await api(`/documents/${doc.id}?version=${doc.version}`, { method: 'DELETE' });
-    if (disposed || props.projectId !== projectId) return;
-    documents.value = documents.value.filter(item => item.id !== doc.id);
-    if (history.value?.id === doc.id) history.value = undefined;
-    if (conversion.value?.id === doc.id) conversion.value = undefined;
-    notice.value = '材料已移入回收站。';
-  } catch (cause) {
-    if (disposed || props.projectId !== projectId) return;
-    error.value = cause instanceof ApiError && cause.status === 409
-      ? '材料已有更新，请刷新后重新操作。'
-      : cause instanceof Error ? cause.message : '移入回收站失败，请重试。';
+    for (const original of targets) {
+      if (disposed || props.projectId !== projectId || !canEdit.value) break;
+      try {
+        // A retry reads the current version before requesting a new mutation.
+        const doc = refresh ? await api<Document>(`/documents/${original.id}`) : original;
+        if (disposed || props.projectId !== projectId || !canEdit.value) break;
+        if (action === 'trash') {
+          await api(`/documents/${doc.id}?version=${doc.version}`, { method: 'DELETE' });
+          if (disposed || props.projectId !== projectId) return;
+          documents.value = documents.value.filter(item => item.id !== doc.id);
+        } else {
+          const saved = await patch<Document>(`/documents/${doc.id}/archive`, { archived: action === 'archive', version: doc.version });
+          if (disposed || props.projectId !== projectId) return;
+          documents.value = documents.value.map(item => item.id === saved.id ? saved : item);
+        }
+        if (history.value?.id === doc.id) history.value = undefined;
+        if (conversion.value?.id === doc.id) conversion.value = undefined;
+        selected.value.delete(doc.id);
+        succeeded++;
+      } catch (cause) {
+        if (disposed || props.projectId !== projectId) return;
+        selected.value.add(original.id);
+        batchFailures.value.push({ id: original.id, title: original.title,
+          message: cause instanceof ApiError && cause.status === 409 ? '材料已有更新，重试将读取最新版本。'
+            : cause instanceof Error ? cause.message : '操作失败，请重试。' });
+      }
+      batchProgress.value.done++;
+    }
+    if (!disposed && props.projectId === projectId)
+      notice.value = `已${verb} ${succeeded} 份材料${batchFailures.value.length ? `，${batchFailures.value.length} 份处理失败。` : '。'}`;
   } finally {
-    if (!disposed && props.projectId === projectId) busy.value = false;
+    if (!disposed && props.projectId === projectId) busy.value = batchRunning.value = false;
   }
 }
+function retryBatch() {
+  const ids = new Set(batchFailures.value.map(item => item.id));
+  return runBatch(batchAction.value, documents.value.filter(doc => ids.has(doc.id)), true);
+}
+function archive(doc: Document) { return runBatch(doc.archived_at ? 'restore' : 'archive', [doc]); }
+function remove(doc: Document) { return runBatch('trash', [doc]); }
 async function restore(version: number) {
   const doc = history.value;
   if (!doc || !canEdit.value || doc.archived_at || busy.value) return;
@@ -273,7 +318,7 @@ function generated(doc: Document) {
           v-model="search"
           type="search"
           aria-label="搜索研究材料"
-          placeholder="搜索标题" /></label
+          placeholder="搜索标题" @input="setFilter('q', search)" /></label
       ><AppSelect
         :model-value="kind"
         :options="[
@@ -290,6 +335,7 @@ function generated(doc: Document) {
           { value: 'title', label: '标题排序' },
         ]"
         aria-label="材料排序"
+        @update:model-value="setFilter('sort', $event)"
       /><button
         class="archive-toggle"
         :aria-pressed="archived"
@@ -308,8 +354,24 @@ function generated(doc: Document) {
         {{ archived ? '已归档' : '当前材料' }} {{ filtered.length }} /
         {{ archived ? counts.archived : counts.active }} 份
       </p>
+      <div v-if="canEdit && filtered.length" class="material-selection-bar">
+        <label><input type="checkbox" :checked="allVisibleSelected" :indeterminate="!allVisibleSelected && filtered.some(doc => selected.has(doc.id))" :disabled="busy" @change="toggleVisible" />选择当前结果</label>
+        <span v-if="selected.size">已选择 {{ selected.size }} 份</span>
+        <button v-if="selected.size" :disabled="busy" @click="clearSelection">取消选择</button>
+      </div>
+      <div v-if="canEdit && selected.size" class="material-batch-actions" aria-label="材料批量操作">
+        <button v-if="selectedDocuments.some(doc => !doc.archived_at)" :disabled="busy" @click="runBatch('archive', selectedDocuments.filter(doc => !doc.archived_at))"><Archive :size="15" />归档所选</button>
+        <button v-if="selectedDocuments.some(doc => doc.archived_at)" :disabled="busy" @click="runBatch('restore', selectedDocuments.filter(doc => doc.archived_at))"><ArchiveRestore :size="15" />恢复归档所选</button>
+        <button :disabled="busy" @click="runBatch('trash', selectedDocuments)"><Trash2 :size="15" />将所选移入回收站</button>
+      </div>
+      <p v-if="batchRunning" class="help" role="status">正在处理 {{ batchProgress.done }} / {{ batchProgress.total }} 份材料…</p>
+      <div v-if="batchFailures.length" class="material-batch-failures" role="alert">
+        <div><strong>{{ batchFailures.length }} 份材料处理失败</strong><button :disabled="busy" @click="retryBatch()">重试失败项</button></div>
+        <ul><li v-for="failure in batchFailures" :key="failure.id"><span>{{ failure.title }}：{{ failure.message }}</span></li></ul>
+      </div>
       <div class="materials-list">
         <article v-for="doc in filtered" :key="doc.id" class="material-row">
+          <input v-if="canEdit" class="material-checkbox" type="checkbox" :checked="selected.has(doc.id)" :disabled="busy" :aria-label="`选择：${doc.title}`" @change="toggleSelection(doc.id)" />
           <component
             :is="doc.kind === 'doc' ? FileText : Presentation"
             :size="21"
@@ -428,15 +490,27 @@ function generated(doc: Document) {
   margin: 0 0 var(--space-3);
 }
 .materials-list {
-  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 2px;
 }
 .material-row {
   display: flex;
   gap: var(--space-4);
   align-items: center;
   padding: var(--space-4) var(--space-2);
-  border-bottom: 1px solid var(--border);
+  border-radius: 6px;
 }
+.material-row:hover, .material-row:focus-within { background: var(--control-hover); }
+.material-selection-bar, .material-batch-actions { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-3); font-size: 13px; }
+.material-selection-bar label { display: flex; flex-direction: row; align-items: center; gap: var(--space-2); }
+.material-checkbox, .material-selection-bar input { width: 16px; height: 16px; min-height: 16px; flex-shrink: 0; padding: 0; accent-color: var(--accent); }
+.material-batch-actions { padding: var(--space-2); background: var(--control-hover); border-radius: 6px; }
+.material-batch-actions button { font-size: 13px; }
+.material-batch-failures { padding: var(--space-3); margin-bottom: var(--space-3); background: #fff4ee; font-size: 13px; }
+.material-batch-failures > div { display: flex; align-items: center; gap: var(--space-3); }
+.material-batch-failures ul { margin: var(--space-2) 0 0; padding-left: var(--space-5); }
+.material-batch-failures li { margin-bottom: var(--space-1); }
+
 .material-icon {
   flex-shrink: 0;
   color: var(--muted);

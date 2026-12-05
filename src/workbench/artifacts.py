@@ -9,6 +9,7 @@ from PIL import Image, UnidentifiedImageError
 from sqlalchemy import select
 
 from . import db
+from .notifications import run_changed
 from .access import Principal, authorize, authorize_run, scope
 
 MAX_BYTES = 20 * 1024 * 1024
@@ -100,6 +101,9 @@ def router(engine, directory: Path):
                     conn, artifacts, id=artifact_id, project_id=str(project_id),
                     run_id=str(run_id) if run_id else None, name=name, mime=mime, size=size,
                 )
+                if run_id:
+                    run = db.update(conn, db.runs, run_id, {"heartbeat_at": db.now()})
+                    run_changed(conn, run)
                 source.replace(target)
         except Exception:
             target.unlink(missing_ok=True)

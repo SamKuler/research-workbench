@@ -5,7 +5,7 @@ from sqlalchemy import select
 from workbench import db
 
 from workbench.app import create_app
-from test_workbench import client, posted, project, run, invite, acceptance, HEADERS
+from test_workbench import current_task_version, client, posted, project, run, invite, acceptance, HEADERS
 
 
 def resource(client, pid, kind, title="Synthetic pinned item"):
@@ -86,14 +86,14 @@ def test_deleted_resources_hide_pins_and_restoration_preserves_them(client, tmp_
     item = resource(client, pid, kind)
     saved = pin(client, kind, item).json()
     path = f'/api/{kind}s/{item["id"]}'
-    params = {"version": item["version"]} if kind in {"document", "milestone"} else {}
+    params = {"version": item["version"]} if kind in {"document", "milestone", "task"} else {}
     assert client.delete(path, params=params).status_code == 204
     assert listed(client, pid) == []
     assert pin(client, kind, item).status_code == 404
     deleted = client.get("/api/trash", params={"project_id": pid}).json()[0]
     assert client.post(f'/api/trash/{kind}/{item["id"]}/restore', json={"deleted_at": deleted["deleted_at"]}).status_code == 204
     assert listed(client, pid) == [saved]
-    params = {"version": item["version"] + 2} if kind in {"document", "milestone"} else {}
+    params = {"version": item["version"] + 2} if kind in {"document", "milestone", "task"} else {}
     assert client.delete(path, params=params).status_code == 204
     deleted = client.get("/api/trash", params={"project_id": pid}).json()[0]
     assert client.delete(f'/api/trash/{kind}/{item["id"]}', params={"deleted_at": deleted["deleted_at"]}).status_code == 204
@@ -113,11 +113,11 @@ def test_pins_do_not_follow_tasks_moved_to_another_project(client):
     first, second = project(client)["id"], project(client, "Second project")["id"]
     item = resource(client, first, "task")
     saved = pin(client, "task", item).json()
-    assert client.patch(f'/api/tasks/{item["id"]}', json={"project_id": second}).status_code == 200
+    assert client.patch(f'/api/tasks/{item["id"]}', json={"version": current_task_version(client, item["id"]), "project_id": second}).status_code == 200
     assert listed(client, first) == listed(client, second) == []
-    assert client.patch(f'/api/tasks/{item["id"]}', json={"project_id": first}).status_code == 200
+    assert client.patch(f'/api/tasks/{item["id"]}', json={"version": current_task_version(client, item["id"]), "project_id": first}).status_code == 200
     assert listed(client, first) == []
-    assert client.patch(f'/api/tasks/{item["id"]}', json={"project_id": second}).status_code == 200
+    assert client.patch(f'/api/tasks/{item["id"]}', json={"version": current_task_version(client, item["id"]), "project_id": second}).status_code == 200
     changed = pin(client, "task", item).json()
     assert changed["pinned_at"] != saved["pinned_at"]
     assert listed(client, second) == [changed]
@@ -192,7 +192,7 @@ def test_pin_details_join_current_metadata_without_content_or_duplicate_revision
     assert by_id[items['task']['id']]['status'] == items['task']['status']
     assert all(set(row) == {'kind', 'resource_id', 'pinned_at', 'title', 'resource_kind', 'version', 'status', 'archived_at'} for row in rows)
     assert all(set(row) == {'kind', 'resource_id', 'pinned_at'} for row in listed(client, pid))
-    assert client.delete('/api/tasks/' + items['task']['id']).status_code == 204
+    assert client.delete('/api/tasks/' + items['task']['id'], params={"version": current_task_version(client, items['task']['id'])}).status_code == 204
     assert len(client.get('/api/pins', params={'project_id': pid, 'include_details': True}).json()) == 5
 
 

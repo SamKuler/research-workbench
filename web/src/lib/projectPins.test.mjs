@@ -68,7 +68,7 @@ test('materials pin across doc/deck filters, survive reload, and unpin to normal
   await page.reload();await page.getByRole('button',{name:`取消置顶：${docs[0].title}`,exact:true}).waitFor();await firstContains('.material-row',docs[0].title);
   await page.getByRole('combobox',{name:'材料类型',exact:true}).click();await page.getByRole('option',{name:'演示稿',exact:true}).click();
   assert.equal(await page.locator('.material-row').count(),1);assert((await page.locator('.material-row').textContent()).includes(docs[1].title));
-  await goto('materials');await page.getByRole('button',{name:`取消置顶：${docs[0].title}`,exact:true}).click();await firstContains('.material-row',docs[1].title);
+  await goto('materials?kind=all');await page.getByRole('button',{name:`取消置顶：${docs[0].title}`,exact:true}).click();await firstContains('.material-row',docs[1].title);
   await pin(docs[0].title);await capture('materials');
 });
 test('references pin without opening or losing an existing draft; failed changes preserve state',async()=>{

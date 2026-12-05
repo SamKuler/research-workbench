@@ -1,13 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { api } from "../lib/api";
-import { referenceSource, type Reference } from "../lib/references";
+import type { Reference } from "../lib/references";
 import InsertionSearch from "./InsertionSearch.vue";
-export interface CitationSnapshot {
-  title: string;
-  metadata: string;
-  url: string;
-}
+import { citationSnapshot, type CitationSnapshot } from '../lib/citations';
+export type { CitationSnapshot } from '../lib/citations';
 const props = defineProps<{ projectId: string }>();
 const emit = defineEmits<{ insert: [citation: CitationSnapshot] }>();
 const references = ref<Reference[]>([]),
@@ -42,11 +39,7 @@ async function load() {
 function insert(id: string) {
   const item = references.value.find((item) => item.id === id);
   if (item)
-    emit("insert", {
-      title: item.title,
-      metadata: items.value.find((item) => item.id === id)!.description,
-      url: referenceSource(item),
-    });
+    emit("insert", citationSnapshot(item));
 }
 watch(() => props.projectId, load, { immediate: true });
 onBeforeUnmount(() => request++);

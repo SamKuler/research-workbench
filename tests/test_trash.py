@@ -4,7 +4,7 @@ from sqlalchemy import select
 
 from workbench import db
 from workbench.app import create_app
-from test_workbench import client, posted, project, run, HEADERS
+from test_workbench import current_task_version, client, posted, project, run, HEADERS
 
 
 def entries(client, pid):
@@ -63,9 +63,9 @@ def test_task_restore_preserves_run_binding_and_blocks_new_work(client):
     pid = project(client)['id']
     task = posted(client, '/api/tasks', {'project_id': pid, 'title': 'Synthetic task', 'budget_usd': 8})
     execution = run(client, pid, task_id=task['id'])
-    assert client.delete('/api/tasks/' + task['id']).status_code == 409
+    assert client.delete('/api/tasks/' + task['id'], params={"version": current_task_version(client, task['id'])}).status_code == 409
     assert client.patch('/api/runs/' + execution['id'], json={'status': 'completed', 'cost_usd': 2}).status_code == 200
-    assert client.delete('/api/tasks/' + task['id']).status_code == 204
+    assert client.delete('/api/tasks/' + task['id'], params={"version": current_task_version(client, task['id'])}).status_code == 204
     row = entries(client, pid)[0]
     assert client.get('/api/runs/' + execution['id']).json()['task_id'] == task['id']
     assert client.post('/api/tasks/' + task['id'] + '/claim').status_code == 404
@@ -102,7 +102,7 @@ def test_document_history_comments_and_archive_survive_restore_then_purge(client
 def test_project_roles_restore_and_purge_permissions(client):
     pid = project(client)['id']
     task = posted(client, '/api/tasks', {'project_id': pid, 'title': 'Synthetic'})
-    assert client.delete('/api/tasks/' + task['id']).status_code == 204
+    assert client.delete('/api/tasks/' + task['id'], params={"version": current_task_version(client, task['id'])}).status_code == 204
     row = entries(client, pid)[0]
     for role, expected in [('viewer', 403), ('editor', 204)]:
         inv = posted(client, f'/api/projects/{pid}/invites', {'role': role})
@@ -111,7 +111,7 @@ def test_project_roles_restore_and_purge_permissions(client):
             assert purge(member, row).status_code == 403
             assert restore(member, row).status_code == expected
     assert entries(client, pid) == []
-    assert client.delete('/api/tasks/' + task['id']).status_code == 204
+    assert client.delete('/api/tasks/' + task['id'], params={"version": current_task_version(client, task['id'])}).status_code == 204
     row = entries(client, pid)[0]
     token = posted(client, f'/api/projects/{pid}/tokens', {'name': 'Scope', 'permissions': ['read', 'tasks:write']})
     with TestClient(client.app, headers={'Authorization': 'Bearer ' + token['token']}) as agent:
@@ -143,7 +143,7 @@ def test_milestone_purge_detaches_visible_and_trashed_tasks(client, tmp_path):
     with db.write_transaction(engine) as conn:
         conn.execute(db.milestones.insert().values(id=milestone_id, project_id=pid, title='Phase', description='', deliverable='', version=1, created_at=stamp, updated_at=stamp, deleted_at=stamp))
         conn.execute(db.tasks.update().where(db.tasks.c.project_id == pid).values(milestone_id=milestone_id))
-    assert client.delete('/api/tasks/' + second['id']).status_code == 204
+    assert client.delete('/api/tasks/' + second['id'], params={"version": current_task_version(client, second['id'])}).status_code == 204
     item = next(e for e in entries(client, pid) if e['kind'] == 'milestone')
     assert restore(client, item).status_code == 204
     with db.write_transaction(engine) as conn:

@@ -10,6 +10,8 @@ from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import select
 
+from test_workbench import current_task_version
+
 from workbench import auth, db, team
 from workbench.access import Actor, PERMISSIONS, authorize
 from workbench.app import create_app
@@ -138,7 +140,7 @@ def test_current_role_permission_intersection_and_run_creator(workspace, role):
         runs = role != "viewer"
         assert credential.get(f"/api/projects/{project}").status_code == 200
         assert credential.post("/api/documents", json={"project_id": project, "title": "New material", "kind": "doc"}).status_code == (200 if writes else 403)
-        assert credential.patch(f"/api/tasks/{task['id']}", json={"title": "Changed task"}).status_code == (200 if writes else 403)
+        assert credential.patch(f"/api/tasks/{task['id']}", json={"version": current_task_version(credential, task['id']), "title": "Changed task"}).status_code == (200 if writes else 403)
         assert credential.post(f"/api/tasks/{task['id']}/claim").status_code == (200 if runs else 403)
         assert credential.post(f"/api/runs/{own['id']}/heartbeat", json={}).status_code == (200 if runs else 403)
         assert credential.post(f"/api/runs/{foreign['id']}/heartbeat", json={}).status_code == 403

@@ -1,5 +1,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+import asyncio
+import logging
 from math import isfinite
 import os
 from pathlib import Path
@@ -11,7 +13,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import accounts, artifacts, auth, budget, comments, db, documents, pins, planning, projects, references, results, runs, team, trash
+from . import accounts, artifacts, auth, budget, comments, db, documents, notifications, pins, planning, projects, references, results, runs, search, team, trash
 from .access import current_actor
 from .settings import data_directory, secure_cookie
 
@@ -41,11 +43,26 @@ def create_app(data_dir: Path | str | None = None, token: str | None = None) -> 
         engine, configured_token or auth.persistent_secret(auth.token_path(directory)), admin, secure,
     )
 
+    async def watch_run_health(stop):
+        while not stop.is_set():
+            try:
+                await asyncio.to_thread(notifications.sweep_stale_runs, engine)
+            except Exception:
+                logging.getLogger(__name__).exception("Run notification scan failed")
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=30)
+            except TimeoutError:
+                pass
+
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        stop = asyncio.Event()
+        watcher = asyncio.create_task(watch_run_health(stop))
         try:
             yield
         finally:
+            stop.set()
+            await watcher
             engine.dispose()
 
     application = FastAPI(title="Research Workbench", lifespan=lifespan,
@@ -77,6 +94,8 @@ def create_app(data_dir: Path | str | None = None, token: str | None = None) -> 
     protected_api.include_router(trash.router(engine))
     protected_api.include_router(planning.router(engine))
     protected_api.include_router(pins.router(engine))
+    protected_api.include_router(notifications.router(engine))
+    protected_api.include_router(search.router(engine))
     protected_api.include_router(budget.router(engine))
     protected_api.include_router(runs.router(engine))
     protected_api.include_router(results.router(engine, artifact_directory))

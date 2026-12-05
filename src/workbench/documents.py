@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from sqlalchemy import select
 
 from . import db
+from .citations import bibliography, citations
 from .access import Principal, authorize, scope
 from .schemas import DocumentArchive, DocumentCreate, DocumentPut, DocumentRestore, Kind
 
@@ -72,6 +73,31 @@ def router(engine):
             doc = db.get(conn, documents, document_id)
             authorize(conn, actor, doc["project_id"])
             return doc
+
+    @api.get("/documents/{document_id}/bibliography")
+    def document_bibliography(document_id: UUID, actor: Principal):
+        with engine.connect() as conn:
+            document = db.get(conn, documents, document_id)
+            authorize(conn, actor, document["project_id"])
+            return bibliography(document["content"])
+
+    @api.get("/references/{reference_id}/usages")
+    def reference_usages(reference_id: UUID, actor: Principal):
+        with engine.connect() as conn:
+            reference = db.get(conn, db.references, reference_id)
+            authorize(conn, actor, reference["project_id"])
+            rows = db.fetch(conn, select(documents).where(
+                documents.c.project_id == reference["project_id"], documents.c.deleted_at.is_(None),
+            ).order_by(documents.c.updated_at.desc()))
+            usages = []
+            for document in rows:
+                matches = [item for item in citations(document["content"]) if item["referenceId"] == str(reference_id)]
+                if matches:
+                    usages.append({"document_id": document["id"], "title": document["title"],
+                        "kind": document["kind"], "version": document["version"],
+                        "archived": document["archived_at"] is not None, "count": len(matches),
+                        "citation_versions": sorted({item["snapshot"]["version"] for item in matches})})
+            return usages
 
     @api.get("/documents/{document_id}/versions")
     def list_versions(document_id: UUID, actor: Principal):

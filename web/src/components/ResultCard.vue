@@ -7,7 +7,7 @@ import PageLoading from './PageLoading.vue';
 import ResultContent from './ResultContent.vue';
 import AppSelect from './ui/AppSelect.vue';
 import type { Result } from '../lib/types';
-const props = withDefaults(defineProps<{ resultId: string; projectId?: string; revision?: number | null; embedded?: boolean; allowVersionSelection?: boolean }>(), { embedded: false, allowVersionSelection: true });
+const props = withDefaults(defineProps<{ resultId: string; projectId?: string; revision?: number | null; embedded?: boolean; allowVersionSelection?: boolean; autoRefresh?: boolean; refreshKey?: number }>(), { embedded: false, allowVersionSelection: true, autoRefresh: true });
 const emit = defineEmits<{ loaded: [result: Result | undefined] }>();
 const result = ref<Result>(), error = ref(''), loading = ref(true), selected = ref('latest');
 const versions = ref<Pick<Result, 'revision' | 'created_at' | 'status'>[]>([]), versionsLoading = ref(false), versionsError = ref(''), moreVersions = ref(false);
@@ -97,7 +97,8 @@ watch(() => [props.resultId, props.projectId, activeRevision.value], () => {
   emit('loaded', undefined);
   void load();
 }, { immediate: true });
-const timer = setInterval(() => { if (!activeRevision.value && !loading.value && !document.hidden) void load(); }, 5000);
+watch(() => props.refreshKey, () => { if (!activeRevision.value) void load(); });
+const timer = setInterval(() => { if (props.autoRefresh && !activeRevision.value && !loading.value && !document.hidden) void load(); }, 5000);
 onUnmounted(() => { request++; versionRequest++; clearInterval(timer); });
 </script>
 <template>

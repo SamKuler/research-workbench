@@ -7,19 +7,9 @@ import { RotateCcw, X } from 'lucide-vue-next';
 import { ExperimentResult } from '../extensions/ExperimentResult';
 import ResultCard from './ResultCard.vue';
 import { api, date } from '../lib/api';
+import HistoryVersionDiff from './HistoryVersionDiff.vue';
+import type { VersionDetail, VersionSummary } from '../lib/documentDiff';
 
-interface VersionSummary {
-  version: number;
-  title: string;
-  created_at: string;
-  actor_name: string | null;
-  restored_from: number | null;
-}
-interface VersionDetail extends VersionSummary {
-  document_id: string;
-  kind: 'doc' | 'deck';
-  content: Record<string, any>;
-}
 const props = defineProps<{
   open: boolean;
   documentId: string;
@@ -33,6 +23,7 @@ const emit = defineEmits<{
   restore: [version: number];
 }>();
 const versions = ref<VersionSummary[]>([]);
+const mode = ref<'preview' | 'compare'>('preview');
 const selected = ref<number>();
 const detail = shallowRef<VersionDetail>();
 const editor = shallowRef<Editor>();
@@ -104,6 +95,7 @@ async function load() {
   const request = ++listRequest;
   clearPreview();
   selected.value = undefined;
+  mode.value = 'preview';
   versions.value = [];
   error.value = '';
   if (!props.open) return;
@@ -151,14 +143,20 @@ onBeforeUnmount(() => {
         <header class="history-heading">
           <div>
             <DialogTitle class="history-title">版本历史</DialogTitle>
-            <DialogDescription class="history-description">查看已保存内容，恢复后生成新版本。</DialogDescription>
+            <DialogDescription class="history-description">查看、比较已保存版本；恢复后生成新版本。</DialogDescription>
           </div>
           <DialogClose aria-label="关闭版本历史" :disabled="busy"><X :size="18" /></DialogClose>
         </header>
         <p v-if="error" class="error history-status" role="alert">{{ error }} <button @click="load">重试</button></p>
         <p v-else-if="loading" class="history-status" role="status">正在读取版本…</p>
         <p v-else-if="!versions.length" class="history-status">暂无已保存版本。</p>
-        <div v-else class="history-layout">
+        <div v-if="versions.length && !loading && !error" class="history-modes" role="group" aria-label="历史记录视图">
+          <button type="button" :aria-pressed="mode === 'preview'" :disabled="busy" @click="mode = 'preview'">版本预览</button>
+          <button type="button" :aria-pressed="mode === 'compare'" :disabled="busy" @click="mode = 'compare'">版本比较</button>
+        </div>
+        <HistoryVersionDiff v-if="mode === 'compare' && versions.length && !loading && !error" class="history-comparison"
+          :document-id="documentId" :versions="versions" :initial-version="selected" />
+        <div v-show="mode === 'preview'" v-if="versions.length && !loading && !error" class="history-layout">
           <nav class="history-list" aria-label="已保存版本">
             <button v-for="entry in versions" :key="entry.version" type="button"
               :class="['history-version', { selected: selected === entry.version }]"
@@ -191,7 +189,7 @@ onBeforeUnmount(() => {
         <footer class="history-footer">
           <p v-if="restoreError" class="error" role="alert">{{ restoreError }}</p>
           <span v-else>{{ canEdit ? '恢复操作保留已有版本记录。' : '你拥有此文件的查看权限。' }}</span>
-          <button v-if="canEdit" type="button" class="primary"
+          <button v-if="canEdit && mode === 'preview'" type="button" class="primary"
             :disabled="busy || !detail || previewLoading || Boolean(previewError) || detail.version === currentVersion"
             @click="detail && emit('restore', detail.version)">
             <RotateCcw :size="16" />{{ busy ? '正在处理…' : `恢复到 v${detail?.version ?? '…'}` }}
@@ -208,6 +206,9 @@ onBeforeUnmount(() => {
 .history-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-4); padding: var(--panel-padding); border-bottom: 1px solid var(--border); }
 .history-title { margin: 0; font-size: 19px; }
 .history-description { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.history-modes { display: flex; gap: var(--control-gap); padding: var(--space-3) var(--panel-padding); border-bottom: 1px solid var(--border); }
+.history-modes button[aria-pressed="true"] { color: var(--accent); background: #edf4f7; border-color: var(--accent); }
+.history-comparison { flex: 1; min-height: 0; }
 .history-layout { display: grid; grid-template-columns: 238px minmax(0, 1fr); flex: 1; min-height: 0; }
 .history-list { overflow-y: auto; border-right: 1px solid var(--border); padding: 8px; }
 .history-version { width: 100%; text-align: left; display: flex; align-items: flex-start; flex-direction: column; gap: 5px; padding: 12px; margin-bottom: 4px; border: 0; border-radius: 5px; }

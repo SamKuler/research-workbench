@@ -1,12 +1,73 @@
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import select
 
 from . import db
 from .access import Principal, authorize, project_role, scope
-from .schemas import ProjectCreate, ProjectPatch, TaskCreate, TaskPatch
+from .schemas import ProjectCreate, ProjectPatch, TaskCreate, TaskPatch, TaskClaimPatch, TaskTransfer
 from .planning import validate_task_milestone
+from .notifications import notify_assignment
+
+
+CLAIM_FIELDS = {"claimed_by_user_id": None, "claimed_by_token_id": None, "claimed_at": None}
+
+
+def owns_task_claim(actor, task):
+    return bool(task["claimed_at"]) and (
+        task["claimed_by_user_id"] == (actor.user["id"] if actor.user else None)
+        and task["claimed_by_token_id"] == (actor.token["id"] if actor.token else None)
+    )
+
+
+def validate_assignee(conn, project_id, user_id):
+    if user_id is None:
+        return
+    eligible = conn.scalar(select(db.users.c.id).join(
+        db.memberships, db.memberships.c.user_id == db.users.c.id,
+    ).where(db.memberships.c.project_id == str(project_id), db.users.c.id == str(user_id),
+            db.users.c.disabled_at.is_(None), db.memberships.c.role.in_(("owner", "editor", "runner"))))
+    if eligible is None:
+        raise HTTPException(409, "负责人须为当前项目中可执行任务的有效成员")
+
+
+def task_version(task, version):
+    if task["version"] != version:
+        raise HTTPException(409, "任务已有更新，请查看最新内容后重试；当前草稿仍保留")
+
+
+def require_idle_task(conn, task):
+    if conn.scalar(select(db.runs.c.id).where(
+        db.runs.c.task_id == task["id"], db.runs.c.status == "running",
+    ).limit(1)):
+        raise HTTPException(409, "任务仍有实验正在运行，请先结束或取消实验")
+
+
+def authorize_task_assignee(conn, actor, task, role):
+    user_id = actor.user["id"] if actor.user else actor.token.get("member_user_id")
+    if task["assignee_user_id"] and task["assignee_user_id"] != user_id and role not in {"owner", "editor"}:
+        if not (actor.token and actor.token.get("member_user_id") is None):
+            raise HTTPException(403, "此任务已分配给其他成员")
+
+
+def authorize_task_run(conn, actor, task):
+    role = authorize(conn, actor, task["project_id"], "runs:write")
+    if task["claimed_at"] and role in {"runner", "token"} and not owns_task_claim(actor, task):
+        raise HTTPException(403, "仅当前领取者可以启动此任务的实验")
+    if not task["claimed_at"]:
+        authorize_task_assignee(conn, actor, task, role)
+
+
+def with_task_people(conn, items):
+    user_ids = {item[key] for item in items for key in ("assignee_user_id", "claimed_by_user_id") if item[key]}
+    token_ids = {item["claimed_by_token_id"] for item in items if item["claimed_by_token_id"]}
+    users = dict(conn.execute(select(db.users.c.id, db.users.c.display_name).where(db.users.c.id.in_(user_ids))).all()) if user_ids else {}
+    tokens = {row["id"]: row for row in conn.execute(select(
+        db.api_tokens.c.id, db.api_tokens.c.name, db.api_tokens.c.member_user_id,
+    ).where(db.api_tokens.c.id.in_(token_ids))).mappings()} if token_ids else {}
+    return [{**item, "assignee_name": users.get(item["assignee_user_id"]),
+             "claimant_name": users.get(item["claimed_by_user_id"]) or tokens.get(item["claimed_by_token_id"], {}).get("name"),
+             "claimed_by_member_user_id": tokens.get(item["claimed_by_token_id"], {}).get("member_user_id")} for item in items]
 
 
 def router(engine):
@@ -47,7 +108,23 @@ def router(engine):
     def list_tasks(actor: Principal, project_id: UUID | None = None):
         query = select(tasks).where(tasks.c.deleted_at.is_(None)).order_by(tasks.c.created_at.desc())
         with engine.connect() as conn:
-            return db.fetch(conn, scope(conn, actor, query, tasks.c.project_id, project_id))
+            return with_task_people(conn, db.fetch(conn, scope(conn, actor, query, tasks.c.project_id, project_id)))
+
+    @api.get("/tasks/{task_id}")
+    def read_task(task_id: UUID, actor: Principal):
+        with engine.connect() as conn:
+            task = db.get(conn, tasks, task_id)
+            authorize(conn, actor, task["project_id"])
+            return with_task_people(conn, [task])[0]
+
+    @api.get("/projects/{project_id}/assignable-members")
+    def task_assignees(project_id: UUID, actor: Principal):
+        with engine.connect() as conn:
+            authorize(conn, actor, project_id)
+            return db.fetch(conn, select(db.users.c.id, db.users.c.display_name).join(
+                db.memberships, db.memberships.c.user_id == db.users.c.id,
+            ).where(db.memberships.c.project_id == str(project_id), db.users.c.disabled_at.is_(None),
+                    db.memberships.c.role.in_(("owner", "editor", "runner"))).order_by(db.users.c.display_name))
 
     @api.post("/tasks")
     def create_task(payload: TaskCreate, actor: Principal):
@@ -55,16 +132,22 @@ def router(engine):
             authorize(conn, actor, payload.project_id, "tasks:write")
             db.get(conn, projects, payload.project_id)
             validate_task_milestone(conn, payload.project_id, payload.milestone_id)
+            validate_assignee(conn, payload.project_id, payload.assignee_user_id)
             timestamp = db.now()
-            return db.create(conn, tasks, id=db.new_id(), created_at=timestamp,
+            task = db.create(conn, tasks, id=db.new_id(), created_at=timestamp,
                              updated_at=timestamp, **payload.values())
+            notify_assignment(conn, task, actor, f"assignment:{task['id']}:{db.new_id()}")
+            return with_task_people(conn, [task])[0]
 
     @api.patch("/tasks/{task_id}")
     def edit_task(task_id: UUID, payload: TaskPatch, actor: Principal):
         with db.write_transaction(engine) as conn:
             task = db.get(conn, tasks, task_id)
             authorize(conn, actor, task["project_id"], "tasks:write")
+            task_version(task, payload.version)
             changes = payload.values(patch=True)
+            changes.pop("version")
+            changes = {key: value for key, value in changes.items() if value != task[key]}
             new_project = changes.get("project_id", task["project_id"])
             if new_project != task["project_id"]:
                 authorize(conn, actor, new_project, "tasks:write")
@@ -76,35 +159,76 @@ def router(engine):
                 conn.execute(db.project_pins.delete().where(
                     db.project_pins.c.kind == "task", db.project_pins.c.resource_id == str(task_id),
                 ))
+            if "assignee_user_id" in changes or new_project != task["project_id"]:
+                validate_assignee(conn, new_project, changes.get("assignee_user_id", task["assignee_user_id"]))
+            if "status" in changes or "assignee_user_id" in changes:
+                require_idle_task(conn, task)
+            if task["claimed_at"] and ("assignee_user_id" in changes or new_project != task["project_id"] or changes.get("status", task["status"]) != "running"):
+                if actor.token and not owns_task_claim(actor, task):
+                    raise HTTPException(403, "仅当前领取凭证可以释放或转交任务")
+                changes.update(CLAIM_FIELDS)
+                if ("assignee_user_id" in changes or new_project != task["project_id"]) and "status" not in changes:
+                    changes["status"] = "queued"
             if "milestone_id" in changes or new_project != task["project_id"]:
                 validate_task_milestone(conn, new_project, changes.get("milestone_id", task["milestone_id"]))
             if changes:
                 changes["updated_at"] = db.now()
-            return db.update(conn, tasks, task_id, changes)
+            updated = db.update(conn, tasks, task_id, changes)
+            if "assignee_user_id" in changes:
+                notify_assignment(conn, updated, actor, f"assignment:{task_id}:{db.new_id()}")
+            return with_task_people(conn, [updated])[0]
 
     @api.delete("/tasks/{task_id}", status_code=204)
-    def delete_task(task_id: UUID, actor: Principal):
+    def delete_task(task_id: UUID, actor: Principal, version: int = Query(ge=1)):
         with db.write_transaction(engine) as conn:
             task = db.get(conn, tasks, task_id)
             authorize(conn, actor, task["project_id"], "tasks:write")
-            linked = db.runs.c.task_id == str(task_id)
-            if conn.scalar(select(db.runs.c.id).where(
-                linked, db.runs.c.status == "running",
-            ).limit(1)):
-                raise HTTPException(409, "A task with active runs cannot be deleted")
-            conn.execute(tasks.update().where(tasks.c.id == str(task_id)).values(deleted_at=db.now(), updated_at=db.now()))
+            task_version(task, version)
+            require_idle_task(conn, task)
+            db.update(conn, tasks, task_id, {"deleted_at": db.now(), "updated_at": db.now()})
 
     @api.post("/tasks/{task_id}/claim")
     def claim_task(task_id: UUID, actor: Principal):
         with db.write_transaction(engine) as conn:
             task = db.get(conn, tasks, task_id)
-            authorize(conn, actor, task["project_id"], "tasks:claim")
-            outcome = conn.execute(tasks.update().where(
-                tasks.c.id == str(task_id), tasks.c.status == "queued",
-            ).values(status="running", updated_at=db.now()))
-            task = db.get(conn, tasks, task_id)
-            if outcome.rowcount != 1:
+            role = authorize(conn, actor, task["project_id"], "tasks:claim")
+            authorize_task_assignee(conn, actor, task, role)
+            if task["status"] != "queued":
                 raise HTTPException(409, "Only a queued task can be claimed")
-            return task
+            require_idle_task(conn, task)
+            timestamp = db.now()
+            task = db.update(conn, tasks, task_id, {
+                "status": "running", "updated_at": timestamp, "claimed_at": timestamp,
+                "claimed_by_user_id": actor.user["id"] if actor.user else None,
+                "claimed_by_token_id": actor.token["id"] if actor.token else None,
+            })
+            return with_task_people(conn, [task])[0]
+
+    def relinquish(task_id, actor, version, assignee=None, *, transfer=False):
+        with db.write_transaction(engine) as conn:
+            task = db.get(conn, tasks, task_id)
+            role = authorize(conn, actor, task["project_id"], "tasks:claim")
+            if role not in {"owner", "editor"} and not owns_task_claim(actor, task):
+                raise HTTPException(403, "仅当前领取者或项目协作者可以释放或转交任务")
+            task_version(task, version)
+            require_idle_task(conn, task)
+            if not task["claimed_at"]:
+                raise HTTPException(409, "任务尚未被领取")
+            changes = {**CLAIM_FIELDS, "status": "queued", "updated_at": db.now()}
+            if transfer:
+                validate_assignee(conn, task["project_id"], assignee)
+                changes["assignee_user_id"] = str(assignee)
+            updated = db.update(conn, tasks, task_id, changes)
+            if transfer and updated["assignee_user_id"] != task["assignee_user_id"]:
+                notify_assignment(conn, updated, actor, f"assignment:{task_id}:{db.new_id()}")
+            return with_task_people(conn, [updated])[0]
+
+    @api.post("/tasks/{task_id}/release")
+    def release_task(task_id: UUID, payload: TaskClaimPatch, actor: Principal):
+        return relinquish(task_id, actor, payload.version)
+
+    @api.post("/tasks/{task_id}/transfer")
+    def transfer_task(task_id: UUID, payload: TaskTransfer, actor: Principal):
+        return relinquish(task_id, actor, payload.version, payload.assignee_user_id, transfer=True)
 
     return api

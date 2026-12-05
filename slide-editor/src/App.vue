@@ -33,7 +33,7 @@ import { useScreenStore, useMainStore, useSnapshotStore, useSlidesStore } from '
 import { LOCALSTORAGE_KEY_DISCARDED_DB } from '@/configs/storage'
 import { deleteDiscardedDB } from '@/utils/database'
 import { isPC } from '@/utils/common'
-import type { PPTChartElement, PPTImageElement, ResultReference, Slide, SlideTheme } from '@/types/slides'
+import type { PPTChartElement, PPTImageElement, ReferenceCitation, ResultReference, Slide, SlideTheme } from '@/types/slides'
 import useExport from '@/hooks/useExport'
 import api from '@/services'
 
@@ -165,16 +165,21 @@ function insertChart(chart: ResultChart) {
   void snapshotStore.addSnapshot()
 }
 
-function insertReference(citation: { title: string; metadata: string; url: string }) {
+function insertReference(citation: ReferenceCitation) {
+  if (!citation || typeof citation.referenceId !== 'string' || !citation.snapshot ||
+    !Number.isInteger(citation.snapshot.version) || citation.snapshot.version < 1) return
+  const { snapshot } = citation
+  const metadata = [snapshot.authors, snapshot.year, snapshot.venue].filter(value => value !== null && value !== '').join('，')
   const { viewportSize, viewportRatio, theme } = slidesStore
   const paragraph = document.createElement('p')
   paragraph.style.fontSize = '18px'
   const title = document.createElement('strong')
-  title.textContent = citation.title
+  title.textContent = snapshot.title
   paragraph.append(title)
-  paragraph.append(document.createElement('br'), document.createTextNode(citation.metadata))
-  if (citation.url) {
-    const source = new URL(citation.url)
+  paragraph.append(document.createElement('br'), document.createTextNode(metadata))
+  let source: URL | undefined
+  try { source = new URL(snapshot.url || (snapshot.doi ? `https://doi.org/${encodeURI(snapshot.doi)}` : '')) } catch { /* Reference without a source URL. */ }
+  if (source) {
     if (source.protocol === 'http:' || source.protocol === 'https:') {
       const link = document.createElement('a')
       link.href = source.href
@@ -187,6 +192,7 @@ function insertReference(citation: { title: string; metadata: string; url: strin
   const id = nanoid(10)
   slidesStore.addElement({
     id, type: 'text', content: paragraph.outerHTML, rotate: 0,
+    reference_citations: [JSON.parse(JSON.stringify(citation))],
     left: viewportSize * 0.06, top: viewportSize * viewportRatio * 0.7,
     width: viewportSize * 0.88, height: 110,
     defaultFontName: theme.fontName, defaultColor: theme.fontColor,

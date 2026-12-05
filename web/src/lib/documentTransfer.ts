@@ -7,6 +7,7 @@ import { createDocumentExtensions } from '../extensions/documentExtensions';
 import type { Artifact, Document as WorkbenchDocument, Result } from './types';
 import type { DocumentNode, ImageSnapshot, ResultSnapshot } from './documentToSlides';
 import { artifactImagePath } from './documentToSlides';
+import { documentCitations, bibliographyText } from './citations';
 
 export interface ImportPreview { html: string; content: Record<string, any>; notes: string[] }
 export const conversionNotice = '保留正文、标题、列表、表格和 PNG/JPEG 图片；页眉页脚、批注及复杂排版需导入后检查。Word 原生公式请先转为 LaTeX 文本。';
@@ -167,15 +168,18 @@ export async function prepareExport(title: string, content: Record<string, any>,
     if (href) { link.href = new URL(href, origin).href; link.rel = 'noopener noreferrer'; }
     else link.removeAttribute('href');
   }
-  return { title, html: root.innerHTML, raw: { content: raw, references }, notes: [...notes] };
+  return { title, html: root.innerHTML, raw: { content: raw, references, citations: documentCitations(raw) }, notes: [...notes] };
 }
 
 export function standaloneHTML(value: ExportDocument): string {
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>${escapeHTML(value.title)}</title><style>body{max-width:850px;margin:40px auto;padding:0 24px;font-family:'Times New Roman',SimSun,serif;line-height:1.65;overflow-wrap:anywhere}h1,h2,h3,h4,h5,h6{font-family:Arial,SimHei,sans-serif}img{max-width:100%;height:auto}table{border-collapse:collapse;width:100%}td,th{border:1px solid #aaa;padding:6px}pre{white-space:pre-wrap;font-size:12px}figure{margin:16px 0}figcaption{font-size:12px}details{margin-top:32px}@media print{body{margin:0;max-width:none}details{display:none}img,table{break-inside:avoid}a{color:inherit}}</style></head><body><h1>${escapeHTML(value.title)}</h1>${value.notes.length ? `<p>${escapeHTML(value.notes.join(' '))}</p>` : ''}${value.html}<details><summary>结构数据与结果来源</summary><pre>${escapeHTML(JSON.stringify(value.raw, null, 2))}</pre></details></body></html>`;
+  const citations = [...new Map(documentCitations(value.raw.content ?? {}).map(citation => [JSON.stringify(citation), citation])).values()];
+  const sources = citations.length ? `<section class="citation-sources"><h2>文献来源</h2><ol>${citations.map(citation => `<li>${escapeHTML(bibliographyText(citation))}<br><small>文献 ${escapeHTML(citation.referenceId)} · 元数据快照 v${citation.snapshot.version}</small></li>`).join('')}</ol></section>` : '';
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><title>${escapeHTML(value.title)}</title><style>body{max-width:850px;margin:40px auto;padding:0 24px;font-family:'Times New Roman',SimSun,serif;line-height:1.65;overflow-wrap:anywhere}h1,h2,h3,h4,h5,h6{font-family:Arial,SimHei,sans-serif}img{max-width:100%;height:auto}table{border-collapse:collapse;width:100%}td,th{border:1px solid #aaa;padding:6px}pre{white-space:pre-wrap;font-size:12px}figure{margin:16px 0}figcaption{font-size:12px}details{margin-top:32px}@media print{body{margin:0;max-width:none}details{display:none}img,table{break-inside:avoid}a{color:inherit}}</style></head><body><h1>${escapeHTML(value.title)}</h1>${value.notes.length ? `<p>${escapeHTML(value.notes.join(' '))}</p>` : ''}${value.html}${sources}<details><summary>结构数据与结果来源</summary><pre>${escapeHTML(JSON.stringify(value.raw, null, 2))}</pre></details></body></html>`;
 }
 export function exportMarkdown(value: ExportDocument): string {
   const service = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' });
   service.keep(['table']);
+  service.addRule('referenceCitation', { filter: node => node.nodeType === 1 && (node as HTMLElement).hasAttribute('data-reference-citation'), replacement: (_content, node) => (node as HTMLElement).outerHTML });
   service.addRule('math', { filter: node => node.nodeType === 1 && ['inline-math', 'block-math'].includes((node as HTMLElement).dataset.type || ''), replacement: (_content, node) => (node as HTMLElement).outerHTML });
   const data = JSON.stringify(value.raw, null, 2);
   const fence = '`'.repeat(Math.max(3, ...[...data.matchAll(/`+/g)].map(match => match[0].length + 1)));

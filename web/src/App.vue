@@ -11,6 +11,8 @@ import {
   DialogTitle,
 } from 'reka-ui';
 import WorkspaceSidebar from './components/WorkspaceSidebar.vue';
+import NotificationsButton from './components/NotificationsButton.vue';
+import ProjectSearch from './components/ProjectSearch.vue';
 import AuthView from './components/AuthView.vue';
 import StartupScreen from './components/StartupScreen.vue';
 import { ApiError, api, post } from './lib/api';
@@ -304,6 +306,7 @@ onUnmounted(() => {
           title="项目设置"
           >{{ active.name }}</RouterLink
         ><span v-else>{{ route.name === 'account' ? '账号设置' : siteManagement ? '站点管理' : '项目空间' }}</span>
+        <div class="workspace-utilities"><ProjectSearch v-if="active && !accountRoute" :project-id="active.id" /><NotificationsButton :key="account.id" /></div>
         <span v-if="siteManagement && account.is_admin" class="quiet-tag">站点管理员</span>
         <span v-else-if="active" class="quiet-tag">{{
           roleLabels[active.role]
@@ -377,4 +380,10 @@ onUnmounted(() => {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+</style>
+
+<style scoped>
+.workspace-utilities { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; }
+.workspace-header .quiet-tag { margin-left: var(--space-2); }
+@media (max-width: 700px) { .workspace-utilities { gap: var(--space-1); } }
 </style>

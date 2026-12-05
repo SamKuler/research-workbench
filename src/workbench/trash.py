@@ -75,7 +75,7 @@ def router(engine):
             if kind == 'task':
                 conn.execute(db.runs.update().where(db.runs.c.task_id == str(resource_id)).values(task_id=None))
             if kind == 'milestone':
-                conn.execute(db.tasks.update().where(db.tasks.c.milestone_id == str(resource_id)).values(milestone_id=None))
+                conn.execute(db.tasks.update().where(db.tasks.c.milestone_id == str(resource_id)).values(milestone_id=None, version=db.tasks.c.version + 1, updated_at=db.now()))
             if kind == 'document':
                 conn.execute(db.document_comments.delete().where(db.document_comments.c.document_id == str(resource_id)))
                 conn.execute(db.document_versions.delete().where(db.document_versions.c.document_id == str(resource_id)))

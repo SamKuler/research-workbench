@@ -33,6 +33,12 @@ def posted(client, path, body):
     return response.json()
 
 
+def current_task_version(client, task_id):
+    response = client.get(f"/api/tasks/{task_id}")
+    assert response.status_code == 200, response.text
+    return response.json()["version"]
+
+
 def project(client, name="Robustness"):
     return posted(client, "/api/projects", {"name": name})
 
@@ -302,7 +308,7 @@ def test_runner_can_only_write_owned_runs(collaboration):
     with TestClient(application) as runner:
         posted(runner, "/api/auth/accept-invite", acceptance(invite(admin, project_id, "runner"), "runner"))
         assert runner.post(f"/api/tasks/{queued['id']}/claim").is_success
-        assert runner.patch(f"/api/tasks/{queued['id']}", json={"title": "Renamed"}).status_code == 403
+        assert runner.patch(f"/api/tasks/{queued['id']}", json={"version": current_task_version(runner, queued['id']), "title": "Renamed"}).status_code == 403
         assert runner.get(f"/api/runs/{primary['id']}").is_success
         assert runner.post(f"/api/runs/{primary['id']}/heartbeat", json={}).status_code == 403
         assert runner.post(f"/api/runs/{primary['id']}/records", json={"records": RECORDS}).status_code == 403

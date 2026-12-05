@@ -1,58 +1,175 @@
 <script setup lang="ts">
 import { ref, watch, onUnmounted, computed, inject } from 'vue';
-import { useRouter } from 'vue-router';
-import { Activity, Code, ArrowLeft, RotateCcw, Copy } from 'lucide-vue-next';
-import { api, patch, date, money, statusNames } from '../lib/api';
+import { useRouter, useRoute } from 'vue-router';
+import { Activity, Code, ArrowLeft, RotateCcw, Copy, RefreshCw, Search } from 'lucide-vue-next';
+import { api, ApiError, patch, date, money, statusNames } from '../lib/api';
 import { projectRoleKey, canRun } from '../lib/access';
-import type { Run } from '../lib/types';
+import type { Run, Task } from '../lib/types';
 import RunComparison from '../components/RunComparison.vue';
 import RunResults from '../components/RunResults.vue';
 import PageLoading from '../components/PageLoading.vue';
-const props = defineProps<{ projectId: string; itemId?: string }>(),
-  router = useRouter(),
-  runs = ref<Run[]>([]),
-  error = ref(''),
-  loading = ref(true),
-  loaded = ref(false),
-  showCode = ref(false),
-  showRerun = ref(false),
-  copyStatus = ref('');
+import AppSelect from '../components/ui/AppSelect.vue';
+import { useListState } from '../lib/useListState';
+const props = defineProps<{ projectId: string; itemId?: string }>();
+const router = useRouter(), route = useRoute();
+const runs = ref<Run[]>([]), current = ref<Run>(), relatedRows = ref<Run[]>([]), parent = ref<Run>();
+const error = ref(''), loading = ref(true), refreshing = ref(false), loaded = ref(false), hasMore = ref(false);
+const showCode = ref(false), showRerun = ref(false), copyStatus = ref('');
 const role = inject(projectRoleKey);
 const canRecordRate = computed(() => canRun(role?.value));
 const editingRate = ref(false), rateValue = ref<number | string>(''), rateBusy = ref(false), rateError = ref(''), comparisonRefresh = ref(0);
-let request = 0, rateRequest = 0;
-watch(() => [props.projectId, props.itemId], () => {
-  rateRequest++;
-  editingRate.value = false;
-  rateBusy.value = false;
-  rateError.value = '';
+const tasks = ref<Task[]>([]), tasksError = ref('');
+const relatedError = ref(''), relatedLoading = ref(false), relatedMore = ref(false);
+const queryText = (key: string) => typeof route.query[key] === 'string' ? route.query[key] as string : '';
+const search = ref(queryText('search')), taskId = computed(() => queryText('task_id'));
+const statuses = ['', 'running', 'completed', 'failed', 'cancelled'];
+const status = computed(() => statuses.includes(queryText('status')) ? queryText('status') : '');
+const page = computed(() => { const value = Number(queryText('page')); return Number.isSafeInteger(value) && value > 0 ? value : 1; });
+const statusOptions = statuses.map(value => ({ value, label: value ? statusNames[value] || value : '全部状态' }));
+const taskOptions = computed(() => [
+  { value: '', label: '全部任务' },
+  ...tasks.value.map(task => ({ value: task.id, label: task.title })),
+  ...(taskId.value && !tasks.value.some(task => task.id === taskId.value) ? [{ value: taskId.value, label: taskId.value }] : []),
+]);
+const filtered = computed(() => Boolean(queryText('search') || status.value || taskId.value));
+const listQuery = computed(() => ({ ...route.query }));
+const listState = useListState('runs', () => props.projectId, () => loaded.value && !props.itemId);
+let request = 0, rateRequest = 0, relatedRequest = 0, tasksRequest = 0;
+let initializedListProject = '';
+const filterKeys = ['search', 'status', 'task_id', 'page'] as const;
+let controller: AbortController | undefined;
+const active = (run?: Run) => run?.status === 'running';
+const unavailable = (reason: unknown) => reason instanceof ApiError && [401, 403, 404].includes(reason.status);
+const related = computed(() => {
+  const items = new Map(relatedRows.value.map(run => [run.id, run]));
+  if (parent.value) items.set(parent.value.id, parent.value);
+  if (current.value) items.set(current.value.id, current.value);
+  return [...items.values()];
 });
-async function load() {
-  const seq = ++request;
-  if (!loaded.value) loading.value = true;
+async function loadTasks() {
+  const seq = ++tasksRequest;
   try {
-    const data = await api<Run[]>(`/runs?project_id=${props.projectId}`);
-    if (seq !== request) return;
-    runs.value = data;
-    loaded.value = true;
-    error.value = '';
-  } catch (e: any) {
-    if (seq === request) error.value = e.message;
-  } finally {
-    if (seq === request) loading.value = false;
+    const data = await api<Task[]>(`/tasks?project_id=${encodeURIComponent(props.projectId)}`);
+    if (seq === tasksRequest) { tasks.value = data; tasksError.value = ''; }
+  } catch (reason) {
+    if (seq === tasksRequest) {
+      tasksError.value = reason instanceof Error ? reason.message : '任务读取失败';
+      if (unavailable(reason)) tasks.value = [];
+    }
   }
 }
-watch(() => props.projectId, () => {
-  runs.value = [];
-  loaded.value = false;
+async function loadRelated(more = false) {
+  if (!current.value) return;
+  const seq = ++relatedRequest, id = current.value.id;
+  relatedLoading.value = true;
+  const offset = more ? relatedRows.value.length : 0;
+  try {
+    const data = await api<Run[]>(`/runs/${encodeURIComponent(id)}/related?limit=51&offset=${offset}`);
+    if (seq !== relatedRequest) return;
+    relatedRows.value = more ? [...relatedRows.value, ...data.slice(0, 50)] : data.slice(0, 50);
+    relatedMore.value = data.length > 50;
+    relatedError.value = '';
+  } catch (reason) {
+    if (seq === relatedRequest) {
+      relatedError.value = reason instanceof Error ? reason.message : '关联运行读取失败';
+      if (unavailable(reason)) { relatedRows.value = []; parent.value = undefined; relatedMore.value = false; }
+    }
+  } finally { if (seq === relatedRequest) relatedLoading.value = false; }
+}
+async function loadParent(run: Run) {
+  if (!run.parent_run_id) return;
+  const seq = request;
+  try {
+    const data = await api<Run>(`/runs/${encodeURIComponent(run.parent_run_id)}`);
+    if (seq === request && data.project_id === props.projectId) parent.value = data;
+  } catch { /* The lineage link remains available when the ancestor cannot be read. */ }
+}
+async function load() {
+  const seq = ++request;
+  controller?.abort();
+  controller = new AbortController();
+  if (!loaded.value) loading.value = true;
+  refreshing.value = true;
+  try {
+    if (props.itemId) {
+      const data = await api<Run>(`/runs/${encodeURIComponent(props.itemId)}`, { signal: controller.signal });
+      if (seq !== request) return;
+      if (data.project_id !== props.projectId) throw new ApiError(404, '此运行不属于当前项目。');
+      const previous = current.value;
+      current.value = data;
+      if (!previous) { void loadParent(data); void loadRelated(); }
+      if (previous && active(previous) && !active(data)) comparisonRefresh.value++;
+    } else {
+      const params = new URLSearchParams({ project_id: props.projectId, limit: '51', offset: String((page.value - 1) * 50) });
+      if (queryText('search').trim()) params.set('search', queryText('search').trim());
+      if (status.value) params.set('status', status.value);
+      if (taskId.value) params.set('task_id', taskId.value);
+      const data = await api<Run[]>(`/runs?${params}`, { signal: controller.signal });
+      if (seq !== request) return;
+      runs.value = data.slice(0, 50);
+      hasMore.value = data.length > 50;
+    }
+    loaded.value = true;
+    error.value = '';
+  } catch (reason) {
+    if (seq === request) {
+      error.value = reason instanceof Error ? reason.message : '运行读取失败';
+      if (unavailable(reason)) {
+        runs.value = []; current.value = undefined; relatedRows.value = []; parent.value = undefined;
+        loaded.value = false; hasMore.value = false; relatedRequest++; tasksRequest++; tasks.value = [];
+      }
+    }
+  } finally { if (seq === request) { loading.value = false; refreshing.value = false; } }
+}
+async function refresh() {
+  const projectId = props.projectId, itemId = props.itemId;
+  await load();
+  if (projectId !== props.projectId || itemId !== props.itemId) return;
+  if (current.value && !error.value) { comparisonRefresh.value++; void loadRelated(); }
+}
+function changeFilters(changes: Record<string, string | undefined>) {
+  listState.resetScroll();
+  const query = { ...route.query, page: undefined, ...changes };
+  void router.push({ path: `/projects/${props.projectId}/runs`, query });
+}
+function submitSearch() { changeFilters({ search: search.value.trim() || undefined }); }
+function changePage(value: number) { listState.resetScroll(); void router.push({ query: { ...route.query, page: value > 1 ? String(value) : undefined } }); }
+watch(() => props.projectId, () => { tasks.value = []; tasksError.value = ''; if (!props.itemId) void loadTasks(); }, { immediate: true });
+watch(() => [props.projectId, props.itemId, queryText('search'), status.value, taskId.value, page.value], () => {
+  if (!props.itemId && initializedListProject !== props.projectId) {
+    initializedListProject = props.projectId;
+    if (!filterKeys.some(key => Object.hasOwn(route.query, key))) {
+      const saved = listState.filters.value, query: Record<string, string> = {};
+      if (saved.search?.trim()) query.search = saved.search.trim();
+      if (saved.status && statuses.includes(saved.status)) query.status = saved.status;
+      if (saved.task_id) query.task_id = saved.task_id;
+      const savedPage = Number(saved.page);
+      if (Number.isSafeInteger(savedPage) && savedPage > 1) query.page = String(savedPage);
+      if (Object.keys(query).length) {
+        void router.replace({ query: { ...route.query, ...query } });
+        return;
+      }
+    }
+  }
+  request++; controller?.abort(); relatedRequest++; rateRequest++;
+  runs.value = []; current.value = undefined; relatedRows.value = []; parent.value = undefined;
+  loaded.value = false; loading.value = true; error.value = ''; hasMore.value = false;
+  if (!props.itemId) {
+    const filters = { search: queryText('search'), status: status.value, task_id: taskId.value, page: String(page.value) };
+    if (Object.entries(filters).some(([key, value]) => listState.filters.value[key] !== value)) listState.resetScroll();
+    listState.setFilters(filters);
+  }
+  relatedError.value = ''; relatedMore.value = false; relatedLoading.value = false;
+  editingRate.value = false; rateBusy.value = false; rateError.value = '';
+  showRerun.value = false; copyStatus.value = ''; search.value = queryText('search');
   void load();
 }, { immediate: true });
-watch(() => props.itemId, () => { showRerun.value = false; copyStatus.value = ''; });
+watch(() => props.itemId, (value, old) => { if (!value && old && !tasks.value.length && !tasksError.value) void loadTasks(); });
 const timer = setInterval(() => {
-  if (!document.hidden) void load();
+  if (document.hidden || refreshing.value || error.value) return;
+  if (props.itemId ? active(current.value) : (status.value === 'running' || runs.value.some(active))) void load();
 }, 4000);
-onUnmounted(() => { request++; rateRequest++; clearInterval(timer); });
-const current = computed(() => runs.value.find((r) => r.id === props.itemId));
+onUnmounted(() => { request++; rateRequest++; relatedRequest++; tasksRequest++; controller?.abort(); clearInterval(timer); });
 function editRate() {
   rateValue.value = current.value?.cny_usd_rate ?? '';
   rateError.value = '';
@@ -66,29 +183,12 @@ async function saveRate() {
   try {
     await patch(`/runs/${current.value.id}`, { cny_usd_rate: rateValue.value === '' ? null : Number(rateValue.value) });
     if (seq !== rateRequest) return;
-    await load();
+    await refresh();
     if (seq !== rateRequest) return;
     editingRate.value = false;
-    comparisonRefresh.value++;
   } catch (e: any) { if (seq === rateRequest) rateError.value = e.message; }
   finally { if (seq === rateRequest) rateBusy.value = false; }
 }
-const parent = computed(() => runs.value.find(run => run.id === current.value?.parent_run_id));
-function rootRunId(run: Run): string {
-  let ancestor = run;
-  while (ancestor.parent_run_id) {
-    const next = runs.value.find(item => item.id === ancestor.parent_run_id);
-    if (!next) return ancestor.parent_run_id;
-    ancestor = next;
-  }
-  return ancestor.id;
-}
-const related = computed(() => {
-  if (!current.value) return [];
-  const chain = rootRunId(current.value);
-  return runs.value.filter(run => run.id === current.value!.id ||
-    (current.value!.task_id && run.task_id === current.value!.task_id) || rootRunId(run) === chain);
-});
 const rerunSnippet = computed(() => {
   const run = current.value;
   if (!run) return '';
@@ -129,20 +229,21 @@ const snippet = computed(
         <button
           v-if="itemId"
           class="text-button back"
-          @click="router.push(`/projects/${projectId}/runs`)"
+          @click="router.push({ path: `/projects/${projectId}/runs`, query: listQuery })"
         >
           <ArrowLeft :size="16" />全部运行
         </button>
         <h1>{{ current?.name || '实验运行' }}</h1>
       </div>
       <div class="run-actions">
+        <button :disabled="refreshing" aria-label="刷新运行" @click="refresh"><RefreshCw :size="17" />{{ refreshing ? '读取中…' : '刷新' }}</button>
         <button v-if="current" :aria-expanded="showRerun" @click="showRerun = !showRerun"><RotateCcw :size="17" />准备重跑</button>
         <button @click="showCode = !showCode"><Code :size="17" />Python 接入</button>
       </div>
     </header>
     <p v-if="error" class="error" role="alert">
       {{ loaded ? '更新失败，当前显示上次读取的运行。' : '无法读取运行。' }}
-      {{ error }} <button @click="load">重试</button>
+      {{ error }} <button @click="refresh">重试</button>
     </p>
     <section v-if="showCode" class="integration-panel">
       <h2>连接实验脚本</h2>
@@ -160,6 +261,13 @@ const snippet = computed(
       <p class="help">在实验机器上执行，并设置超时、预算与上报逻辑。</p>
       <p v-if="copyStatus" role="status">{{ copyStatus }}</p>
     </section>
+    <form v-if="!itemId" class="run-filters" role="search" @submit.prevent="submitSearch">
+      <label class="run-search">搜索运行<div><input v-model="search" type="search" aria-label="搜索运行" placeholder="按运行名称搜索" /><button type="submit" aria-label="应用运行搜索"><Search :size="16" /></button></div></label>
+      <label>运行状态<AppSelect :model-value="status" :options="statusOptions" aria-label="运行状态" @update:model-value="changeFilters({ status: $event || undefined })" /></label>
+      <label>关联任务<AppSelect :model-value="taskId" :options="taskOptions" aria-label="关联任务" @update:model-value="changeFilters({ task_id: $event || undefined })" /></label>
+      <button v-if="filtered" type="button" @click="changeFilters({ search: undefined, status: undefined, task_id: undefined })">清除筛选</button>
+    </form>
+    <p v-if="!itemId && tasksError" class="error" role="alert">任务选项读取失败：{{ tasksError }} <button @click="loadTasks">重试任务选项</button></p>
     <PageLoading v-if="loading" label="正在读取运行…" />
     <p v-else-if="loaded && itemId && !current" class="error" role="alert">
       此运行不存在或当前账号无权访问。
@@ -169,7 +277,7 @@ const snippet = computed(
         合成样例运行，用于验证上报和结果引用流程。
       </div>
       <p v-if="current.parent_run_id" class="run-origin">基于运行
-        <RouterLink :to="`/projects/${projectId}/runs/${current.parent_run_id}`">{{ parent?.name || current.parent_run_id }}</RouterLink>
+        <RouterLink :to="{ path: `/projects/${projectId}/runs/${current.parent_run_id}`, query: listQuery }">{{ parent?.name || current.parent_run_id }}</RouterLink>
       </p>
       <p v-if="current.task_id" class="help">关联任务：<RouterLink :to="`/projects/${projectId}/tasks`">{{ current.task_id }}</RouterLink></p>
       <div class="run-detail">
@@ -237,15 +345,20 @@ const snippet = computed(
           <p class="help">运行 ID：{{ current.id }}</p>
         </section>
       </div>
-      <RunResults :run-id="current.id" :running="current.status === 'running'" /><RunComparison :key="current.id" :runs="related" :current-id="current.id" :refresh-key="comparisonRefresh" /></template>
+      <RunResults :key="current.id" :run-id="current.id" :running="active(current)" :refresh-key="comparisonRefresh" />
+      <p v-if="relatedError" class="error" role="alert">关联运行读取失败：{{ relatedError }} <button @click="loadRelated()">重试关联运行</button></p>
+      <RunComparison :key="current.id" :runs="related" :current-id="current.id" :refresh-key="comparisonRefresh" />
+      <PageLoading v-if="relatedLoading" label="正在读取关联运行…" compact />
+      <button v-else-if="relatedMore" @click="loadRelated(true)">加载更多关联运行</button>
+    </template>
     <template v-else-if="loaded && !itemId"
       ><div v-if="!runs.length" class="empty">
         <Activity :size="34" />
-        <h2>暂无实验运行</h2>
-        <p>通过 Python SDK 上报实验进度与结果。</p>
-        <button class="primary" @click="showCode = true">查看接入示例</button>
+        <h2>{{ filtered ? '没有匹配的运行' : page > 1 ? '本页暂无运行' : '暂无实验运行' }}</h2>
+        <p>{{ filtered ? '调整搜索或筛选条件后重试。' : page > 1 ? '可以返回上一页查看。' : '通过 Python SDK 上报实验进度与结果。' }}</p>
+        <button v-if="!filtered && page === 1" class="primary" @click="showCode = true">查看接入示例</button>
       </div>
-      <div v-else class="table-scroll">
+      <div v-else class="table-scroll run-table">
         <table>
           <thead>
             <tr>
@@ -261,7 +374,9 @@ const snippet = computed(
               <td>
                 <RouterLink
                   class="run-title"
-                  :to="`/projects/${projectId}/runs/${run.id}`"
+                  :title="run.name"
+                  :to="{ path: `/projects/${projectId}/runs/${run.id}`, query: listQuery }"
+                  @click="listState.captureScroll()"
                   >{{ run.name }}</RouterLink
                 ><small
                   >{{ run.stage || '—'
@@ -287,12 +402,32 @@ const snippet = computed(
             </tr>
           </tbody>
         </table>
-      </div></template
-    >
+      </div>
+      <nav v-if="runs.length || page > 1" class="run-pages" aria-label="运行分页">
+        <span>第 {{ page }} 页 · 本页 {{ runs.length }} 条</span>
+        <button :disabled="refreshing || page === 1" @click="changePage(page - 1)">上一页</button>
+        <button :disabled="refreshing || !hasMore" @click="changePage(page + 1)">下一页</button>
+      </nav>
+    </template>
   </section>
 </template>
 
 <style scoped>
+.page-heading > div:first-child { min-width: 0; }
+h1, .run-origin, .run-config .help { overflow-wrap: anywhere; }
+.run-filters { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-end; margin-bottom: var(--space-5); }
+.run-filters > label { display: grid; gap: var(--space-2); flex: 1 1 160px; min-width: 0; font-size: 12px; color: var(--muted); }
+.run-filters > .run-search { flex: 2 1 240px; }
+.run-search > div { display: flex; gap: var(--space-2); }
+.run-search input { min-width: 0; width: 100%; }
+.run-pages { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-4); font-size: 12px; }
+.run-table table { table-layout: fixed; min-width: 700px; }
+.run-table th:first-child { width: 36%; }
+.run-table .run-title, .run-table td:first-child small { white-space: normal; overflow-wrap: anywhere; }
+.run-table .run-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.run-table progress { max-width: 100%; }
+@media (max-width: 640px) { .page-heading { align-items: flex-start; flex-wrap: wrap; } .run-actions { width: 100%; } .run-filters > label { flex-basis: 140px; } .run-filters > .run-search { flex-basis: 100%; } }
+
 .run-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .rate-form { margin: 16px 0; }
 .rate-form input { max-width: 180px; }

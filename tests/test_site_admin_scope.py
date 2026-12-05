@@ -45,7 +45,7 @@ def test_site_admin_without_membership_cannot_enumerate_or_access_project_data(s
         assert admin.get('/api' + path).status_code == 404, path
     assert admin.patch(f'/api/projects/{pid}', json={'name': 'Unauthorized'}).status_code == 404
     assert admin.post('/api/tasks', json={'project_id': pid, 'title': 'Unauthorized'}).status_code == 404
-    assert admin.delete(f'/api/tasks/{task["id"]}').status_code == 404
+    assert admin.delete(f'/api/tasks/{task["id"]}', params={'version': task['version']}).status_code == 404
     assert admin.post(f'/api/projects/{pid}/tokens', json={'name': 'Unauthorized', 'permissions': ['read']}).status_code == 404
     assert admin.get('/api/admin/users').is_success
     assert owner.get('/api/admin/users').status_code == 403
@@ -64,7 +64,7 @@ def test_site_admin_joins_and_uses_actual_project_role(separated_projects):
     assert owner.patch(member, json={'role': 'editor'}).is_success
     assert admin.get('/api/projects/' + pid).json()['role'] == 'editor'
     task = posted(admin, '/api/tasks', {'project_id': pid, 'title': 'Allowed'})
-    assert admin.delete('/api/tasks/' + task['id']).status_code == 204
+    assert admin.delete('/api/tasks/' + task['id'], params={'version': task['version']}).status_code == 204
     assert admin.post(f'/api/projects/{pid}/invites', json={'role': 'viewer'}).status_code == 403
     assert admin.patch('/api/projects/' + pid, json={'name': 'Denied'}).status_code == 403
     assert owner.delete(member).status_code == 204

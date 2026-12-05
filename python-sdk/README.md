@@ -50,6 +50,23 @@ task = client.create_task(
 
 `client.update_milestone(milestone_id, version=milestone["version"], due_date=None)` 清除截止日期。可更新 `title`、`description`、`deliverable`、`start_date` 和 `due_date`；省略的字段保持原值。409 表示版本已变化，先调用 `get_milestone()` 核对最新计划，再决定如何更新。创建与更新均发送一次，网络结果不确定时先读取服务端状态。
 
+## 任务协作
+
+`create_task(..., assignee_user_id=member_id)` 指定负责人；负责人须为项目中有效的管理员、协作者或实验执行者。`GET /api/projects/{project_id}/assignable-members` 返回可选成员的 ID 和显示名。
+
+```python
+task = client.get_task(task_id)
+task = client.update_task(task_id, version=task["version"], title="完成验证实验")
+claimed = client.claim_task(task_id)  # queued → running
+released = client.release_task(task_id, version=claimed["version"])
+```
+
+任务响应包含 `assignee_user_id`、`assignee_name`、`claimed_by_user_id`、`claimed_by_token_id`、`claimed_by_member_user_id`、`claimant_name`、`claimed_at` 和 `version`。领取在事务内记录实际账号或 Token 身份及时间，原有 `claim_task(task_id)` 调用保持兼容。
+
+`update_task(..., version=...)`、`release_task(..., version=...)`、`transfer_task(task_id, assignee_user_id, version=...)` 和 `delete_task(..., version=...)` 使用最近读取的版本。任务编辑、领取和实验状态推进都会递增版本；重复保存相同字段保持版本。409 时保留待更新字段，重新读取并核对冲突后再提交。SDK 直接返回冲突，版本合并由调用方决定。
+
+项目管理员和协作者可释放或转交已领取任务；实验执行者及 Token 可操作自身领取的任务，Token 以具体凭证区分归属。转交将负责人改为接收成员，清除当前领取记录并回到 `queued`，由接收方领取。存在运行中实验时，先结束或取消实验再释放、转交、修改状态或负责人、移入回收站。普通 Token 只可启动自身已领取任务的实验；成员个人 Token 同时遵循负责人约束，项目级 Token 可执行跨成员分配并保留真实 Token 领取身份。
+
 ## 运行示例
 
 ```bash

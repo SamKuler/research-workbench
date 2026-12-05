@@ -21,6 +21,7 @@ from pydantic import ValidationError
 
 from . import db
 from .pins import pinned_at
+from .notifications import run_changed
 from .costs import run_total_usd
 from .access import Principal, authorize, authorize_run, scope
 from .artifacts import artifact_view
@@ -159,6 +160,22 @@ def result_view(conn, result, *, include_payload=True):
     visible = {key: value for key, value in result.items() if key != "chart"}
     if not include_payload:
         visible["payload"] = {}
+    elif "_metric_points_revision" in visible["payload"]:
+        points = db.metric_point_versions
+        watermark = visible["payload"]["_metric_points_revision"]
+        latest = select(points.c.step, func.max(points.c.revision).label("revision")).where(
+            points.c.result_id == visible["id"], points.c.revision <= watermark,
+        ).group_by(points.c.step).subquery()
+        query = select(points.c.step, points.c.value).join(latest, and_(
+            points.c.step == latest.c.step, points.c.revision == latest.c.revision,
+        )).where(points.c.result_id == visible["id"]).order_by(points.c.step)
+        name = visible["source_config"]["metric_name"]
+        visible["payload"] = {
+            "chart_type": "line", "x_label": "Step", "y_label": name,
+            "series": [{"name": name, "points": [
+                {"x": point["step"], "y": point["value"]} for point in db.fetch(conn, query)
+            ]}],
+        }
     elif visible["kind"] in ("image", "file"):
         artifact = db.get(conn, db.artifacts, visible["payload"]["artifact_id"])
         visible["payload"] = {**visible["payload"], "artifact": artifact_view(artifact)}
@@ -200,18 +217,35 @@ def store_result(conn, run, *, key, title, kind, payload, source_config,
     return row
 
 
-def publish_metrics(conn, run, names=None):
-    query = select(db.metric_history).where(db.metric_history.c.run_id == run["id"])
-    if names is not None:
-        query = query.where(db.metric_history.c.name.in_(names))
-    series = {}
-    for metric in db.fetch(conn, query.order_by(db.metric_history.c.name, db.metric_history.c.step)):
-        series.setdefault(metric["name"], []).append({"x": metric["step"], "y": metric["value"]})
-    for name, points in series.items():
-        store_result(conn, run, key=f"metric:{name}", title=name, kind="chart", payload={
-            "chart_type": "line", "x_label": "Step", "y_label": name,
-            "series": [{"name": name, "points": points}],
-        }, source_config={"run_status": run["status"], "metric_name": name})
+def publish_metrics(conn, run, names=None, *, changes=()):
+    if names is None:
+        names = conn.scalars(select(db.metric_history.c.name).where(
+            db.metric_history.c.run_id == run["id"],
+        ).distinct()).all()
+    changed_by_name = {}
+    for point in changes:
+        changed_by_name.setdefault(point["name"], []).append(point)
+    for name in sorted(names):
+        previous = conn.execute(select(db.results).where(
+            db.results.c.run_id == run["id"], db.results.c.key == f"metric:{name}",
+        ).order_by(db.results.c.revision.desc()).limit(1)).mappings().first()
+        next_revision = previous["revision"] + 1 if previous else 1
+        watermark = previous["payload"].get("_metric_points_revision") if previous else None
+        if watermark is None:
+            # A legacy snapshot remains immutable; seed the incremental history once.
+            points = db.fetch(conn, select(db.metric_history).where(
+                db.metric_history.c.run_id == run["id"], db.metric_history.c.name == name,
+            ).order_by(db.metric_history.c.step))
+        else:
+            points = changed_by_name.get(name, [])
+        row = store_result(conn, run, key=f"metric:{name}", title=name, kind="chart",
+                           payload={"_metric_points_revision": next_revision if points else watermark},
+                           source_config={"run_status": run["status"], "metric_name": name})
+        if points:
+            conn.execute(db.metric_point_versions.insert(), [
+                {"result_id": row["id"], "revision": row["revision"],
+                 "step": point["step"], "value": point["value"]} for point in points
+            ])
 
 
 def finalize_results(conn, run):
@@ -279,6 +313,8 @@ def router(engine, artifact_directory: Path | None = None):
         row = store_result(conn, run, key=request.key, title=request.title, kind=request.kind,
                            payload=request.payload, source_config=source,
                            expected_revision=request.expected_revision)
+        run = db.update(conn, db.runs, run["id"], {"heartbeat_at": db.now()})
+        run_changed(conn, run)
         return result_view(conn, row)
 
     @api.post("/runs/{run_id}/results")

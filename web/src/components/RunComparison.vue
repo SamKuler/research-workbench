@@ -21,7 +21,7 @@ watch(() => props.currentId, () => {
 watch(() => props.runs.map(run => run.id).join(','), () => {
   for (const [index, side] of sides.entries()) {
     if (!props.runs.some(run => run.id === side.runId)) {
-      side.runId = props.runs.find(run => run.id !== sides[1 - index]!.runId)?.id || '';
+      side.runId = index === 0 ? props.currentId : props.runs.find(run => run.id !== sides[0]!.runId)?.id || '';
     }
   }
 });
@@ -56,7 +56,11 @@ for (let index = 0; index < sides.length; index++) {
 }
 watch(() => props.refreshKey, () => sides.forEach((side, index) => { if (!side.revision) void load(index); }));
 const timer = setInterval(() => {
-  if (!document.hidden) sides.forEach((side, index) => { if (!side.revision) void load(index); });
+  if (!document.hidden) sides.forEach((side, index) => {
+    const run = props.runs.find(run => run.id === side.runId);
+    const status = String(side.result?.source_config.run_status || run?.status || '');
+    if (!side.revision && !side.loading && !side.error && run && status === 'running') void load(index);
+  });
 }, 5000);
 onUnmounted(() => { requests[0]!++; requests[1]!++; clearInterval(timer); });
 const metricKeys = computed(() => [...new Set(sides.flatMap(side => Object.keys(side.result?.metrics || {})).filter(key => !['cost_usd', 'cost_cny', 'total_cost_usd'].includes(key))), 'cost_usd', 'cost_cny', 'total_cost_usd']);

@@ -144,3 +144,30 @@ test('retains inline and block math and image alignment through document convers
   assert.equal(image.height, 120);
   assert.equal(image.left + image.width, 940);
 });
+
+
+test('retains citation identity and the original metadata snapshot through pagination', async () => {
+  const citation = { referenceId: '12345678-1234-1234-1234-123456789abc', snapshot: {
+    version: 2, title: '研究来源'.repeat(120), authors: 'Author', year: 2025, venue: 'Venue', doi: '', url: 'https://example.test/paper',
+  } };
+  const nodes = [{ type: 'paragraph', content: [{ type: 'text', text: 'Before ' }, { type: 'referenceCitation', attrs: citation }, { type: 'text', text: ' After' }] }];
+  const deck = await documentToSlides(source, [section(nodes)], sourceUrl, noResult);
+  const elements = bodyElements(deck);
+  assert.ok(elements.length > 1);
+  const cited = elements.filter(element => element.reference_citations);
+  assert.ok(cited.length > 1);
+  assert.ok(cited.every(element => JSON.stringify(element.reference_citations) === JSON.stringify([citation])));
+  assert.equal(elements.map(element => textContent(element.content)).join(''), `Before ${citation.snapshot.title}（Author，2025，Venue） After`);
+  assert.deepEqual(nodes[0].content[1].attrs, citation);
+});
+
+
+test('heading citations retain their identity on converted slide titles', async () => {
+  const citation = { referenceId: '12345678-1234-1234-1234-123456789abc', snapshot: {
+    version: 1, title: 'Heading source', authors: '', year: null, venue: '', doi: '', url: '',
+  } };
+  const sections = documentSections({ content: [{ type: 'heading', attrs: { level: 2 }, content: [{ type: 'referenceCitation', attrs: citation }] }] }, 'Document');
+  const deck = await documentToSlides(source, sections, sourceUrl, noResult);
+  assert.deepEqual(deck.slides[0].elements[0].reference_citations, [citation]);
+  assert.equal(textContent(deck.slides[0].elements[0].content), citation.snapshot.title);
+});

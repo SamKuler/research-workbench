@@ -3,12 +3,14 @@ name = "research-workbench"
 version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [
+    "bibtexparser>=1.4.3,<2",
     "fastapi>=0.165",
     "limits>=5",
     "matplotlib>=3.10",
     "pillow>=11",
     "pwdlib[argon2]>=0.2",
     "python-multipart>=0.0.20",
+    "rispy>=0.10,<1",
     "scikit-learn>=1.6",
     "scipy>=1.15",
     "sqlalchemy>=2",

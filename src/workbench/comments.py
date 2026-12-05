@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import Field, StrictBool, StringConstraints, model_validator
 from sqlalchemy import select
 
-from . import db
+from . import db, notifications
 from .access import Principal, authorize, effective_permissions
 from .documents import get_version
 from .schemas import Input
@@ -153,6 +153,7 @@ def router(engine):
                 author_name=actor.token["name"] if actor.token else actor.user["display_name"],
                 created_at=timestamp, updated_at=timestamp, version=1,
             )
+            notifications.comment_changed(conn, document, comment, actor)
             return public_comment(conn, actor, role, document, comment)
 
     @api.patch("/documents/{document_id}/comments/{comment_id}")
@@ -173,6 +174,8 @@ def router(engine):
                 changes["resolved_at"] = (comment["resolved_at"] or db.now()) if payload.resolved else None
             changes.update(version=comment["version"] + 1, updated_at=db.now())
             saved = db.update(conn, comments, comment_id, changes)
+            if payload.body is not None:
+                notifications.comment_changed(conn, document, saved, actor, previous_body=comment["body"])
             return public_comment(conn, actor, role, document, saved)
 
     @api.delete("/documents/{document_id}/comments/{comment_id}", status_code=204)

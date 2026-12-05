@@ -50,8 +50,14 @@ Windows 使用 `.venv\Scripts\python.exe`。源码仓库内开发时先运行 `p
 
 ### 执行已授权实验
 
+使用 `get_task(task_id)` 读取最新负责人、领取者及版本。`create_task(..., assignee_user_id=member_id)` 可指派项目中有效的管理员、协作者或执行者；`GET /api/projects/{project_id}/assignable-members` 返回可选成员。
+
+`update_task(task_id, version=task["version"], **fields)` 仅更新提供的字段。释放、转交和删除分别使用 `release_task(task_id, version=...)`、`transfer_task(task_id, assignee_user_id, version=...)`、`delete_task(task_id, version=...)`。409 时保留待更新字段，重新读取并核对并发变化后再决定提交内容。运行自动推进任务状态也会增加版本。
+
+释放或转交前先结束活动实验。转交将任务置回 `queued`，由接收成员重新领取。项目管理员和协作者可管理已领取任务，执行者及 Token 仅可管理自身领取记录；个人 Token 还遵循负责人约束。领取响应中的 `claimed_by_token_id` 标识具体凭证，`claimed_by_user_id` 标识账号，`claimed_at` 为领取时间。
+
 1. 读取目标任务，确认实验命令、计算环境、模型/数据配置、预算和完成条件。已有明确授权的内容直接沿用；关键执行信息缺失时先完成可做的准备。
-2. 已分配的任务处于 `queued` 时调用 `claim_task(task_id)`。409 表示该任务当前无法认领，重新读取状态和已有运行后协调分配。`todo` 是计划状态。认领只改变任务状态，实验命令由执行端启动。
+2. 已分配的任务处于 `queued` 时调用 `claim_task(task_id)`。409 表示该任务当前无法认领，重新读取状态和已有运行后协调分配。`todo` 是计划状态。认领原子更新状态并记录实际账号或 Token 与领取时间，实验命令由执行端启动。
 3. 使用 `client.run(project_id, name, total=..., config=..., task_id=...)` 创建运行，在启动输出中保留运行 ID。配置记录可复现参数、代码版本和数据来源，凭证由环境单独提供。
 4. 执行中上报记录、指标与累计费用。每 30–60 秒发送一次 `run.heartbeat()`；单次工作超过 120 秒时，由进程轮询或工作线程让心跳持续运行。SDK 的心跳为显式调用，`run` 上下文自身不创建后台心跳。
 5. 只有实际实验完成后才正常退出 `run` 上下文。异常退出会记录失败并重新抛出异常。捕获异常后继续执行时，显式处理最终状态，避免将失败包装为完成。

@@ -15,9 +15,13 @@ before(async () => {
   await Promise.race([new Promise((resolve, reject) => { server.stdout.on('data', data => { const match = String(data).match(/http:\/\/127\.0\.0\.1:\d+/); if (match) { base = match[0]; resolve(); } }); server.stderr.pipe(process.stderr); server.once('exit', code => reject(new Error(`Vite exited ${code}`))); }), new Promise((_, reject) => setTimeout(() => reject(new Error('Vite did not start')), 20000).unref())]);
   browser = await chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL, headless: true });
   page = await browser.newPage();
+  page.on('pageerror', error => console.error(error.message));
+  page.on('requestfailed', request => console.error(request.url(), request.failure()?.errorText));
   await page.route('**/__transfer_test.html', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><html><head></head><body><script type="module">
     import * as transfer from '/src/lib/documentTransfer.ts';
     import * as docxTransfer from '/src/lib/documentTransferDocx.ts';
+    import { mountCitation } from '/tests/fixtures/citationHarness.ts';
+    window.mountCitation = async content => { const harness = await mountCitation(content); window.citationEditor = harness.editor; return harness.unmount; };
     window.transfer = transfer; window.docxTransfer = docxTransfer;
     const canvas = document.createElement('canvas'); canvas.width = 8; canvas.height = 6;
     const context = canvas.getContext('2d'); context.fillStyle = '#406080'; context.fillRect(0, 0, 8, 6);
@@ -137,6 +141,76 @@ test('DOCX and browser PDF export contain resolved result snapshots and revision
     assert.deepEqual(dimensions, [[8, 6], [8, 6], [8, 6]]);
     const pdf = await printable.pdf({ format: 'A4', printBackground: true });
     assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
+    assert.ok(pdf.length > 3000);
+  } finally { await printable.close(); }
+});
+
+
+test('citation exports and Markdown import retain identity, snapshot and readable legacy citations', async () => {
+  const result = await page.evaluate(async () => {
+    const citation = { referenceId: '12345678-1234-1234-1234-123456789abc', snapshot: {
+      version: 3, title: '<Unsafe> & Original', authors: 'Author', year: 2025, venue: 'Venue', doi: '', url: 'javascript:alert(1)',
+    } };
+    const content = { type: 'doc', content: [{ type: 'paragraph', content: [
+      { type: 'referenceCitation', attrs: citation }, { type: 'text', text: ' Legacy citation' },
+    ] }] };
+    const exported = await window.transfer.prepareExport('Citations', content, location.origin, {});
+    const html = new DOMParser().parseFromString(exported.html, 'text/html');
+    const roundtrip = await window.transfer.previewImport(new File([window.transfer.exportMarkdown(exported)], 'citations.md'));
+    const invalid = await window.transfer.previewImport(new File(['<p><span data-reference-citation="{&quot;referenceId&quot;:&quot;fake&quot;}">Legacy</span></p>'], 'invalid.md'));
+    const docx = await window.docxTransfer.exportDocx(exported);
+    const docxPreview = await window.transfer.previewImport(new File([docx], 'citation.docx'));
+    window.citationExportHTML = window.transfer.standaloneHTML(exported);
+    return { citation, raw: exported.raw, text: html.body.textContent, unsafe: html.querySelectorAll('unsafe,[href^="javascript:"]').length,
+      roundtrip: roundtrip.content, invalid: invalid.content, docx: docxPreview.content };
+  });
+  assert.deepEqual(result.raw.citations, [result.citation]);
+  assert.equal(result.unsafe, 0);
+  assert.equal(result.text, '<Unsafe> & Original（Author，2025，Venue） Legacy citation');
+  const find = (node, type) => [ ...(node.type === type ? [node] : []), ...(node.content || []).flatMap(child => find(child, type)) ];
+  assert.deepEqual(find(result.roundtrip, 'referenceCitation').map(node => node.attrs), [result.citation]);
+  assert.equal(find(result.invalid, 'referenceCitation').length, 0);
+  assert.equal(find(result.invalid, 'text').map(node => node.text).join(''), 'Legacy');
+  const docxText = find(result.docx, 'text').map(node => node.text).join('');
+  assert.ok(docxText.includes(result.citation.referenceId));
+  assert.ok(docxText.includes(result.citation.snapshot.title));
+});
+
+
+test('citation node keeps its snapshot until explicit refresh and supports editor undo', async () => {
+  const citation = { referenceId: '12345678-1234-1234-1234-123456789abc', snapshot: {
+    version: 1, title: 'Original title', authors: 'Author', year: 2025, venue: '', doi: '', url: '',
+  } };
+  let requests = 0;
+  await page.route(`**/api/references/${citation.referenceId}`, route => {
+    requests++;
+    return route.fulfill({ json: { ...citation.snapshot, id: citation.referenceId, version: 2, title: 'Updated title' } });
+  });
+  await page.evaluate(async citation => { window.unmountCitation = await window.mountCitation({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'referenceCitation', attrs: citation }] }] }); }, citation);
+  await page.getByRole('button', { name: 'Original title（Author，2025）' }).click();
+  assert.equal(await page.getByRole('link', { name: '打开文献' }).getAttribute('href'), `/projects/project-one/references/${citation.referenceId}`);
+  assert.equal(requests, 0);
+  await page.getByRole('button', { name: '更新为最新元数据' }).click();
+  await page.getByRole('button', { name: 'Updated title（Author，2025）' }).waitFor();
+  assert.equal(requests, 1);
+  assert.equal(await page.evaluate(() => window.citationEditor.getJSON().content[0].content[0].attrs.snapshot.version), 2);
+  await page.evaluate(() => window.citationEditor.commands.undo());
+  assert.deepEqual(await page.evaluate(() => window.citationEditor.getJSON().content[0].content[0].attrs), citation);
+  await page.evaluate(() => window.citationEditor.setEditable(false));
+  assert.equal(await page.getByRole('button', { name: '更新为最新元数据' }).count(), 0);
+  await page.evaluate(() => window.unmountCitation());
+});
+
+
+test('print export keeps citation identity and version in visible provenance', async () => {
+  const printable = await browser.newPage();
+  try {
+    await printable.setContent(await page.evaluate(() => window.citationExportHTML));
+    await printable.emulateMedia({ media: 'print' });
+    assert.equal(await printable.locator('.citation-sources').isVisible(), true);
+    const identity = await printable.locator('.citation-sources small').textContent();
+    assert.equal(identity, '文献 12345678-1234-1234-1234-123456789abc · 元数据快照 v3');
+    const pdf = await printable.pdf({ format: 'A4' });
     assert.ok(pdf.length > 3000);
   } finally { await printable.close(); }
 });

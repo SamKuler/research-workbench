@@ -6,7 +6,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 from sqlalchemy import (
     JSON, Boolean, Column, Float, ForeignKey, ForeignKeyConstraint, Integer, MetaData, String, Table, Text,
-    URL, create_engine, event, inspect, literal, select,
+    URL, Index, UniqueConstraint, create_engine, event, inspect, literal, select,
 )
 
 metadata = MetaData()
@@ -91,6 +91,11 @@ tasks = table(
     text_field("description"), text_field("status"), text_field("priority"),
     text_field("due_at", nullable=True), Column("budget_usd", Float),
     text_field("created_at"), text_field("updated_at"),
+    Column("version", Integer, nullable=False, server_default="1"),
+    reference("assignee_user_id", "users", nullable=True),
+    reference("claimed_by_user_id", "users", nullable=True),
+    reference("claimed_by_token_id", "api_tokens", nullable=True),
+    text_field("claimed_at", nullable=True),
 )
 runs = table(
     "runs", identifier(), reference("project_id", "projects"),
@@ -128,6 +133,20 @@ results = table(
     Column("key", String, nullable=False, server_default="summary"),
     Column("payload", JSON, nullable=False, server_default="{}"),
 )
+metric_point_versions = table(
+    "metric_point_versions", Column("result_id", String, primary_key=True),
+    Column("revision", Integer, primary_key=True), Column("step", Integer, primary_key=True),
+    Column("value", Float, nullable=False),
+    ForeignKeyConstraint(["result_id", "revision"], ["results.id", "results.revision"]),
+)
+notifications = table(
+    "notifications", identifier(), reference("user_id", "users"), reference("project_id", "projects"),
+    text_field("kind"), text_field("target_kind"), text_field("target_id"), text_field("event_key"),
+    text_field("title"), text_field("body"), text_field("created_at"),
+    text_field("read_at", nullable=True), text_field("resolved_at", nullable=True),
+    UniqueConstraint("user_id", "event_key", name="uq_notifications_user_event"),
+    Index("ix_notifications_user_created", "user_id", "created_at", "id"),
+)
 documents = table(
     "documents", identifier(), text_field("deleted_at", nullable=True), reference("project_id", "projects"), text_field("title"),
     text_field("kind"), Column("content", JSON, nullable=False),
@@ -155,7 +174,9 @@ document_comments = table(
 references = table(
     "references", identifier(), text_field("deleted_at", nullable=True), reference("project_id", "projects"), text_field("title"),
     text_field("authors"), Column("year", Integer), text_field("venue"), text_field("url"),
-    text_field("doi"), text_field("notes"), text_field("reading_status"),
+    text_field("doi"), Column("doi_normalized", String, nullable=False, server_default="", index=True),
+    Column("bibliography", JSON, nullable=False, server_default="{}"),
+    text_field("notes"), text_field("reading_status"),
     Column("version", Integer, nullable=False), text_field("created_at"), text_field("updated_at"),
 )
 expenses = table(
@@ -197,6 +218,29 @@ def open_database(data_dir: Path):
         if "milestone_id" not in task_columns:
             conn.exec_driver_sql("ALTER TABLE tasks ADD COLUMN milestone_id TEXT REFERENCES milestones(id)")
         conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_tasks_milestone_id ON tasks (milestone_id)")
+        for name, definition in (
+            ("version", "INTEGER NOT NULL DEFAULT 1"),
+            ("assignee_user_id", "TEXT REFERENCES users(id)"),
+            ("claimed_by_user_id", "TEXT REFERENCES users(id)"),
+            ("claimed_by_token_id", "TEXT REFERENCES api_tokens(id)"),
+            ("claimed_at", "TEXT"),
+        ):
+            if name not in task_columns:
+                conn.exec_driver_sql(f'ALTER TABLE tasks ADD COLUMN "{name}" {definition}')
+        for name in ("assignee_user_id", "claimed_by_user_id", "claimed_by_token_id"):
+            conn.exec_driver_sql(f'CREATE INDEX IF NOT EXISTS ix_tasks_{name} ON tasks ("{name}")')
+        reference_columns = {column["name"] for column in inspect(conn).get_columns("references")}
+        for name, definition in (("doi_normalized", "TEXT NOT NULL DEFAULT ''"), ("bibliography", "JSON NOT NULL DEFAULT '{}'")):
+            if name not in reference_columns:
+                conn.exec_driver_sql(f'ALTER TABLE "references" ADD COLUMN "{name}" {definition}')
+        conn.exec_driver_sql('CREATE INDEX IF NOT EXISTS ix_references_doi_normalized ON "references" (doi_normalized)')
+        from .reference_formats import normalize_doi
+        for row in conn.execute(select(references.c.id, references.c.doi).where(
+            references.c.doi_normalized == "", references.c.doi != "",
+        )).mappings():
+            conn.execute(references.update().where(references.c.id == row["id"]).values(
+                doi_normalized=normalize_doi(row["doi"]),
+            ))
         user_columns = {column["name"] for column in inspect(conn).get_columns("users")}
         for name, definition in (
             ("version", "INTEGER NOT NULL DEFAULT 1"),
@@ -307,5 +351,7 @@ def create(conn, relation, **data):
 
 def update(conn, relation, row_id, changes):
     if changes:
+        if relation is tasks:
+            changes = {**changes, "version": tasks.c.version + 1}
         conn.execute(relation.update().where(relation.c.id == str(row_id)).values(**changes))
-    return get(conn, relation, row_id)
+    return get(conn, relation, row_id, include_deleted=bool(changes.get("deleted_at")))

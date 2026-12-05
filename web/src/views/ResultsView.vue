@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { useListState } from '../lib/useListState';
 import { useProjectPins } from '../lib/projectPins';
 import PinControl from '../components/PinControl.vue';
 import PinFeedback from '../components/PinFeedback.vue';
 import { ref, watch, onBeforeUnmount, inject, computed } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
 import { ChartNoAxesCombined, Plus, Search, Download, X, GitCompareArrows, RefreshCw, ArrowLeft, Ellipsis, Pencil, ChartColumn, RotateCw } from 'lucide-vue-next';
 import { DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription, DialogClose, DropdownMenuRoot, DropdownMenuTrigger, DropdownMenuPortal, DropdownMenuContent, DropdownMenuItem } from 'reka-ui';
 import { api, date, statusNames } from '../lib/api';
@@ -21,7 +22,13 @@ const results = ref<Result[]>([]), artifacts = ref<Artifact[]>([]), runs = ref<R
 const search = ref(''), appliedSearch = ref(''), kind = ref(''), runId = ref(''), page = ref(0), hasNext = ref(false), selected = ref<string[]>([]), comparing = ref(false), notice = ref('');
 const composer = ref<{ resultId?: string }>(), aggregate = ref<{ resultId: string; revision: number; outputResultId?: string }>(), detail = ref<{ resultId: string; revision?: number }>(), detailResult = ref<Result>();
 const pins = useProjectPins(() => props.projectId, { onChange: () => { if (page.value) updateListQuery({ page: undefined }); else void loadResults(); } });
-const pageSize = 20, detailReload = ref(0);
+const pageSize = 20, detailReload = ref(0), listReady = ref(false);
+const listState = useListState('results', () => props.projectId, () => listReady.value && !props.itemId);
+let initializedListProject = '';
+const filterKeys = ['search', 'kind', 'run', 'page'] as const;
+onBeforeRouteUpdate((to, from) => {
+  if (!from.params.itemId && to.params.itemId) listState.captureScroll();
+});
 const role = inject(projectRoleKey), canManage = computed(() => canRun(role?.value));
 const kinds = [{ value: '', label: '全部类型' }, { value: 'classification', label: '评估汇总' }, { value: 'metrics', label: '指标' }, { value: 'table', label: '数据表' }, { value: 'chart', label: '图表' }, { value: 'text', label: '文本' }, { value: 'image', label: '图片' }, { value: 'file', label: '文件' }];
 const runOptions = computed(() => [{ value: '', label: '全部运行' }, ...runs.value.map(run => ({ value: run.id, label: run.name }))]);
@@ -45,7 +52,7 @@ async function loadResults(quiet = false) {
   try {
     const [data] = await Promise.all([api<Result[]>(`/results?${params}`, { signal: listController.signal }), pins.refresh()]);
     if (request !== listGeneration) return;
-    results.value = data.slice(0, pageSize); hasNext.value = data.length > pageSize; loaded.value = true;
+    results.value = data.slice(0, pageSize); hasNext.value = data.length > pageSize; loaded.value = true; listReady.value = true;
   } catch (reason) { if (request === listGeneration && !(reason instanceof DOMException && reason.name === 'AbortError')) error.value = reason instanceof Error ? reason.message : '读取结果失败'; }
   finally { if (request === listGeneration) loading.value = false; }
 }
@@ -60,6 +67,7 @@ async function loadContext() {
   finally { if (request === contextGeneration) contextLoading.value = false; }
 }
 function updateListQuery(values: Record<string, string | undefined>) {
+  listState.resetScroll();
   void router.replace({ query: { ...route.query, ...values } });
 }
 function filter(value: string, field: 'kind' | 'run') { updateListQuery({ [field]: value || undefined, page: undefined }); }
@@ -73,7 +81,7 @@ function closeDetail() {
   if (window.history.state?.back === router.resolve(location).fullPath) router.back();
   else void router.push(location);
 }
-function clearFilters() { updateListQuery({ search: undefined, kind: undefined, run: undefined, page: undefined }); }
+function clearFilters() { listState.setFilters({ search: '', kind: '', run: '', page: '1' }); updateListQuery({ search: undefined, kind: undefined, run: undefined, page: undefined }); }
 function openRouteDetail() {
   detailError.value = ''; detailResult.value = undefined;
   if (!props.itemId) { detail.value = undefined; return; }
@@ -100,16 +108,36 @@ watch(search, value => {
   searchTimer = setTimeout(() => updateListQuery({ search: value || undefined, page: undefined }), 300);
 });
 watch(() => props.projectId, () => {
-  clearTimeout(searchTimer); search.value = ''; appliedSearch.value = ''; kind.value = ''; runId.value = ''; page.value = 0; results.value = []; runs.value = []; artifacts.value = []; loaded.value = false; selected.value = []; composer.value = undefined; aggregate.value = undefined; detail.value = undefined; detailResult.value = undefined; detailError.value = ''; comparing.value = false; notice.value = '';
+  clearTimeout(searchTimer); search.value = ''; appliedSearch.value = ''; kind.value = ''; runId.value = ''; page.value = 0; results.value = []; runs.value = []; artifacts.value = []; loaded.value = false; listReady.value = false; selected.value = []; composer.value = undefined; aggregate.value = undefined; detail.value = undefined; detailResult.value = undefined; detailError.value = ''; comparing.value = false; notice.value = '';
   void loadContext();
 }, { immediate: true });
-watch(() => [props.projectId, route.query.search, route.query.kind, route.query.run, route.query.page], () => {
+watch(() => [props.projectId, props.itemId, route.query.search, route.query.kind, route.query.run, route.query.page], () => {
   clearTimeout(searchTimer);
+  if (!props.itemId && initializedListProject !== props.projectId) {
+    initializedListProject = props.projectId;
+    if (!filterKeys.some(key => Object.hasOwn(route.query, key))) {
+      const saved = listState.filters.value, query: Record<string, string> = {};
+      if (saved.search) query.search = saved.search;
+      if (saved.kind && kinds.some(item => item.value === saved.kind)) query.kind = saved.kind;
+      if (saved.run) query.run = saved.run;
+      const savedPage = Number(saved.page);
+      if (Number.isSafeInteger(savedPage) && savedPage > 1) query.page = String(savedPage);
+      if (Object.keys(query).length) { void router.replace({ query: { ...route.query, ...query } }); return; }
+    }
+  }
   search.value = appliedSearch.value = typeof route.query.search === 'string' ? route.query.search : '';
-  kind.value = typeof route.query.kind === 'string' ? route.query.kind : '';
+  kind.value = typeof route.query.kind === 'string' && kinds.some(item => item.value === route.query.kind) ? route.query.kind : '';
   runId.value = typeof route.query.run === 'string' ? route.query.run : '';
   const routePage = typeof route.query.page === 'string' && /^[1-9]\d*$/.test(route.query.page) ? Number(route.query.page) : 1;
   page.value = Number.isSafeInteger(routePage) ? routePage - 1 : 0;
+  if (!props.itemId) {
+    const filters = { search: appliedSearch.value, kind: kind.value, run: runId.value, page: String(page.value + 1) };
+    if (Object.entries(filters).some(([key, value]) => key in listState.filters.value && listState.filters.value[key] !== value)) {
+      listReady.value = false;
+      listState.resetScroll();
+    }
+    listState.setFilters(filters);
+  }
 }, { immediate: true });
 watch(() => [props.projectId, props.itemId, route.query.revision], openRouteDetail, { immediate: true });
 watch(() => [props.projectId, appliedSearch.value, kind.value, runId.value, page.value], () => loadResults(), { immediate: true });
@@ -135,10 +163,11 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
     <header class="page-heading"><div><h1>结果与图表</h1></div><div class="heading-actions"><button aria-label="刷新结果" :disabled="loading" @click="pins.refresh(); loadResults(); loadContext()"><RefreshCw :size="16" /></button><button v-if="canManage" class="primary" :disabled="contextLoading || !runs.length" @click="composer = {}"><Plus :size="17" />添加结果</button></div></header>
     <p v-if="contextError" class="error" role="alert">运行与附件读取失败：{{ contextError }} <button @click="loadContext">重试</button></p>
     <div class="result-filters"><label class="search-field"><span>搜索结果</span><div><Search :size="16" aria-hidden="true" /><input v-model="search" type="search" placeholder="搜索标题或标识" /></div></label><label>类型<AppSelect :model-value="kind" :options="kinds" @update:model-value="filter($event, 'kind')" /></label><label>运行<AppSelect :model-value="runId" :options="runOptions" @update:model-value="filter($event, 'run')" /></label></div>
+    <button v-if="appliedSearch || kind || runId" class="text-button clear-result-filters" @click="clearFilters">清除筛选</button>
     <div v-if="selected.length" class="comparison-bar"><span>已选 {{ selected.length }} / 6 份结果</span><button :disabled="selected.length < 2" @click="comparing = true"><GitCompareArrows :size="16" />比较所选</button><button class="text-button" @click="selected = []">清空选择</button></div>
     <p v-if="error" class="error" role="alert">{{ loaded ? '更新失败，当前显示上次读取的结果。' : '' }}{{ error }} <button @click="pins.refresh(); loadResults(); loadContext()">重试</button></p>
     <PageLoading v-if="loading && !loaded" label="正在读取结果…" />
-    <div v-else-if="loaded && !results.length" class="empty"><ChartNoAxesCombined :size="36" /><h2>{{ appliedSearch || kind || runId ? '当前筛选下暂无结果' : '暂无实验结果' }}</h2><p v-if="!appliedSearch && !kind && !runId">通过 SDK 上报，或为已有运行添加结果。</p><button v-if="appliedSearch || kind || runId" @click="clearFilters">清除筛选</button><RouterLink v-else-if="!runs.length" class="button" :to="`/projects/${projectId}/runs`">查看实验接入</RouterLink><button v-else-if="canManage" class="primary" @click="composer = {}">添加结果</button></div>
+    <div v-else-if="loaded && !results.length" class="empty"><ChartNoAxesCombined :size="36" /><h2>{{ appliedSearch || kind || runId ? '当前筛选下暂无结果' : '暂无实验结果' }}</h2><p v-if="!appliedSearch && !kind && !runId">通过 SDK 上报，或为已有运行添加结果。</p><RouterLink v-if="!appliedSearch && !kind && !runId && !runs.length" class="button" :to="`/projects/${projectId}/runs`">查看实验接入</RouterLink><button v-else-if="!appliedSearch && !kind && !runId && canManage" class="primary" @click="composer = {}">添加结果</button></div>
     <div v-else-if="loaded" class="result-list" :aria-busy="loading">
       <div class="result-columns" aria-hidden="true"><span></span><span>结果</span><span>类型</span><span>来源运行</span><span>版本</span><span>更新时间</span><span></span></div>
       <article v-for="result in results" :key="result.id" class="result-row">
@@ -163,6 +192,7 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
   </section>
 </template>
 <style scoped>
+.clear-result-filters { margin-bottom: var(--space-3); }
 .heading-actions { display: flex; gap: var(--control-gap); }
 .result-filters { display: grid; grid-template-columns: minmax(180px, 1.5fr) minmax(130px, .7fr) minmax(160px, 1fr); gap: var(--space-3); margin-bottom: var(--space-5); }
 .result-filters label { min-width: 0; }

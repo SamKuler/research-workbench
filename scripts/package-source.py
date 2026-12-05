@@ -25,7 +25,7 @@ FILES = (
     "scripts/package-skill.py", "scripts/package-source.py",
 )
 TREES = (
-    "src", "tests", "web/src", "web/public", "slide-editor/doc",
+    "src", "tests", "web/src", "web/tests", "web/public", "slide-editor/doc",
     "slide-editor/public", "slide-editor/src", "slide-editor/patches", "slide-editor/tests", "python-sdk/src",
     "python-sdk/tests", "skills/research-workbench",
 )

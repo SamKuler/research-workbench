@@ -150,10 +150,11 @@ class MilestonePatch(MilestoneFields):
     version: Annotated[int, Field(strict=True, ge=1)]
 
 
-class TaskPatch(Input):
+class TaskFields(Input):
     nonnull = ("project_id", "title", "description", "status", "priority")
     project_id: UUID | None = None
     milestone_id: UUID | None = None
+    assignee_user_id: UUID | None = None
     title: Name | None = None
     description: Text | None = None
     status: TaskStatus | None = None
@@ -168,7 +169,19 @@ class TaskPatch(Input):
         return values
 
 
-class TaskCreate(TaskPatch):
+class TaskPatch(TaskFields):
+    version: Annotated[int, Field(strict=True, ge=1)]
+
+
+class TaskClaimPatch(Input):
+    version: Annotated[int, Field(strict=True, ge=1)]
+
+
+class TaskTransfer(TaskClaimPatch):
+    assignee_user_id: UUID
+
+
+class TaskCreate(TaskFields):
     project_id: UUID
     title: Name
     description: Text = ""

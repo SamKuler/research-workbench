@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle } from 'reka-ui';
+import { useRoute } from 'vue-router';
 import { X, RefreshCw } from 'lucide-vue-next';
 import { api, post, patch, ApiError, date } from '../lib/api';
 import { canEditProject, projectRoleKey } from '../lib/access';
@@ -34,7 +35,46 @@ const emit = defineEmits<{
   'navigate-anchor': [anchor: CommentAnchor, version: number];
   'clear-selection': [];
   close: [];
+  'open-request': [];
 }>();
+const route = useRoute();
+let revealedComment: string | undefined;
+const mentionMembers = ref<{ user_id: string; username: string; display_name: string }[]>([]);
+const mentionsError = ref('');
+async function loadMembers() {
+  const activeSession = session;
+  const projectId = route.params.projectId;
+  mentionMembers.value = [];
+  mentionsError.value = '';
+  if (!projectId) return;
+  try {
+    const result = await api<{ user_id: string; username: string; display_name: string }[]>(`/projects/${projectId}/members`);
+    if (activeSession === session) mentionMembers.value = result;
+  } catch { if (activeSession === session) mentionsError.value = '成员列表读取失败，可输入 @用户名 提及成员'; }
+}
+function insertMention(event: Event) {
+  const select = event.target as HTMLSelectElement;
+  const textarea = select.closest('form')?.querySelector('textarea');
+  if (!select.value || !textarea) return;
+  const start = textarea.selectionStart;
+  const end = textarea.selectionEnd;
+  const prefix = start && !/\s/.test(textarea.value[start - 1]!) ? ' ' : '';
+  const insertion = `${prefix}@${select.value} `;
+  if (textarea.value.length - (end - start) + insertion.length > 10000) { select.value = ''; return; }
+  textarea.setRangeText(insertion, start, end, 'end');
+  textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  textarea.focus();
+  select.value = '';
+}
+async function revealLinkedComment() {
+  const id = route.query.comment;
+  if (typeof id !== 'string' || id === revealedComment || !comments.value.some(comment => comment.id === id)) return;
+  revealedComment = id;
+  showResolved.value = true;
+  emit('open-request');
+  await nextTick();
+  document.getElementById(`comment-${id}`)?.scrollIntoView({ block: 'center' });
+}
 const role = inject(projectRoleKey, undefined);
 const writable = computed(() => !props.readonly && (!role || canEditProject(role.value)));
 const comments = ref<MaterialComment[]>([]);
@@ -83,6 +123,7 @@ async function load() {
     const result = await api<MaterialComment[]>(`/documents/${documentId}/comments?include_resolved=true`);
     if (request !== loadRequest) return;
     comments.value = result;
+    await revealLinkedComment();
   } catch (reason) {
     if (request === loadRequest) error.value = reason instanceof Error ? reason.message : '读取评论失败';
   } finally {
@@ -161,6 +202,7 @@ function close() {
   emit('close');
 }
 watch(() => props.documentId, () => {
+  revealedComment = undefined;
   session++;
   comments.value = [];
   busy.value = false;
@@ -172,11 +214,13 @@ watch(() => props.documentId, () => {
   deleteId.value = undefined;
   draftAnchor.value = undefined;
   void load();
+  void loadMembers();
 }, { immediate: true });
 watch(() => props.selection, selection => {
   draftAnchor.value = selection ? { ...selection } : undefined;
   draftVersion.value = props.version;
 }, { immediate: true, deep: true });
+watch(() => route.query.comment, () => { revealedComment = undefined; void revealLinkedComment(); });
 watch(() => props.version, () => { void load(); });
 watch(() => props.open, open => { if (open) void load(); });
 onBeforeUnmount(() => {
@@ -204,6 +248,7 @@ onBeforeUnmount(() => {
             <label><input v-model="showResolved" type="checkbox" />显示已解决<span v-if="resolvedCount">（{{ resolvedCount }}）</span></label>
             <span v-if="!writable" class="comment-meta">只读</span>
           </div>
+          <p v-if="mentionsError" class="comment-meta">{{ mentionsError }}</p>
           <p v-if="error" role="alert" class="comments-error">{{ error }}</p>
           <div class="comments-scroll">
             <p v-if="loading && !comments.length" role="status" class="comments-empty">正在读取评论…</p>
@@ -220,12 +265,13 @@ onBeforeUnmount(() => {
                 <span v-else-if="!thread.root.anchor">{{ kind === 'deck' ? '演示稿' : '文档' }} · v{{ thread.root.document_version }}</span>
                 <button v-if="writable && thread.root.can_resolve" type="button" :disabled="locked" @click="resolve(thread.root)">{{ thread.root.resolved_at ? '重新打开' : '解决' }}</button>
               </div>
-              <article v-for="comment in thread.entries" :key="comment.id" class="comment-entry" :class="{ reply: comment.parent_id }">
+              <article v-for="comment in thread.entries" :key="comment.id" :id="`comment-${comment.id}`" class="comment-entry" :class="{ reply: comment.parent_id }">
                 <header class="comment-byline"><strong>{{ comment.author_name }}</strong><time :datetime="comment.created_at">{{ date(comment.created_at) }}</time></header>
                 <p v-if="comment.deleted_at" class="comment-meta">评论已删除</p>
                 <p v-else class="comment-body">{{ comment.body }}</p>
                 <form v-if="edits[comment.id]" class="comment-form" @submit.prevent="saveEdit(comment)">
                   <label>编辑评论<textarea v-model="edits[comment.id]!.body" rows="3" maxlength="10000" :disabled="locked" :readonly="!writable" /></label>
+                  <label v-if="mentionMembers.length" class="mention-select">提及成员<select aria-label="选择要提及的成员" :disabled="locked" @change="insertMention"><option value="">@ 选择成员</option><option v-for="member in mentionMembers" :key="member.user_id" :value="member.username">{{ member.display_name }} (@{{ member.username }})</option></select></label>
                   <p v-if="edits[comment.id]!.version !== comment.version" class="comment-conflict">上方为最新内容，编辑框保留你的草稿。</p>
                   <p v-if="!comment.can_edit || !writable" class="comment-conflict">编辑权限已变更，草稿可复制保存。</p>
                   <div class="comment-actions">
@@ -250,6 +296,7 @@ onBeforeUnmount(() => {
               <template v-if="writable">
                 <form v-if="replyOpen[thread.root.id]" class="comment-form reply-form" @submit.prevent="submitReply(thread.root)">
                   <label>回复<textarea v-model="replies[thread.root.id]" rows="2" maxlength="10000" :disabled="locked" /></label>
+                  <label v-if="mentionMembers.length" class="mention-select">提及成员<select aria-label="选择要提及的成员" :disabled="locked" @change="insertMention"><option value="">@ 选择成员</option><option v-for="member in mentionMembers" :key="member.user_id" :value="member.username">{{ member.display_name }} (@{{ member.username }})</option></select></label>
                   <div class="comment-actions"><button class="primary" type="submit" :disabled="locked || !replies[thread.root.id]?.trim()">发送回复</button>
                     <button type="button" :disabled="busy" @click="replyOpen[thread.root.id] = false">收起</button></div>
                 </form>
@@ -263,6 +310,7 @@ onBeforeUnmount(() => {
               <button type="button" aria-label="移除评论引用" :disabled="busy" @click="clearAnchor"><X :size="14" /></button>
             </div>
             <label>添加评论<textarea v-model="draft" rows="3" maxlength="10000" :disabled="locked" /></label>
+            <label v-if="mentionMembers.length" class="mention-select">提及成员<select aria-label="选择要提及的成员" :disabled="locked" @change="insertMention"><option value="">@ 选择成员</option><option v-for="member in mentionMembers" :key="member.user_id" :value="member.username">{{ member.display_name }} (@{{ member.username }})</option></select></label>
             <div class="comment-actions"><button class="primary" type="submit" :disabled="locked || !draft.trim()">发送</button></div>
           </form>
         </aside>
@@ -301,6 +349,8 @@ onBeforeUnmount(() => {
 .comment-actions .delete-comment { color: var(--danger); }
 .reply-button { color: var(--accent); margin-top: 8px; }
 .comment-form { margin-top: 10px; }
+.mention-select { display: flex; flex-direction: row; align-items: center; gap: 8px; font-size: 12px; margin-top: 8px; }
+.mention-select select { flex: 1; min-width: 0; font-size: 12px; }
 .comment-form textarea { min-height: 68px; max-height: 220px; }
 .comment-conflict { font-size: 12px; color: var(--danger); margin: 8px 0; }
 .new-comment { margin: 0; padding: 12px 16px 16px; border-top: 1px solid var(--border); }

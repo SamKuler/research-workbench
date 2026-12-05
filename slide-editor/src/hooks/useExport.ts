@@ -537,6 +537,9 @@ export default () => {
         for (const paragraph of doc.body.querySelectorAll('p')) notes.push(paragraph.textContent || '')
       }
       for (const element of slide.elements || []) {
+        if (element.type === 'text') {
+          for (const citation of element.reference_citations || []) notes.push(`文献来源 ${JSON.stringify(citation)}`)
+        }
         if (element.type !== 'image' || !element.result_reference) continue
         const reference = element.result_reference
         const run = reference.run_id ? `，运行 ${reference.run_id}` : ''

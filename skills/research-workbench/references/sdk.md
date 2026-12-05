@@ -16,8 +16,10 @@ with Client.from_env() as client:
 项目专属包使用 `scripts/run_with_config.py` 启动此类脚本，自动注入配套配置。通用包中 `WORKBENCH_PROJECT_ID` 是接入程序自己的参数。`Client.from_env()` 只读取 `WORKBENCH_URL`、`WORKBENCH_TOKEN`。`Client` 可接收网站根地址或带 `/api` 的地址，公开方法有：
 
 - `projects()`、`tasks(project_id)`、`runs(project_id)`、`results(project_id)`。
-- `create_task(project_id, title, description='', status='todo', priority='p1', due_at=None, budget_usd=None)`；截止时间使用含时区的 ISO 8601。
-- `claim_task(task_id)`：只认领 `queued` 任务。SDK 无通用任务更新方法。
+- `create_task(project_id, title, description='', status='todo', priority='p1', due_at=None, budget_usd=None, milestone_id=None, assignee_user_id=None)`；截止时间使用含时区的 ISO 8601，负责人为可执行任务的有效项目成员。
+- `get_task(task_id)` 读取任务详情与版本；`update_task(task_id, version=..., **fields)` 更新指定字段，409 时保留草稿并核对最新版本。
+- `claim_task(task_id)`：认领 `queued` 任务，记录实际账号或 Token 与时间。`release_task(task_id, version=...)` 释放本人领取的任务；`transfer_task(task_id, assignee_user_id, version=...)` 转交负责人并等待对方领取。活动实验须先结束或取消。
+- `delete_task(task_id, version=...)` 将任务移入回收站。运行推进状态也会递增任务版本，后续写入使用最新读取的版本。
 - `get_result(result_id, revision=None)`：完整结果载荷。
 - `list_results(project_id=None, run_id=None, kind=None, search=None, limit=200, offset=0, include_payload=False)`：最新版本分页，默认省略载荷；过滤参数通过关键字传入。旧 `results(project_id)` 保持可用。
 - `revisions(result_id, limit=100, offset=0)`：版本元数据分页，分页参数通过关键字传入。

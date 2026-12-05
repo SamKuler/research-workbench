@@ -1,14 +1,17 @@
 from datetime import datetime, timedelta, timezone
 from json import dumps
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
-from sqlalchemy import select
+from fastapi import APIRouter, HTTPException, Query
+from sqlalchemy import select, tuple_
 from sqlalchemy.dialects.sqlite import insert
 
 from . import db
 from .access import Principal, authorize, authorize_run, scope
 from .results import finalize_results, publish, publish_metrics
+from .notifications import run_changed
+from .projects import authorize_task_run
 from .schemas import Heartbeat, MetricBatch, RecordBatch, RunCreate, RunPatch
 
 STALE_AFTER = timedelta(seconds=120)
@@ -59,13 +62,21 @@ def router(engine):
     runs, tasks, records, metrics = db.runs, db.tasks, db.records, db.metric_history
 
     @api.get("/runs")
-    def list_runs(actor: Principal, project_id: UUID | None = None, task_id: UUID | None = None):
-        query = select(runs).order_by(runs.c.created_at.desc())
+    def list_runs(actor: Principal, project_id: UUID | None = None, task_id: UUID | None = None,
+                  search: str | None = None,
+                  status: Literal["running", "completed", "failed", "cancelled"] | None = None,
+                  limit: Annotated[int | None, Query(ge=1, le=1000)] = None,
+                  offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0):
+        query = select(runs).order_by(runs.c.created_at.desc(), runs.c.id.desc())
+        if search:
+            query = query.where(runs.c.name.icontains(search, autoescape=True))
+        if status is not None:
+            query = query.where(runs.c.status == status)
         if task_id is not None:
             query = query.where(runs.c.task_id == str(task_id))
         with engine.connect() as conn:
             visible = scope(conn, actor, query, runs.c.project_id, project_id)
-            return [with_staleness(run) for run in db.fetch(conn, visible)]
+            return [with_staleness(run) for run in db.fetch(conn, visible.limit(limit).offset(offset))]
 
     @api.post("/runs")
     def create_run(payload: RunCreate, actor: Principal):
@@ -87,6 +98,7 @@ def router(engine):
                 if task["project_id"] != str(payload.project_id):
                     authorize(conn, actor, task["project_id"])
                     raise HTTPException(409, "Task and run must belong to the same project")
+                authorize_task_run(conn, actor, task)
                 db.update(conn, tasks, values["task_id"], {"status": "running", "updated_at": timestamp})
             run = db.create(
                 conn, runs, id=db.new_id(), status="running", completed=0, cost_usd=0,
@@ -94,6 +106,7 @@ def router(engine):
                 result_id=db.new_id(), **actor.run_owner_fields(), **values,
             )
             publish(conn, run)
+            run_changed(conn, run)
             return with_staleness(run)
 
     @api.get("/runs/{run_id}")
@@ -102,6 +115,31 @@ def router(engine):
             run = db.get(conn, runs, run_id)
             authorize_run(conn, actor, run)
             return with_staleness(run)
+
+    @api.get("/runs/{run_id}/related")
+    def related_runs(run_id: UUID, actor: Principal,
+                     limit: Annotated[int, Query(ge=1, le=1000)] = 100,
+                     offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0):
+        with engine.connect() as conn:
+            run = db.get(conn, runs, run_id)
+            authorize_run(conn, actor, run)
+            query = select(runs).where(runs.c.project_id == run["project_id"])
+            if run["task_id"]:
+                query = query.where(runs.c.task_id == run["task_id"])
+            else:
+                ancestors = select(runs.c.id, runs.c.parent_run_id).where(
+                    runs.c.id == run["id"],
+                ).cte("ancestors", recursive=True)
+                ancestors = ancestors.union_all(select(runs.c.id, runs.c.parent_run_id).join(
+                    ancestors, runs.c.id == ancestors.c.parent_run_id,
+                ))
+                root = select(ancestors.c.id).where(ancestors.c.parent_run_id.is_(None))
+                family = select(runs.c.id).where(runs.c.id.in_(root)).cte("family", recursive=True)
+                family = family.union_all(select(runs.c.id).join(family, runs.c.parent_run_id == family.c.id))
+                query = query.where(runs.c.id.in_(select(family.c.id)))
+            return [with_staleness(row) for row in db.fetch(conn, query.order_by(
+                runs.c.created_at.desc(), runs.c.id.desc(),
+            ).limit(limit).offset(offset))]
 
     def apply_run_update(run_id, payload, actor, *, allow_terminal_rate=False):
         with db.write_transaction(engine) as conn:
@@ -115,6 +153,7 @@ def router(engine):
                     return with_staleness(old)
                 run = db.update(conn, runs, run_id, changes)
                 publish(conn, run)
+                run_changed(conn, run)
                 return with_staleness(run)
             timestamp = db.now()
             changes["heartbeat_at"] = timestamp
@@ -131,14 +170,18 @@ def router(engine):
                 task_runs = select(runs.c.status).where(runs.c.task_id == run["task_id"])
                 running = conn.scalar(task_runs.where(runs.c.status == "running").limit(1))
                 latest = conn.scalar(task_runs.order_by(runs.c.created_at.desc(), runs.c.id.desc()).limit(1))
-                db.update(conn, tasks, run["task_id"], {
+                task_changes = {
                     "status": "running" if running else TASK_OUTCOME[latest], "updated_at": timestamp,
-                })
+                }
+                if not running:
+                    task_changes.update(claimed_by_user_id=None, claimed_by_token_id=None, claimed_at=None)
+                db.update(conn, tasks, run["task_id"], task_changes)
             if terminal:
                 publish_metrics(conn, run)
                 finalize_results(conn, run)
             if terminal or any(old[field] != run[field] for field in ("total", "cost_usd", "cost_cny", "cny_usd_rate", "cost_reported")):
                 publish(conn, run)
+            run_changed(conn, run)
             return with_staleness(run)
 
     @api.patch("/runs/{run_id}")
@@ -166,6 +209,7 @@ def router(engine):
             })
             if changes:
                 publish(conn, run)
+            run_changed(conn, run)
             return with_staleness(run)
 
     @api.get("/runs/{run_id}/records")
@@ -180,9 +224,17 @@ def router(engine):
     def write_metrics(run_id: UUID, batch: MetricBatch, actor: Principal):
         with db.write_transaction(engine) as conn:
             run = active_run(conn, run_id, actor)
-            rows = [{"run_id": run["id"], **metric.values()} for metric in batch.metrics]
-            upsert(conn, metrics, rows, ["run_id", "name", "step"])
-            publish_metrics(conn, run, {metric.name for metric in batch.metrics})
+            incoming = {(metric.name, metric.step): {"run_id": run["id"], **metric.values()}
+                        for metric in batch.metrics}
+            stored = {(row["name"], row["step"]): row["value"] for row in db.fetch(
+                conn, select(metrics).where(metrics.c.run_id == run["id"],
+                                           tuple_(metrics.c.name, metrics.c.step).in_(incoming)),
+            )} if incoming else {}
+            changes = [row for key, row in incoming.items() if stored.get(key) != row["value"]]
+            upsert(conn, metrics, changes, ["run_id", "name", "step"])
+            run = db.update(conn, runs, run_id, {"heartbeat_at": db.now()})
+            publish_metrics(conn, run, {metric.name for metric in batch.metrics}, changes=changes)
+            run_changed(conn, run)
             return {"ok": True}
 
     @api.get("/runs/{run_id}/metrics")

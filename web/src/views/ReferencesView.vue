@@ -2,6 +2,8 @@
 import { useProjectPins } from '../lib/projectPins';
 import PinControl from '../components/PinControl.vue';
 import PinFeedback from '../components/PinFeedback.vue';
+import ReferenceImport from '../components/ReferenceImport.vue';
+import { useListState } from '../lib/useListState';
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router';
 import { ArrowLeft, Copy, ExternalLink, Plus, RefreshCw, Save, Search, Trash2 } from 'lucide-vue-next';
@@ -18,6 +20,9 @@ const role = inject(projectRoleKey);
 const canEdit = computed(() => canEditProject(role?.value));
 const references = ref<Reference[]>([]);
 const current = ref<Reference>();
+const listElement = ref<HTMLElement>();
+const listReady = ref(false);
+const listState = useListState('references', () => props.projectId, () => listReady.value && (!props.itemId || !window.matchMedia('(max-width: 700px)').matches), () => window.matchMedia('(max-width: 700px)').matches ? document.scrollingElement as HTMLElement | null : listElement.value ?? null);
 const search = ref('');
 const status = ref<ReadingStatus | ''>('');
 const readingOptions = Object.entries(readingStatusLabels).map(([value, label]) => ({ value: value as ReadingStatus, label }));
@@ -25,6 +30,17 @@ const listLoading = ref(false);
 const loading = ref(false);
 const saving = ref(false);
 const deleting = ref(false);
+const importOpen = ref(false);
+const importBusy = ref(false);
+const batchBusy = ref(false);
+const selected = ref<string[]>([]);
+const batchStatus = ref<ReadingStatus>('read');
+const batchFeedback = ref<{ id: string; title: string; status: string; detail?: string }[]>([]);
+const exportFormat = ref<'bibtex' | 'ris'>('bibtex');
+const exporting = ref(false);
+const usages = ref<{ document_id: string; title: string; kind: string; archived: boolean; count: number; citation_versions: number[] }[]>([]);
+const usagesError = ref('');
+const usagesLoading = ref(false);
 const listError = ref('');
 const error = ref('');
 const message = ref('');
@@ -39,7 +55,7 @@ const baseline = ref(JSON.stringify(draft.value));
 const isNew = computed(() => props.itemId === 'new');
 const hasDetail = computed(() => Boolean(props.itemId));
 const dirty = computed(() => hasDetail.value && JSON.stringify(draft.value) !== baseline.value);
-const busy = computed(() => saving.value || deleting.value);
+const busy = computed(() => saving.value || deleting.value || importBusy.value || batchBusy.value);
 const filtered = computed(() => {
   const query = search.value.trim().toLocaleLowerCase();
   return references.value.filter((entry) =>
@@ -47,6 +63,66 @@ const filtered = computed(() => {
     (!query || [entry.title, entry.authors, entry.notes].some((text) => text.toLocaleLowerCase().includes(query))),
   ).sort((a, b) => pins.compare('reference', a, b));
 });
+const selectedEntries = computed(() => references.value.filter(entry => selected.value.includes(entry.id)));
+const allVisibleSelected = computed(() => filtered.value.length > 0 && filtered.value.every(entry => selected.value.includes(entry.id)));
+const exportUrl = computed(() => `/api/references/export?${new URLSearchParams({ project_id: props.projectId, format: exportFormat.value })}`);
+async function downloadReferences(selectedOnly: boolean) {
+  if (exporting.value) return;
+  const project = props.projectId;
+  exporting.value = true;
+  listError.value = '';
+  try {
+    const response = await fetch(`${exportUrl.value}${selectedOnly ? `&ids=${selected.value.join(',')}` : ''}`, { credentials: 'same-origin' });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(typeof body.detail === 'string' ? body.detail : '导出失败，请刷新后重试。');
+    }
+    const blob = await response.blob();
+    if (disposed || props.projectId !== project) return;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `references.${exportFormat.value === 'bibtex' ? 'bib' : 'ris'}`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (e: any) { if (!disposed && props.projectId === project) listError.value = e.message; }
+  finally { exporting.value = false; }
+}
+function toggleVisible() {
+  const visible = new Set(filtered.value.map(entry => entry.id));
+  selected.value = allVisibleSelected.value ? selected.value.filter(id => !visible.has(id)) : [...new Set([...selected.value, ...visible])];
+}
+async function runBatch(action: 'trash' | 'reading_status') {
+  if (!canEdit.value || busy.value || !selectedEntries.value.length || !canLeave()) return;
+  if (action === 'trash' && !window.confirm(`将选中的 ${selectedEntries.value.length} 条文献移入回收站？`)) return;
+  const entries = [...selectedEntries.value];
+  const project = props.projectId;
+  batchBusy.value = true;
+  listError.value = '';
+  batchFeedback.value = [];
+  try {
+    const response = await post<{ results: { id: string; status: string; detail?: string; reference?: Reference }[] }>('/references/batch', {
+      project_id: project, items: entries.map(entry => ({ id: entry.id, version: entry.version })), action, reading_status: action === 'reading_status' ? batchStatus.value : undefined,
+    });
+    if (disposed || props.projectId !== project) return;
+    batchFeedback.value = response.results.map(item => ({ ...item, title: entries.find(entry => entry.id === item.id)?.title ?? item.id }));
+    selected.value = response.results.filter(item => ['conflict', 'error'].includes(item.status)).map(item => item.id);
+    const changed = response.results.find(item => item.id === current.value?.id);
+    if (changed?.reference) accept(changed.reference);
+    if (changed?.status === 'trashed') { accept(); batchBusy.value = false; await navigate(); }
+    await loadList();
+  } catch (e: any) { if (!disposed && props.projectId === project) listError.value = e.message; }
+  finally { batchBusy.value = false; }
+}
+async function loadUsages(id: string, session: number) {
+  usagesLoading.value = true;
+  usagesError.value = '';
+  try {
+    const response = await api<typeof usages.value>(`/references/${id}/usages`);
+    if (session === detailSession && !disposed) usages.value = response;
+  } catch (e: any) { if (session === detailSession && !disposed) usagesError.value = e.message; }
+  finally { if (session === detailSession && !disposed) usagesLoading.value = false; }
+}
 const fields = computed<ReferenceFields>(() => ({
   ...draft.value,
   title: draft.value.title.trim(),
@@ -78,7 +154,7 @@ async function loadList() {
   listError.value = '';
   try {
     const entries = await api<Reference[]>(`/references?project_id=${encodeURIComponent(props.projectId)}`);
-    if (session === listSession && !disposed) references.value = entries;
+    if (session === listSession && !disposed) { references.value = entries; selected.value = selected.value.filter(id => entries.some(entry => entry.id === id)); listReady.value = true; }
   } catch (e: any) {
     if (session === listSession && !disposed) listError.value = e.message;
   } finally {
@@ -89,6 +165,9 @@ async function loadList() {
 async function loadDetail() {
   const session = ++detailSession;
   accept();
+  usages.value = [];
+  usagesError.value = '';
+  usagesLoading.value = false;
   error.value = '';
   message.value = '';
   conflict.value = false;
@@ -100,6 +179,7 @@ async function loadDetail() {
     if (session !== detailSession || disposed) return;
     if (entry.project_id !== props.projectId) throw new Error('这条文献属于其他项目，请从对应项目打开。');
     accept(entry);
+    void loadUsages(entry.id, session);
   } catch (e: any) {
     if (session === detailSession && !disposed) error.value = e.message;
   } finally {
@@ -109,21 +189,28 @@ async function loadDetail() {
 
 watch(() => props.projectId, () => {
   references.value = [];
-  search.value = '';
-  status.value = '';
+  listReady.value = false;
+  search.value = listState.filters.value.search ?? '';
+  const savedStatus = listState.filters.value.status;
+  status.value = savedStatus && savedStatus in readingStatusLabels ? savedStatus as ReadingStatus : '';
+  selected.value = [];
+  batchFeedback.value = [];
+  importOpen.value = false;
   void loadList();
 }, { immediate: true });
+watch([search, status], () => { listState.setFilters({ search: search.value, status: status.value }); if (listReady.value) listState.resetScroll(); });
 watch(() => [props.projectId, props.itemId], loadDetail, { immediate: true, flush: 'sync' });
 
 function canLeave() {
   if (busy.value) {
-    message.value = saving.value ? '正在保存，请稍候。' : '正在移入回收站，请稍候。';
+    message.value = '正在处理文献，请稍候。';
     return false;
   }
   return !dirty.value || window.confirm('当前文献有尚未保存的修改。确定离开并丢弃这些修改？');
 }
 
 function navigate(id?: string) {
+  listState.captureScroll();
   return router.push(`/projects/${props.projectId}/references${id ? `/${id}` : ''}`);
 }
 
@@ -178,7 +265,7 @@ async function remove() {
   deleting.value = true;
   error.value = '';
   try {
-    await api(`/references/${id}`, { method: 'DELETE' });
+    await api(`/references/${id}?version=${current.value.version}`, { method: 'DELETE' });
     if (session !== detailSession || disposed) return;
     references.value = references.value.filter((entry) => entry.id !== id);
     void loadList();
@@ -237,25 +324,34 @@ onBeforeRouteLeave(canLeave);
 </script>
 
 <template>
-  <section class="page references-page">
+  <section class="page references-page" :class="{ importing: importOpen }">
     <header class="page-heading reference-heading">
       <div><h1>文献库</h1><PinFeedback /></div>
-      <button v-if="canEdit" class="primary" :disabled="busy || isNew" @click="navigate('new')">
+      <div class="reference-heading-actions"><button v-if="canEdit" :disabled="busy" @click="importOpen = !importOpen">{{ importOpen ? '收起导入' : '导入文献' }}</button><button v-if="canEdit" class="primary" :disabled="busy || isNew" @click="navigate('new')">
         <Plus :size="16" />添加文献
-      </button>
+      </button></div>
     </header>
+    <ReferenceImport v-if="importOpen && canEdit" :key="projectId" :project-id="projectId" @busy="importBusy = $event" @imported="loadList" />
     <div class="reference-workspace" :class="{ 'has-detail': hasDetail }">
-      <section class="reference-list" aria-label="文献列表">
+      <section ref="listElement" class="reference-list" aria-label="文献列表">
         <div class="reference-filters">
           <label class="reference-search"><span class="sr-label">搜索标题、作者或笔记</span><Search :size="16" aria-hidden="true" /><input v-model="search" type="search" placeholder="搜索标题、作者或笔记" /></label>
           <label class="reference-status"><span class="sr-label">阅读状态</span><AppSelect v-model="status" aria-label="阅读状态" :options="[{ value: '', label: '全部状态' }, ...readingOptions]" /></label>
         </div>
+        <div class="reference-export"><AppSelect v-model="exportFormat" aria-label="导出格式" :options="[{value:'bibtex', label:'BibTeX'}, {value:'ris', label:'RIS'}]" /><button class="text-button" :disabled="exporting" @click="downloadReferences(false)">导出全部</button><button v-if="selected.length" class="text-button" :disabled="exporting" @click="downloadReferences(true)">导出选中 {{ selected.length }} 条</button></div>
+        <div v-if="references.length" class="batch-controls">
+          <label class="select-visible"><input type="checkbox" :checked="allVisibleSelected" :disabled="busy || !filtered.length" @change="toggleVisible" />选择筛选结果</label><span class="muted">已选 {{ selected.length }} 条</span>
+          <template v-if="selected.length && canEdit"><AppSelect v-model="batchStatus" aria-label="批量阅读状态" :disabled="busy" :options="readingOptions" /><button :disabled="busy" @click="runBatch('reading_status')">设置状态</button><button :disabled="busy" @click="runBatch('trash')">移入回收站</button></template>
+          <button v-if="selected.length" class="text-button" :disabled="busy" @click="selected = []">清空选择</button>
+        </div>
+        <div v-if="batchFeedback.length" class="batch-results" role="status"><p>{{ batchFeedback.filter(item => ['updated','trashed'].includes(item.status)).length }} 条操作成功，{{ batchFeedback.filter(item => ['conflict','error'].includes(item.status)).length }} 条需要处理。</p><ul><li v-for="item in batchFeedback.filter(item => ['conflict','error'].includes(item.status))" :key="item.id">{{ item.title }}：{{ item.detail }}</li></ul></div>
         <div class="list-caption"><span>{{ filtered.length }} 篇文献<span v-if="search || status"> · 共 {{ references.length }} 篇</span></span><button class="icon-button" aria-label="刷新文献列表" :disabled="listLoading || busy" @click="pins.refresh(); loadList()"><RefreshCw :size="15" /></button></div>
         <div v-if="listError" class="error" role="alert">{{ listError }} <button class="text-button" @click="pins.refresh(); loadList()">重试</button></div>
         <p v-if="listLoading && !references.length" class="reference-empty" role="status">正在加载文献…</p>
         <p v-else-if="!filtered.length && !listError" class="reference-empty">{{ search || status ? '没有匹配的文献，试试其他关键词或阅读状态。' : '暂无文献。' }}</p>
         <ul v-else class="reference-rows">
           <li v-for="entry in filtered" :key="entry.id">
+            <input v-model="selected" class="row-checkbox" type="checkbox" :value="entry.id" :aria-label="`选择 ${entry.title}`" :disabled="busy" />
             <PinControl kind="reference" :resource-id="entry.id" :title="entry.title" />
             <button class="reference-row" :class="{ selected: entry.id === itemId }" :aria-current="entry.id === itemId ? 'page' : undefined" :disabled="busy" @click="navigate(entry.id)">
               <strong>{{ entry.title }}</strong>
@@ -291,6 +387,11 @@ onBeforeRouteLeave(canLeave);
               <p v-if="draft.title.trim()" class="citation-text">{{ citation }}</p><p v-else class="muted">填写论文信息后生成引用文本。</p>
               <button :disabled="!draft.title.trim()" @click="copy(citation, '引用已复制')"><Copy :size="15" />复制引用</button>
             </section>
+            <section v-if="current" class="citation-section" aria-label="引用位置">
+              <h3>引用位置</h3><p v-if="usagesLoading" class="muted">正在加载引用位置…</p><p v-else-if="usagesError" class="error">{{ usagesError }} <button @click="loadUsages(current.id, detailSession)">重试</button></p>
+              <ul v-else-if="usages.length" class="usage-list"><li v-for="usage in usages" :key="usage.document_id"><RouterLink :to="`/projects/${projectId}/materials/${usage.kind}/${usage.document_id}`">{{ usage.title }}</RouterLink><span class="muted"> · {{ usage.count }} 处 · v{{ usage.citation_versions.join(' / v') }}{{ usage.archived ? ' · 已归档' : '' }}</span></li></ul>
+              <p v-else class="muted">当前项目尚无材料引用这条文献。</p>
+            </section>
           </template>
           <p v-if="message" class="reference-message" role="status">{{ message }}</p>
         </template>
@@ -301,6 +402,16 @@ onBeforeRouteLeave(canLeave);
 </template>
 
 <style scoped>
+.reference-heading-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.reference-export, .batch-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; font-size: 12px; }
+.reference-export :deep(.app-select-trigger), .batch-controls :deep(.app-select-trigger) { width: 100px; }
+.reference-export a { font-size: 12px; }
+.select-visible { display: inline-flex; flex-direction: row; align-items: center; gap: 5px; margin: 0; font-size: 12px; }
+.select-visible input, .row-checkbox { width: 15px; height: 15px; flex: 0 0 15px; }
+.row-checkbox { margin: 19px 6px 0 0; }
+.batch-controls button { font-size: 12px; padding: 5px 8px; }
+.batch-results { font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.usage-list { padding-left: 18px; font-size: 13px; line-height: 1.9; overflow-wrap: anywhere; }
 .reference-heading { margin-bottom: var(--space-6); }
 .reference-heading p { margin-bottom: 0; font-size: 13px; }
 .reference-workspace { display: grid; grid-template-columns: minmax(260px, 0.85fr) minmax(320px, 1.15fr); border-top: 1px solid var(--border); }
@@ -363,6 +474,7 @@ onBeforeRouteLeave(canLeave);
     grid-template-rows: auto minmax(0, 1fr);
     overflow: hidden;
   }
+  .references-page.importing { grid-template-rows: auto auto minmax(0, 1fr); }
   .reference-workspace { min-height: 0; overflow: hidden; }
   .reference-list, .reference-detail { min-height: 0; overflow-y: auto; }
   .reference-detail { scroll-padding-bottom: 76px; }

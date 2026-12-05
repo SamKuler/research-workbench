@@ -1,4 +1,5 @@
 import type { Document } from './types';
+import { parseCitation, citationLabel, citationSource, type CitationSnapshot } from './citations.ts';
 
 export interface DocumentNode {
   type: string;
@@ -12,6 +13,7 @@ export interface DocumentSection {
   title: string;
   level: number;
   nodes: DocumentNode[];
+  citations?: CitationSnapshot[];
 }
 export interface ImageSnapshot {
   src: string;
@@ -27,14 +29,14 @@ export interface ResultSnapshot extends ImageSnapshot {
     run_id: string;
   };
 }
-interface TextRun { text: string; href?: string }
+interface TextRun { text: string; href?: string; citation?: CitationSnapshot }
 type Block = { type: 'text'; runs: TextRun[] } | { type: 'result'; id: string; revision: number | null } | { type: 'image'; src: string; label: string; alignment?: string; width?: number };
 
 export function documentSections(content: Record<string, any>, title: string): DocumentSection[] {
   const sections: DocumentSection[] = [];
   for (const node of (content.content ?? []) as DocumentNode[]) {
     if (node.type === 'heading') {
-      sections.push({ id: sections.length, title: plainText(node) || '未命名章节', level: node.attrs?.level ?? 1, nodes: [] });
+      sections.push({ id: sections.length, title: plainText(node) || '未命名章节', level: node.attrs?.level ?? 1, nodes: [], citations: inlineRuns(node).flatMap(run => run.citation ? [run.citation] : []) });
     } else {
       if (!sections.length) sections.push({ id: 0, title, level: 0, nodes: [] });
       sections[sections.length - 1].nodes.push(node);
@@ -44,6 +46,7 @@ export function documentSections(content: Record<string, any>, title: string): D
 }
 
 function plainText(node: DocumentNode): string {
+  if (node.type === 'referenceCitation') { const citation = parseCitation(node.attrs); return citation ? citationLabel(citation) : ''; }
   if (node.type === 'hardBreak') return '\n';
   if (node.type === 'inlineMath' || node.type === 'blockMath') return String(node.attrs?.latex ?? '');
   return node.text ?? (node.content ?? []).map(plainText).join('');
@@ -53,6 +56,10 @@ function safeLink(value: unknown): string | undefined {
   return /^(https?:\/\/|mailto:|\/(?!\/)|#)/i.test(value.trim()) ? value.trim() : undefined;
 }
 function inlineRuns(node: DocumentNode): TextRun[] {
+  if (node.type === 'referenceCitation') {
+    const citation = parseCitation(node.attrs);
+    return citation ? [{ text: citationLabel(citation), href: citationSource(citation), citation }] : [];
+  }
   if (node.type === 'hardBreak') return [{ text: '\n' }];
   if (node.type === 'inlineMath' || node.type === 'blockMath') return [{ text: String(node.attrs?.latex ?? '') }];
   if (node.text !== undefined) {
@@ -90,8 +97,8 @@ function wrapRuns(runs: TextRun[], width = 32): TextRun[][] {
       const size = /[\x00-\x7f]/.test(char) ? (char === '\t' ? 2 : 0.65) : 1;
       if (used + size > width) flush();
       const last = line[line.length - 1];
-      if (last && last.href === run.href) last.text += char;
-      else line.push({ text: char, href: run.href });
+      if (last && last.href === run.href && last.citation === run.citation) last.text += char;
+      else line.push({ text: char, href: run.href, citation: run.citation });
       used += size;
     }
   }
@@ -103,6 +110,10 @@ function htmlLines(lines: TextRun[][], size: number): string {
     const text = escapeHtml(run.text);
     return run.href ? `<a href="${escapeHtml(run.href)}" target="_blank" rel="noopener noreferrer">${text}</a>` : text;
   }).join('') || '<br>'}</p>`).join('');
+}
+function citationTextElement(lines: TextRun[][]) {
+  const citations = [...new Map(lines.flat().filter(run => run.citation).map(run => [JSON.stringify(run.citation), run.citation!])).values()];
+  return { ...textElement(htmlLines(lines, 26), 130, 370, 'content'), ...(citations.length ? { reference_citations: citations } : {}) };
 }
 function textElement(content: string, top: number, height: number, textType: 'title' | 'content' | 'footer') {
   return {
@@ -156,14 +167,15 @@ export async function documentToSlides(
     const addSlide = (elements: Array<Record<string, unknown>>) => {
       page++;
       slides.push({ id: crypto.randomUUID(), elements: [
-        textElement(htmlLines(wrapRuns([{ text: title }], 35), 30), 32, 84, 'title'),
+        { ...textElement(htmlLines(wrapRuns([{ text: title }], 35), 30), 32, 84, 'title'),
+          ...(section.citations?.length ? { reference_citations: section.citations } : {}) },
         ...elements,
         { ...source, id: crypto.randomUUID(), content: htmlLines([[{ text: `来源：${sourceLabel} · ${page}`, href: safeLink(sourceUrl) }]], 14) },
       ] });
     };
     let lines: TextRun[][] = [];
     const flush = () => {
-      while (lines.length) addSlide([textElement(htmlLines(lines.splice(0, 11), 26), 130, 370, 'content')]);
+      while (lines.length) addSlide([citationTextElement(lines.splice(0, 11))]);
     };
     const addImage = (image: ImageSnapshot, extra: Record<string, unknown>, alignment = 'center', requestedWidth?: number) => {
       const availableWidth = requestedWidth && requestedWidth > 0 ? Math.min(880, requestedWidth) : 880;
@@ -190,7 +202,7 @@ export async function documentToSlides(
       }
       if (block.type === 'text') {
         lines.push(...wrapRuns(block.runs));
-        while (lines.length >= 11) addSlide([textElement(htmlLines(lines.splice(0, 11), 26), 130, 370, 'content')]);
+        while (lines.length >= 11) addSlide([citationTextElement(lines.splice(0, 11))]);
       } else {
         flush();
         if (!block.id) throw new Error('结果引用缺少标识，请先检查来源文档。');

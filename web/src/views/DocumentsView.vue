@@ -19,6 +19,7 @@ import DocumentTools from "../components/DocumentTools.vue";
 import DocumentTransfer from "../components/DocumentTransfer.vue";
 import MaterialComments, { type CommentAnchor } from "../components/MaterialComments.vue";
 import { createDocumentExtensions } from "../extensions/documentExtensions";
+import { bibliographyNodes, documentCitations } from "../lib/citations";
 import { findDocumentText } from "../lib/documentSearch";
 import AppSelect from "../components/ui/AppSelect.vue";
 import EditorPopover, {
@@ -606,33 +607,18 @@ function insertResult(choice: ResultChoice) {
 function insertReference(citation: CitationSnapshot) {
   const destination = prepareInsertion();
   if (!destination) return;
-  destination
-    .chain()
-    .insertContent([
-      {
-        type: "text",
-        text: citation.title,
-        marks: citation.url
-          ? [
-              {
-                type: "link",
-                attrs: {
-                  href: citation.url,
-                  target: "_blank",
-                  rel: "noopener noreferrer",
-                },
-              },
-            ]
-          : [],
-      },
-      {
-        type: "text",
-        text: citation.metadata ? `（${citation.metadata}）` : " ",
-      },
-    ])
-    .unsetLink()
-    .run();
+  destination.chain().insertContent([
+    { type: "referenceCitation", attrs: citation },
+    { type: "text", text: " " },
+  ]).unsetLink().run();
   finishInsertion(destination);
+}
+function insertBibliography() {
+  const destination = editor.value;
+  if (!destination || !canEdit.value || restoring.value) return;
+  const nodes = bibliographyNodes(destination.getJSON());
+  if (!nodes.length) return;
+  destination.chain().focus().insertContentAt(destination.state.doc.content.size, nodes).run();
 }
 async function upload(event: Event) {
   const input = event.target as HTMLInputElement,
@@ -828,6 +814,7 @@ onBeforeRouteLeave(canLeave);
           </div>
           <DocumentTools v-if="editor" ref="documentTools" :editor="editor" :editable="canEdit && !restoring"
             @insert-result="openPicker('result')" @insert-reference="openPicker('reference')" @upload-image="uploadInput?.click()" />
+          <button v-if="canEdit && editor" type="button" :disabled="restoring || !documentCitations(draftContent).length" @click="insertBibliography">生成参考文献</button>
           <input ref="uploadInput" type="file" accept="image/png,image/jpeg" class="visually-hidden" aria-label="上传文档图片" @change="upload" />
           <EditorPopover
             :open="Boolean(activePicker)"
@@ -856,7 +843,7 @@ onBeforeRouteLeave(canLeave);
         </div>
       </div>
     </div>
-    <MaterialComments v-if="current && current.id === itemId" :key="current.id" ref="commentsPanel" :open="commentsOpen"
+    <MaterialComments v-if="current && current.id === itemId" :key="current.id" ref="commentsPanel" :open="commentsOpen" @open-request="commentsOpen = true"
       :document-id="current.id" :version="current.version" kind="doc" :readonly="!canEdit" :selection="commentSelection"
       @close="commentsOpen = false" @clear-selection="commentSelection = undefined" @navigate-anchor="navigateComment" />
     <HistoryPanel v-if="current && current.id === itemId" v-model:open="historyOpen"

@@ -165,6 +165,11 @@ interface PPTBaseElement {
 
 
 export type TextType = 'title' | 'subtitle' | 'content' | 'item' | 'itemTitle' | 'notes' | 'header' | 'footer' | 'partNumber' | 'itemNumber'
+export interface ReferenceCitation {
+  referenceId: string
+  snapshot: { version: number; title: string; authors: string; year: number | null; venue: string; doi: string; url: string }
+}
+
 export type TextInset = [number, number, number, number]
 
 /**
@@ -203,6 +208,7 @@ export type TextInset = [number, number, number, number]
  * vAlign?: 文本框内垂直对齐方向，仅fixedHeight为真时有效，默认top
  */
 export interface PPTTextElement extends PPTBaseElement {
+  reference_citations?: ReferenceCitation[]
   type: 'text'
   content: string
   defaultFontName: string
