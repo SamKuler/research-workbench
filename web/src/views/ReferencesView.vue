@@ -324,7 +324,7 @@ onBeforeRouteLeave(canLeave);
 </script>
 
 <template>
-  <section class="page references-page" :class="{ importing: importOpen }">
+  <section class="page references-page" :class="{ importing: importOpen, 'has-detail': hasDetail }">
     <header class="page-heading reference-heading">
       <div><h1>文献库</h1><PinFeedback /></div>
       <div class="reference-heading-actions"><button v-if="canEdit" :disabled="busy" @click="importOpen = !importOpen">{{ importOpen ? '收起导入' : '导入文献' }}</button><button v-if="canEdit" class="primary" :disabled="busy || isNew" @click="navigate('new')">
@@ -350,7 +350,7 @@ onBeforeRouteLeave(canLeave);
         <p v-if="listLoading && !references.length" class="reference-empty" role="status">正在加载文献…</p>
         <p v-else-if="!filtered.length && !listError" class="reference-empty">{{ search || status ? '没有匹配的文献，试试其他关键词或阅读状态。' : '暂无文献。' }}</p>
         <ul v-else class="reference-rows">
-          <li v-for="entry in filtered" :key="entry.id">
+          <li v-for="entry in filtered" :key="entry.id" :class="{ 'is-selected': entry.id === itemId }">
             <input v-model="selected" class="row-checkbox" type="checkbox" :value="entry.id" :aria-label="`选择 ${entry.title}`" :disabled="busy" />
             <PinControl kind="reference" :resource-id="entry.id" :title="entry.title" />
             <button class="reference-row" :class="{ selected: entry.id === itemId }" :aria-current="entry.id === itemId ? 'page' : undefined" :disabled="busy" @click="navigate(entry.id)">
@@ -363,7 +363,7 @@ onBeforeRouteLeave(canLeave);
       </section>
       <section class="reference-detail" aria-label="文献详情">
         <template v-if="hasDetail">
-          <div class="detail-toolbar"><PinControl v-if="current" kind="reference" :resource-id="current.id" :title="current.title" /><button class="text-button" :disabled="busy" @click="navigate()"><ArrowLeft :size="16" />返回列表</button><span v-if="current" class="muted">更新于 {{ date(current.updated_at) }}</span></div>
+          <div class="detail-toolbar"><button class="text-button" :disabled="busy" @click="navigate()"><ArrowLeft :size="16" />返回列表</button><span v-if="current" class="muted">更新于 {{ date(current.updated_at) }}</span><PinControl v-if="current" kind="reference" :resource-id="current.id" :title="current.title" /></div>
           <p v-if="loading" class="reference-empty" role="status">正在加载文献详情…</p>
           <div v-if="error" class="error" role="alert">{{ error }}<div v-if="conflict" class="conflict-actions"><button @click="copyDraft"><Copy :size="15" />复制草稿</button><button @click="reloadDetail"><RefreshCw :size="15" />重新载入</button></div><button v-else-if="!current && !isNew && !loading" class="text-button" @click="reloadDetail">重试</button></div>
           <template v-if="!loading && (current || isNew)">
@@ -408,7 +408,7 @@ onBeforeRouteLeave(canLeave);
 .reference-export a { font-size: 12px; }
 .select-visible { display: inline-flex; flex-direction: row; align-items: center; gap: 5px; margin: 0; font-size: 12px; }
 .select-visible input, .row-checkbox { width: 15px; height: 15px; flex: 0 0 15px; }
-.row-checkbox { margin: 19px 6px 0 0; }
+.row-checkbox { margin: 18px 2px 0 0; }
 .batch-controls button { font-size: 12px; padding: 5px 8px; }
 .batch-results { font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
 .usage-list { padding-left: 18px; font-size: 13px; line-height: 1.9; overflow-wrap: anywhere; }
@@ -418,17 +418,19 @@ onBeforeRouteLeave(canLeave);
 .reference-list { min-width: 0; padding: var(--space-6) var(--space-6) var(--space-6) 0; }
 .reference-filters { display: flex; gap: 8px; }
 .reference-search { position: relative; flex: 1; min-width: 0; }
-.reference-search svg { position: absolute; top: 12px; left: 10px; color: var(--muted); }
+.reference-search svg { position: absolute; top: 50%; left: 10px; transform: translateY(-50%); pointer-events: none; color: var(--muted); }
 .reference-search input { padding-left: 33px; min-width: 0; font-size: 13px; }
 .reference-status { width: 112px; flex-shrink: 0; }
 .sr-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .list-caption { display: flex; justify-content: space-between; align-items: center; margin: var(--space-3) 0 var(--space-1); color: var(--muted); font-size: 12px; }
 .reference-rows { list-style: none; padding: 0; margin: 0; }
-.reference-rows li { display: flex; align-items: flex-start; border-bottom: 1px solid var(--border); }
-.reference-rows li > :deep(.pin-control), .reference-rows li > :deep(.pin-indicator) { margin-top: var(--space-3); }
-.reference-row { min-width: 0; flex: 1; display: flex; flex-direction: column; align-items: stretch; width: 100%; gap: 6px; border: 0; border-radius: 0; padding: var(--space-4) var(--space-3); text-align: left; white-space: normal; background: transparent; }
-.reference-row:hover { background: #f3f5f7; }
-.reference-row.selected { background: #edf2f5; }
+.reference-rows li { display: flex; align-items: flex-start; gap: 4px; border-bottom: 1px solid var(--border); padding: 0 8px; transition: background-color 120ms ease; }
+.reference-rows li:hover { background: #f3f5f7; }
+.reference-rows li.is-selected { background: #e8f0f4; }
+.reference-rows li > :deep(.pin-control), .reference-rows li > :deep(.pin-indicator) { margin-top: 11px; }
+.reference-row { min-width: 0; flex: 1; display: flex; flex-direction: column; align-items: stretch; width: 100%; gap: 6px; border: 0; border-radius: 0; padding: var(--space-4) var(--space-2); text-align: left; white-space: normal; background: transparent; font-weight: 400; }
+.reference-row:hover { background: transparent; border-color: transparent; }
+.reference-row.selected { background: transparent; }
 .reference-row strong { font-size: 14px; line-height: 1.55; font-weight: 600; overflow-wrap: anywhere; }
 .reference-authors { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .reference-meta { display: flex; justify-content: space-between; align-items: baseline; gap: var(--control-gap); color: var(--muted); font-size: 12px; }
@@ -452,6 +454,7 @@ onBeforeRouteLeave(canLeave);
 .form-footer { display: flex; align-items: center; flex-wrap: wrap; gap: var(--control-gap); margin-top: var(--space-5); padding-top: var(--space-4); border-top: 1px solid var(--border); }
 .form-footer .primary { min-width: 112px; }
 .delete-reference { margin-left: auto; color: var(--danger); border-color: transparent; background: transparent; }
+.delete-reference:hover:not(:disabled) { background: #fdf1f2; border-color: transparent; }
 .citation-section { margin-top: var(--section-gap); padding-top: var(--space-6); border-top: 1px solid var(--border); }
 .citation-heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--control-gap); }
 .citation-heading h3 { font-size: 14px; font-weight: 500; }
@@ -478,7 +481,7 @@ onBeforeRouteLeave(canLeave);
   }
   .references-page.importing { grid-template-rows: auto auto minmax(0, 1fr); }
   .reference-workspace { min-height: 0; overflow: hidden; }
-  .reference-list, .reference-detail { min-height: 0; overflow-y: auto; }
+  .reference-list, .reference-detail { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 }
 @media (max-width: 1100px) {
   .reference-workspace { grid-template-columns: minmax(230px, 0.8fr) minmax(280px, 1.2fr); }
@@ -488,16 +491,22 @@ onBeforeRouteLeave(canLeave);
   .reference-search { flex-basis: 100%; }
   .reference-status { width: 100%; }
 }
+@media (max-width: 850px) {
+  .reference-rows li > :deep(.pin-control), .reference-rows li > :deep(.pin-indicator) { margin-top: 7px; }
+}
 @media (max-width: 700px) {
+  .references-page.has-detail:not(.importing) .reference-heading { display: none; }
   .reference-workspace { display: block; }
+  .references-page.has-detail .reference-workspace { border-top: 0; }
   .reference-list { padding-right: 0; }
-  .reference-detail { display: none; border: 0; padding: var(--space-4) 0; }
+  .reference-detail { display: none; border: 0; padding: 0 0 var(--space-4); }
   .has-detail .reference-list { display: none; }
   .has-detail .reference-detail { display: block; }
   .reference-filters { flex-wrap: nowrap; }
   .reference-search { flex-basis: auto; }
   .reference-status { width: 112px; }
-  .detail-toolbar { flex-wrap: wrap; }
+  .detail-toolbar { flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: var(--space-2); margin-bottom: var(--space-4); }
+  .detail-toolbar .text-button { min-height: 44px; font-size: 14px; }
   .reference-heading { margin-bottom: var(--space-6); }
 }
 </style>

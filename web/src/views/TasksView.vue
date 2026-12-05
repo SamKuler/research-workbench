@@ -434,7 +434,7 @@ const taskRuns = computed(() =>
         <Plus :size="16" />新建任务
       </button>
     </header>
-    <p v-if="notice" role="status">{{ notice }}</p>
+    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
     <p v-if="error && !formOpen" class="error" role="alert">{{ error }}</p>
     <div class="task-controls">
       <AppSelect v-model="ownership" aria-label="任务归属" :options="[{ value: 'all', label: '全部任务' }, { value: 'mine', label: '我的任务' }]" />
@@ -637,7 +637,7 @@ const taskRuns = computed(() =>
               <p v-if="editing" class="help">
                 任务 ID：<code>{{ editing.id }}</code>
               </p>
-              <p v-if="error" class="error">{{ error }}</p>
+              <p v-if="error" class="error" role="alert">{{ error }}</p>
             </fieldset>
             <button v-if="canEdit" class="primary" :disabled="busy">
               {{ busy && !deleting ? '正在处理…' : '保存任务' }}
@@ -688,7 +688,7 @@ const taskRuns = computed(() =>
 .task-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
 .task-bulk :deep(.app-select-trigger), .task-controls > :deep(.app-select-trigger) { width: auto; min-width: 120px; }
 .task-mobile-people { display: none; }
-.task-table { min-width: 760px; }
+.task-table { min-width: 640px; }
 .task-table th { width: auto; }
 .task-table th.selection-col { width: 40px; }
 .task-table th.task-title-col { width: 34%; }
@@ -709,21 +709,26 @@ const taskRuns = computed(() =>
 .task-conflict table { width: 100%; table-layout: fixed; font-size: 12px; }
 .task-conflict td, .task-conflict th { overflow-wrap: anywhere; white-space: pre-wrap; padding: 6px; vertical-align: top; }
 .task-conflict button { margin: 12px 8px 0 0; }
-.task-title-actions { display: flex; align-items: center; gap: var(--space-1); }
+.task-title-actions { display: flex; align-items: flex-start; gap: 4px; }
+.task-title-actions :deep(.pin-control), .task-title-actions :deep(.pin-indicator) { margin: -5px 0 -5px -8px; }
 .task-card { position: relative; }
 .task-card-open { padding: 0; border: 0; background: transparent; white-space: normal; text-align: left; }
 .task-card-open::after { content: ''; position: absolute; inset: 0; }
 .task-card :deep(.pin-control) { position: relative; z-index: 1; }
-.task-card .task-meta { width: 100%; }
-.task-card .task-meta :deep(.pin-control), .task-card .task-meta :deep(.pin-indicator) { margin-right: auto; }
+.task-card .task-meta { width: 100%; align-items: center; gap: 6px; margin-bottom: 6px; }
+.task-card .task-meta :deep(.pin-control), .task-card .task-meta :deep(.pin-indicator) { margin: -4px auto -4px -2px; }
 
 .task-milestone { margin: 4px 0; color: var(--muted); font-size: 12px; }
 .task-milestone a { color: var(--muted); }
 .task-controls { flex-wrap: wrap; }
 .task-delete-area { margin-top: var(--space-6); padding-top: var(--space-4); border-top: 1px solid var(--border); }
-.delete-task { display: inline-flex; align-items: center; gap: var(--space-2); padding-inline: 0; border: 0; background: transparent; color: var(--danger, #b83a3a); }
+.delete-task { display: inline-flex; align-items: center; gap: var(--space-2); padding-inline: 8px; border-color: transparent; background: transparent; color: var(--danger, #b83a3a); }
+.delete-task:hover:not(:disabled) { background: #fdf1f2; border-color: transparent; }
 .task-delete-area .help { margin-bottom: 0; }
 .task-filter-summary { display: flex; align-items: center; gap: 12px; margin: -4px 0 12px; color: var(--muted); font-size: 12px; }
+@media (max-width: 850px) {
+  .task-title-actions :deep(.pin-control), .task-title-actions :deep(.pin-indicator) { margin: -9px 0 -9px -8px; }
+}
 @media (max-width: 700px) {
   .task-table { min-width: 0; }
   .task-table th.task-title-col { width: auto; }

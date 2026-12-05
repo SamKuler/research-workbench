@@ -328,17 +328,19 @@ async function remove() {
 .budget-table .row-action { width: 64px; padding-top: 7px; text-align: right; }
 .empty-copy { margin: 0; padding: 24px 0; border-top: 1px solid var(--border); color: var(--muted); }
 .expense-backdrop { position: fixed; inset: 0; z-index: 100; background: rgb(20 25 30 / 30%); }
-.expense-dialog { position: fixed; z-index: 101; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; padding: var(--panel-padding); border-radius: 10px; background: var(--surface, #fff); }
+.expense-dialog { position: fixed; z-index: 101; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; padding: var(--panel-padding); border-radius: 10px; background: var(--surface, #fff); }
 .dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
 .dialog-heading h2 { margin: 0; font-size: 19px; }
 .expense-fields { display: grid; gap: var(--form-gap); margin-top: var(--space-6); }
 .expense-footer { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: var(--space-6); }
-.delete-expense { margin-right: auto; color: var(--danger); }
+.delete-expense { margin-right: auto; color: var(--danger); border-color: transparent; background: transparent; }
+.delete-expense:hover:not(:disabled) { background: #fdf1f2; border-color: transparent; }
 .draft-status { flex-basis: 100%; text-align: right; order: -1; margin: 0; }
 @media (max-width: 760px) {
   .budget-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 16px; }
   .budget-summary dd { font-size: 21px; }
   .section-heading { flex-wrap: wrap; }
-
+  .budget-table { min-width: 560px; }
+  .budget-table td:first-child { min-width: 150px; }
 }
 </style>

@@ -342,8 +342,9 @@ onBeforeUnmount(() => {
 .material-comments { width: 340px; max-width: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--border); }
 .comments-heading { display: flex; align-items: center; justify-content: space-between; padding: var(--space-3) var(--space-4) var(--space-2); gap: var(--space-2); }
 .comments-heading h2 { margin: 0; font-size: 16px; }
-.heading-actions { display: flex; }
-.heading-actions button { padding: 8px; }
+.heading-actions { display: flex; gap: 2px; }
+.heading-actions button { padding: 8px; border-color: transparent; background: transparent; }
+.heading-actions button:hover:not(:disabled) { background: var(--control-hover); border-color: transparent; }
 .comments-filter { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 var(--space-4) var(--space-3); border-bottom: 1px solid var(--border); }
 .comments-filter label { display: flex; flex-direction: row; align-items: center; gap: 6px; font-weight: 400; }
 .comments-filter input { width: 16px; min-height: 16px; margin: 0; accent-color: var(--accent); }
@@ -352,10 +353,12 @@ onBeforeUnmount(() => {
 .comments-error { margin: 0; padding: 12px 16px; color: var(--danger); overflow-wrap: anywhere; border-bottom: 1px solid var(--border); }
 .comment-thread { padding: var(--space-4); border-bottom: 1px solid var(--border); }
 .comment-reference { border-left: 2px solid var(--border); padding-left: 10px; margin-bottom: 8px; }
-.comment-reference button { display: block; width: 100%; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; padding: 0; min-height: 28px; color: var(--accent); }
+.comment-reference button { display: block; width: 100%; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; padding: 0; min-height: 28px; border: 0; background: transparent; color: var(--accent); font-weight: 400; }
+.comment-reference button:hover { background: transparent; text-decoration: underline; }
 .comment-reference span, .comment-meta, .comment-byline time, .thread-status, .new-reference small { color: var(--muted); font-size: 12px; }
 .thread-status { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.thread-status button { margin-left: auto; padding: 4px 8px; min-height: 30px; font-size: 12px; color: var(--accent); }
+.thread-status button { margin-left: auto; padding: 4px 8px; min-height: 30px; border-color: transparent; background: transparent; font-size: 12px; color: var(--accent); }
+.thread-status button:hover:not(:disabled) { background: var(--control-hover); border-color: transparent; }
 .comment-entry { padding-top: 8px; }
 .comment-entry.reply { border-left: 1px solid var(--border); padding-left: 12px; margin-top: 12px; }
 .comment-byline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
@@ -364,6 +367,8 @@ onBeforeUnmount(() => {
 .comment-meta { margin: 6px 0; }
 .comment-actions { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 6px; }
 .comment-actions button, .reply-button { min-height: 30px; padding: 4px 8px; font-size: 12px; }
+.comment-actions button:not(.primary), .reply-button { border-color: transparent; background: transparent; }
+.comment-actions button:not(.primary):hover:not(:disabled), .reply-button:hover:not(:disabled) { background: var(--control-hover); border-color: transparent; }
 .comment-actions span { font-size: 12px; }
 .comment-actions .delete-comment { color: var(--danger); }
 .reply-button { color: var(--accent); margin-top: 8px; }
@@ -377,7 +382,8 @@ onBeforeUnmount(() => {
 .new-reference > div { min-width: 0; }
 .new-reference span { display: block; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 90px; overflow-y: auto; }
 .new-reference small { display: block; margin-top: 4px; }
-.new-reference button { padding: 4px; min-height: 28px; }
+.new-reference button { padding: 4px; min-height: 28px; min-width: 28px; border-color: transparent; background: transparent; }
+.new-reference button:hover:not(:disabled) { background: var(--control-hover); border-color: transparent; }
 .comments-overlay { position: fixed; inset: 0; z-index: 120; background: rgb(20 28 36 / 32%); }
 .comments-drawer { position: fixed; right: 0; top: 0; bottom: 0; width: min(380px, 100vw); max-height: 100dvh; z-index: 121; box-shadow: -8px 0 32px rgb(0 0 0 / 12%); }
 @media (max-width: 700px) {

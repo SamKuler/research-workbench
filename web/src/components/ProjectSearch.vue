@@ -97,11 +97,11 @@ onBeforeUnmount(() => { invalidate(); window.removeEventListener('keydown', shor
   </DialogRoot>
 </template>
 <style scoped>
-.project-search-trigger { display: inline-flex; align-items: center; gap: 8px; padding: 7px 10px; color: var(--muted); background: transparent; border: 0; border-radius: 5px; white-space: nowrap; font-size: 13px; }
-.project-search-trigger:hover { background: var(--control-hover); color: var(--ink); }
-.project-search-trigger kbd { font: inherit; font-size: 10px; opacity: .8; }
+.project-search-trigger { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; min-height: 34px; color: var(--muted); background: var(--canvas); border: 1px solid var(--border); border-radius: 6px; white-space: nowrap; font-size: 13px; font-weight: 400; }
+.project-search-trigger:hover { background: var(--control-hover); border-color: #cbd2d9; color: var(--ink); }
+.project-search-trigger kbd { font: inherit; font-size: 10px; padding: 1px 5px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); color: var(--muted); }
 .project-search-overlay { position: fixed; inset: 0; z-index: 120; background: rgb(20 27 34 / 35%); }
-.project-search-dialog { position: fixed; z-index: 121; top: min(15vh, 120px); left: 50%; transform: translateX(-50%); width: min(680px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow: auto; padding: var(--panel-padding); border: 1px solid var(--border); border-radius: 10px; background: var(--paper, #fff); box-shadow: 0 18px 60px rgb(0 0 0 / 20%); }
+.project-search-dialog { position: fixed; z-index: 121; top: min(15vh, 120px); left: 50%; transform: translateX(-50%); width: min(680px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); overflow: auto; overscroll-behavior: contain; padding: var(--panel-padding); border: 1px solid var(--border); border-radius: 10px; background: var(--paper, #fff); box-shadow: 0 18px 60px rgb(0 0 0 / 20%); }
 .project-search-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .project-search-heading h2 { font-size: 18px; margin: 0; }
 .project-search-description { font-size: 12px; line-height: 1.7; color: var(--muted); margin: 8px 0 16px; }
@@ -110,7 +110,7 @@ onBeforeUnmount(() => { invalidate(); window.removeEventListener('keydown', shor
 .project-search-input { display: flex; flex-direction: row; align-items: center; flex: 1; min-width: 0; gap: var(--space-2); border: 1px solid #d6dbe1; border-radius: 6px; padding: 0 var(--space-3); }
 .project-search-input:focus-within { border-color: var(--accent); }
 .project-search-input input { width: 100%; min-width: 0; border: 0; background: transparent; padding: var(--space-2) 0; min-height: 40px; outline: none; }
-.project-search-results { margin-top: var(--space-3); max-height: min(460px, 50dvh); overflow: auto; }
+.project-search-results { margin-top: var(--space-3); max-height: min(460px, 50dvh); overflow: auto; overscroll-behavior: contain; }
 .project-search-result { padding: var(--space-3); border-radius: var(--menu-item-radius); cursor: pointer; overflow-wrap: anywhere; }
 .project-search-result[data-highlighted] { background: var(--control-hover); outline: none; }
 .project-search-result[data-highlighted] strong { color: var(--accent); }
@@ -120,5 +120,5 @@ onBeforeUnmount(() => { invalidate(); window.removeEventListener('keydown', shor
 .project-search-result p { margin: 5px 0 0; font-size: 12px; color: var(--muted); line-height: 1.6; }
 .project-search-status { padding: 20px 4px; font-size: 13px; color: var(--muted); }
 .project-search-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; font-size: 11px; color: var(--muted); }
-@media (max-width: 640px) { .project-search-trigger kbd, .project-search-trigger > span { display: none; } .project-search-trigger { padding: 8px; } .project-search-dialog { top: 16px; padding: 16px; } .project-search-controls { flex-wrap: wrap; } .project-search-input { flex-basis: 100%; } .project-search-result-heading { flex-wrap: wrap; gap: 5px 8px; } }
+@media (max-width: 640px) { .project-search-trigger kbd, .project-search-trigger > span { display: none; } .project-search-trigger { padding: 8px; min-width: 44px; min-height: 44px; background: transparent; border-color: transparent; } .project-search-trigger:hover { border-color: transparent; } .project-search-dialog { top: 16px; padding: 16px; } .project-search-controls { flex-wrap: wrap; } .project-search-input { flex-basis: 100%; } .project-search-result-heading { flex-wrap: wrap; gap: 5px 8px; } }
 </style>

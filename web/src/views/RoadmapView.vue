@@ -163,7 +163,7 @@ async function remove() {
       <PageLoading v-if="loading && !loaded" label="正在读取路线图…" />
       <div v-else-if="loaded && !visible.length" class="roadmap-empty"><Flag :size="28" /><h2>{{ milestones.length ? '当前筛选下暂无里程碑' : '安排第一个里程碑' }}</h2><p>{{ milestones.length ? '调整关键词或状态查看其他阶段。' : '记录阶段目标和日期，再把任务归入对应阶段。' }}</p><button v-if="!milestones.length && canEdit" class="primary" @click="openForm()">新建里程碑</button></div>
       <div v-else-if="loaded" class="roadmap-timeline" :aria-busy="loading">
-        <section v-for="group in groups" :key="group.label" class="roadmap-month"><h2>{{ group.label }}</h2><div class="milestone-list"><article v-for="item in group.items" :key="item.id" class="milestone-row"><div class="milestone-main"><div class="milestone-title"><PinControl kind="milestone" :resource-id="item.id" :title="item.title" /><RouterLink :to="{ path: `/projects/${projectId}/roadmap/${item.id}`, query: { ...route.query } }">{{ item.title }}</RouterLink><span class="milestone-status" :class="item.status">{{ milestoneLabels[item.status] }}</span><span v-if="item.overdue" class="overdue">已延期</span></div><p v-if="item.description" class="milestone-description">{{ item.description }}</p><p v-if="item.deliverable" class="milestone-deliverable"><span>交付物</span>{{ item.deliverable }}</p><div class="milestone-schedule"><CalendarDays :size="13" />{{ schedule(item) }}</div></div><div class="milestone-progress"><span>{{ item.progress.total ? `${item.progress.done} / ${item.progress.total} 项完成` : '尚未关联任务' }}</span><progress v-if="item.progress.percent !== null" :value="item.progress.done" :max="item.progress.total" :aria-label="`${item.title}：${item.progress.done} / ${item.progress.total} 项完成`" /><span v-else class="muted">—</span></div></article></div></section>
+        <section v-for="group in groups" :key="group.label" class="roadmap-month"><h2>{{ group.label }}</h2><div class="milestone-list"><article v-for="item in group.items" :key="item.id" class="milestone-row"><div class="milestone-main"><div class="milestone-title"><RouterLink :to="{ path: `/projects/${projectId}/roadmap/${item.id}`, query: { ...route.query } }">{{ item.title }}</RouterLink><span class="milestone-status" :class="item.status">{{ milestoneLabels[item.status] }}</span><span v-if="item.overdue" class="overdue">已延期</span><PinControl kind="milestone" :resource-id="item.id" :title="item.title" /></div><p v-if="item.description" class="milestone-description">{{ item.description }}</p><p v-if="item.deliverable" class="milestone-deliverable"><span>交付物</span>{{ item.deliverable }}</p><div class="milestone-schedule"><CalendarDays :size="13" />{{ schedule(item) }}</div></div><div class="milestone-progress"><span>{{ item.progress.total ? `${item.progress.done} / ${item.progress.total} 项完成` : '尚未关联任务' }}</span><progress v-if="item.progress.percent !== null" :value="item.progress.done" :max="item.progress.total" :aria-label="`${item.title}：${item.progress.done} / ${item.progress.total} 项完成`" /><span v-else class="muted">—</span></div></article></div></section>
       </div>
     </template>
     <template v-else>
@@ -171,7 +171,7 @@ async function remove() {
       <p v-if="detailError" class="error" role="alert">{{ detailError }} <button @click="loadDetail">重试</button></p>
       <PageLoading v-if="detailLoading && !detail" label="正在读取里程碑…" />
       <template v-if="detail">
-        <header class="page-heading"><div><div class="detail-title"><PinControl kind="milestone" :resource-id="detail.id" :title="detail.title" /><h1>{{ detail.title }}</h1><span class="milestone-status" :class="detail.status">{{ milestoneLabels[detail.status] }}</span><span v-if="detail.overdue" class="overdue">已延期</span></div><p>{{ schedule(detail) }}</p></div><button v-if="canEdit" :disabled="busy" @click="openForm(detail)"><Pencil :size="15" />编辑</button></header>
+        <header class="page-heading"><div><div class="detail-title"><h1>{{ detail.title }}</h1><span class="milestone-status" :class="detail.status">{{ milestoneLabels[detail.status] }}</span><span v-if="detail.overdue" class="overdue">已延期</span></div><p>{{ schedule(detail) }}</p></div><div class="roadmap-actions"><PinControl kind="milestone" :resource-id="detail.id" :title="detail.title" /><button v-if="canEdit" :disabled="busy" @click="openForm(detail)"><Pencil :size="15" />编辑</button></div></header>
         <div v-if="detail.description || detail.deliverable" class="milestone-brief"><div v-if="detail.description"><h2>阶段目标</h2><p>{{ detail.description }}</p></div><div v-if="detail.deliverable"><h2>交付物</h2><p>{{ detail.deliverable }}</p></div></div>
         <section class="milestone-tasks"><header><div><h2>关联任务</h2><span class="muted">{{ detail.progress.total ? `${detail.progress.done} / ${detail.progress.total} 项完成` : '尚未关联任务' }}<template v-if="detail.progress.failed"> · {{ detail.progress.failed }} 项失败</template></span></div><RouterLink :to="linkedTasksUrl">{{ canEdit ? '管理关联任务' : '查看任务' }}<ArrowUpRight :size="14" /></RouterLink></header>
           <p v-if="!detail.tasks.length" class="empty-tasks">在任务详情中选择所属里程碑，进度会随任务状态更新。</p>
@@ -195,7 +195,8 @@ async function remove() {
 .milestone-list { border-left: 1px solid var(--border); padding-left: 24px; }
 .milestone-row { position: relative; display: grid; grid-template-columns: minmax(0,1fr) 135px; gap: 28px; padding: 22px 0; border-bottom: 1px solid var(--border); }
 .milestone-row::before { content: ''; width: 7px; height: 7px; border: 1px solid var(--muted); background: var(--surface); border-radius: 50%; position: absolute; left: -29px; top: 28px; }
-.milestone-title { flex-wrap: wrap; gap: 10px; }
+.milestone-title { flex-wrap: wrap; gap: 8px; }
+.milestone-title :deep(.pin-control), .milestone-title :deep(.pin-indicator) { margin: -4px 0; }
 .milestone-title > a { font-size: 16px; font-weight: 600; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
 .milestone-title > a:hover { color: var(--accent); text-decoration: underline; }
 .milestone-status, .overdue { font-size: 12px; white-space: nowrap; }
@@ -241,7 +242,8 @@ async function remove() {
 .linked-run a { overflow-wrap: anywhere; }
 .task-no-runs { margin: 10px 0 0; font-size: 12px; }
 .milestone-footer { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border); }
-.delete-milestone { display: inline-flex; gap: 7px; align-items: center; padding-inline: 0; border: 0; background: transparent; color: #b83a3a; }
+.delete-milestone { display: inline-flex; gap: 7px; align-items: center; padding-inline: 8px; border-color: transparent; background: transparent; color: #b83a3a; }
+.delete-milestone:hover:not(:disabled) { background: #fdf1f2; border-color: transparent; }
 .roadmap-form-actions { justify-content: flex-end; gap: 12px; margin-top: 20px; }
 @media (max-width: 700px) { .roadmap-month { display: block; margin-bottom: 24px; } .roadmap-month > h2 { padding: 0 0 8px; } .milestone-list { margin-left: 4px; padding-left: 18px; } .milestone-row { grid-template-columns: minmax(0,1fr); gap: 14px; padding-block: 18px; } .milestone-row::before { left: -23px; top: 24px; } .milestone-progress { flex-direction: row; align-items: center; gap: 14px; } .milestone-progress progress { max-width: 100px; } .milestone-brief { grid-template-columns: 1fr; gap: 24px; } .roadmap-filters { flex-wrap: wrap; gap: 10px; } .roadmap-filters .search-field { flex-basis: 100%; } .roadmap-filters :deep(.app-select-trigger) { width: 100%; } .roadmap-actions { gap: 6px; } .page-heading { align-items: flex-start; } }
 </style>

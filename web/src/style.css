@@ -8,7 +8,7 @@
   --ink: #20252b;
   --accent: #176b87;
   --border: #e2e5e9;
-  --muted: #66717d;
+  --muted: #5a6572;
   --danger: #ac3945;
   --space-1: 4px;
   --space-2: 8px;
@@ -60,18 +60,25 @@ button,
   gap: 8px;
   min-height: 36px;
   padding: var(--space-2) var(--space-3);
-  border: 1px solid transparent;
+  border: 1px solid #d4dae0;
   border-radius: 6px;
-  background: transparent;
+  background: var(--surface);
   color: var(--ink);
+  font-weight: 500;
   cursor: pointer;
   text-decoration: none;
   white-space: nowrap;
+  touch-action: manipulation;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 button:hover,
 .button:hover {
-  background: #f1f3f5;
-  border-color: transparent;
+  background: #f3f6f8;
+  border-color: #bcc5ce;
+}
+button:active:not(:disabled),
+.button:active {
+  background: #e9eff3;
 }
 button:disabled {
   opacity: 0.5;
@@ -86,10 +93,19 @@ button:disabled {
   background: #12566d;
   border-color: #12566d;
 }
+.primary:active:not(:disabled) {
+  background: #0e4659;
+}
 .icon-button {
   padding: 6px;
-  min-height: 30px;
+  min-height: 32px;
+  min-width: 32px;
   background: transparent;
+  border-color: transparent;
+  font-weight: 400;
+}
+.icon-button:hover {
+  background: var(--control-hover);
   border-color: transparent;
 }
 .text-button {
@@ -98,10 +114,17 @@ button:disabled {
   border: 0;
   background: transparent;
   color: var(--accent);
+  font-weight: 500;
+}
+.text-button:hover {
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 a {
   color: var(--accent);
   text-underline-offset: 4px;
+  touch-action: manipulation;
 }
 a:hover {
   text-decoration-thickness: 2px;
@@ -115,8 +138,25 @@ select {
   background: #fff;
   padding: var(--space-2) var(--space-3);
   color: var(--ink);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.5;
   min-height: 40px;
   caret-color: var(--accent);
+  touch-action: manipulation;
+  transition: border-color 140ms ease;
+}
+input:hover:not(:disabled):not(:focus),
+textarea:hover:not(:disabled):not(:focus),
+select:hover:not(:disabled):not(:focus) {
+  border-color: #bcc5ce;
+}
+input:is([type="checkbox"], [type="radio"]) {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  padding: 0;
+  accent-color: var(--accent);
 }
 textarea {
   resize: vertical;
@@ -127,6 +167,7 @@ label {
   gap: 6px;
   font-size: 13px;
   font-weight: 500;
+  color: #37414c;
 }
 /* Text entry uses its existing border and caret; action controls retain keyboard focus. */
 input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus,
@@ -179,19 +220,22 @@ p {
   margin-top: 0;
 }
 h1 {
-  font-size: 23px;
-  line-height: 1.35;
+  font-size: 24px;
+  line-height: 1.3;
   font-weight: 600;
+  letter-spacing: -0.015em;
   margin-bottom: 6px;
 }
 h2 {
-  font-size: 15px;
-  line-height: 1.45;
+  font-size: 16px;
+  line-height: 1.4;
   font-weight: 600;
+  letter-spacing: -0.01em;
   margin-bottom: var(--space-4);
 }
 h3 {
-  font-size: 16px;
+  font-size: 15px;
+  line-height: 1.45;
   font-weight: 600;
 }
 small,
@@ -364,63 +408,77 @@ progress::-moz-progress-bar {
   display: flex;
   gap: 9px;
   align-items: center;
-  padding: 0 10px 23px;
+  padding: 0 10px 14px;
   color: var(--ink);
 }
 .brand strong {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
+  letter-spacing: -0.01em;
 }
 .project-select {
-  padding: 0 6px 20px;
+  padding: 0 6px 14px;
   color: var(--muted);
   font-size: 11px;
+  font-weight: 500;
 }
 .project-select .app-select-trigger {
   margin-top: 2px;
-  padding: 9px;
+  padding: 8px 10px;
+  min-height: 36px;
   background: #ffffff;
   font-size: 13px;
 }
 .sidebar nav {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 .sidebar nav a {
   display: flex;
   align-items: center;
-  gap: var(--control-gap);
-  padding: 9px 10px;
-  border-radius: 5px;
-  color: #4e5864;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  color: #46505b;
   text-decoration: none;
   font-size: 13px;
+  font-weight: 400;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 .sidebar nav a:hover {
-  background: #eceef1;
+  background: #eceff3;
+  color: var(--ink);
 }
 .sidebar nav a.selected {
-  color: #20252b;
-  background: #e9ecef;
+  color: var(--accent);
+  background: #e5eff3;
   font-weight: 600;
 }
 .new-project {
-  margin: 18px 6px 0;
+  margin: 12px 2px 0;
+  padding: 7px 10px;
+  min-height: 34px;
   justify-content: flex-start;
   background: transparent;
-  border: 0;
+  border-color: transparent;
   color: var(--muted);
   font-size: 13px;
+  font-weight: 500;
+}
+.new-project:hover {
+  background: #eceff3;
+  border-color: transparent;
+  color: var(--ink);
 }
 .sidebar-foot {
   margin-top: auto;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 18px 8px 0;
+  padding: 12px 4px 0;
   font-size: 12px;
-  color: #66717d;
+  color: var(--muted);
 }
 .workspace {
   margin-left: 208px;
@@ -488,11 +546,14 @@ progress::-moz-progress-bar {
   display: flex;
   align-items: center;
   gap: var(--space-4);
-  background: #fff;
-  padding: var(--space-4) 0;
+  background: transparent;
+  margin-inline: -10px;
+  padding: var(--space-4) 10px;
+  border-radius: 6px;
   text-decoration: none;
   color: var(--ink);
   border-bottom: 1px solid var(--border);
+  transition: background-color 120ms ease;
 }
 .document-row:first-of-type {
   border-top: 1px solid var(--border);
@@ -515,16 +576,22 @@ progress::-moz-progress-bar {
   margin-top: 4px;
 }
 .document-row:hover {
-  background: #f7f8fa;
+  background: #f5f7f9;
 }
 .task-row {
   display: flex;
   align-items: center;
   gap: 12px;
   color: var(--ink);
-  padding: var(--space-3) 0;
+  margin-inline: -10px;
+  padding: var(--space-3) 10px;
+  border-radius: 6px;
   text-decoration: none;
   border-bottom: 1px solid var(--border);
+  transition: background-color 120ms ease;
+}
+.task-row:hover {
+  background: #f5f7f9;
 }
 .task-row div {
   flex: 1;
@@ -670,8 +737,8 @@ progress::-moz-progress-bar {
 }
 .board {
   display: grid;
-  grid-template-columns: repeat(5, minmax(230px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(5, minmax(206px, 1fr));
+  gap: 10px;
   overflow-x: auto;
   overflow-y: hidden;
   padding-bottom: 6px;
@@ -703,7 +770,8 @@ progress::-moz-progress-bar {
 .count {
   margin-left: auto;
   font-size: 12px;
-  color: #6b8090;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
 }
 .task-card {
   display: flex;
@@ -738,11 +806,12 @@ progress::-moz-progress-bar {
   display: flex;
   justify-content: space-between;
   margin-bottom: 9px;
-  color: #8c9ca8;
+  color: var(--muted);
 }
 .priority {
   font-size: 11px;
-  color: #687b89;
+  font-weight: 500;
+  color: var(--muted);
 }
 .priority.p0 {
   color: #ac3945;
@@ -770,7 +839,7 @@ progress::-moz-progress-bar {
 .board-empty {
   text-align: center;
   padding: 30px 5px;
-  color: #8393a0;
+  color: var(--muted);
   font-size: 12px;
 }
 .edit-drawer {
@@ -784,6 +853,7 @@ progress::-moz-progress-bar {
   box-shadow: -8px 0 32px #20252b15;
   padding: var(--panel-padding);
   overflow: auto;
+  overscroll-behavior: contain;
 }
 .edit-drawer > header {
   display: flex;
@@ -1069,12 +1139,17 @@ td progress {
 }
 .document-title-input {
   border: 0;
+  border-bottom: 1px solid transparent;
+  border-radius: 0;
   background: transparent;
   font-size: 22px;
-  font-weight: 500;
+  font-weight: 600;
   padding: 5px 0;
   flex: 1;
   min-width: 80px;
+}
+.document-title-input:focus {
+  border-bottom-color: var(--accent);
 }
 .save-state {
   color: #66717d;
@@ -1265,10 +1340,16 @@ td progress {
 .overview-reference {
   display: flex;
   gap: var(--control-gap);
-  padding: 11px 0;
+  margin-inline: -8px;
+  padding: 11px 8px;
+  border-radius: 6px;
   border-bottom: 1px solid var(--border);
   text-decoration: none;
   color: var(--ink);
+  transition: background-color 120ms ease;
+}
+.overview-reference:hover {
+  background: #f5f7f9;
 }
 .overview-reference svg {
   flex-shrink: 0;
@@ -1305,13 +1386,16 @@ td progress {
 }
 .search-field {
   position: relative;
-  flex: 1;
+  flex: 1 1 200px;
+  min-width: 200px;
   max-width: 340px;
 }
 .search-field svg {
   position: absolute;
-  top: 11px;
+  top: 50%;
   left: 10px;
+  transform: translateY(-50%);
+  pointer-events: none;
   color: var(--muted);
 }
 .search-field input {
@@ -1338,7 +1422,13 @@ td progress {
   border: 0;
   background: transparent;
   font-size: 12px;
+  font-weight: 500;
   color: var(--muted);
+}
+.view-switch button:hover {
+  background: rgb(255 255 255 / 60%);
+  border-color: transparent;
+  color: var(--ink);
 }
 .view-switch button.selected {
   background: #fff;
@@ -1549,10 +1639,34 @@ td progress {
   .mobile-menu {
     display: flex;
     position: fixed;
-    top: 10px;
-    left: 12px;
+    top: 4px;
+    left: 8px;
     z-index: 25;
+    min-width: 44px;
+    min-height: 44px;
     background: white;
+  }
+  button,
+  .button {
+    min-height: 44px;
+  }
+  .icon-button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .text-button {
+    min-height: 36px;
+  }
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  select {
+    min-height: 44px;
+  }
+  .sidebar nav a,
+  .new-project {
+    min-height: 44px;
+  }
+  .view-switch button {
+    min-height: 38px;
   }
   .mobile-only {
     display: flex;
@@ -1621,7 +1735,7 @@ td progress {
     align-items: stretch;
   }
   h1 {
-    font-size: 25px;
+    font-size: 21px;
   }
   .page-heading > button {
     align-self: start;

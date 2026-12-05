@@ -80,7 +80,7 @@ onBeforeUnmount(() => generation++);
           <div>
             <DialogTitle class="conversion-title">从文档生成演示稿</DialogTitle>
           </div>
-          <DialogClose :disabled="creating" aria-label="关闭演示稿生成窗口"><X :size="18" /></DialogClose>
+          <DialogClose class="icon-button" :disabled="creating" aria-label="关闭演示稿生成窗口"><X :size="18" /></DialogClose>
         </header>
         <form class="conversion-form" @submit.prevent="create">
           <div class="conversion-body" :aria-busy="loading || creating">

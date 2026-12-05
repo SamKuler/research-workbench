@@ -32,6 +32,14 @@ if(request.method()==='DELETE'){assert.equal(Number(url.searchParams.get('versio
 const body=request.postDataJSON();assert.equal(body.version,doc.version);doc.version++;doc.archived_at=body.archived?'2026-12-05':null;return route.fulfill({json:doc});});
 try{
 await page.goto(`${base}/projects/p/materials`);await page.getByRole('link',{name:'Material 00',exact:true}).waitFor();
+for(const width of [320,390]) {
+ await page.setViewportSize({width,height:844});
+ const layout=await page.locator('.material-row').first().evaluate(row=>({titleWidth:row.querySelector('.material-info').getBoundingClientRect().width,actionsRight:row.querySelector('.material-actions').getBoundingClientRect().right,viewport:innerWidth,overflow:document.documentElement.scrollWidth>innerWidth}));
+ assert.ok(layout.titleWidth>=160,`material title is squeezed to ${layout.titleWidth}px at ${width}px`);
+ assert.ok(layout.actionsRight<=layout.viewport,'material actions must remain within the viewport');
+ assert.equal(layout.overflow,false);
+}
+await page.setViewportSize({width:1200,height:700});
 await page.getByRole('checkbox',{name:'选择：Material 00',exact:true}).check();await page.getByRole('checkbox',{name:'选择：Material 01',exact:true}).check();await page.getByRole('button',{name:'归档所选',exact:true}).click();
 await page.getByText('1 份材料处理失败',{exact:true}).waitFor();assert.equal(await page.getByRole('checkbox',{name:'选择：Material 01',exact:true}).isChecked(),true);assert.equal(await page.getByRole('checkbox',{name:'选择：Material 00',exact:true}).count(),0);
 await page.getByRole('button',{name:'重试失败项',exact:true}).click();await page.getByRole('checkbox',{name:'选择：Material 01',exact:true}).waitFor({state:'detached'});assert.equal(mutations.at(-1).body.version,2);

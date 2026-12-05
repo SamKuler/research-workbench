@@ -26,4 +26,7 @@ const action = computed(() => `${pinned.value ? '取消置顶' : '置顶'}：${p
 .pin-control.is-pinned:hover .pin-off { display: block; }
 .pin-control.is-pinned:hover .pin-icon { display: none; }
 .pin-control:disabled { cursor: wait; opacity: .5; }
+@media (max-width: 850px) {
+  .pin-control, .pin-indicator { width: 40px; min-height: 40px; }
+}
 </style>

@@ -137,7 +137,7 @@ onBeforeUnmount(() => generation++);
 </script>
 <template>
   <DialogRoot :open="open" @update:open="close"><DialogPortal><DialogOverlay class="result-form-overlay" /><DialogContent class="result-form-dialog" @escape-key-down="saving && $event.preventDefault()" @interact-outside="$event.preventDefault()">
-    <header class="result-form-heading"><div><DialogTitle>{{ resultId ? '更新结果' : '添加实验结果' }}</DialogTitle><DialogDescription>将实验产物归入已有运行，保存后可在研究材料中引用。</DialogDescription></div><DialogClose :disabled="saving" aria-label="关闭结果编辑"><X :size="18" /></DialogClose></header>
+    <header class="result-form-heading"><div><DialogTitle>{{ resultId ? '更新结果' : '添加实验结果' }}</DialogTitle><DialogDescription>将实验产物归入已有运行，保存后可在研究材料中引用。</DialogDescription></div><DialogClose class="icon-button" :disabled="saving" aria-label="关闭结果编辑"><X :size="18" /></DialogClose></header>
     <form class="result-form" @submit.prevent="save"><div class="result-form-body" :aria-busy="busy">
       <p v-if="loading" role="status">正在读取完整结果…</p>
       <template v-if="!resultId || source"><fieldset :disabled="busy" class="result-fields">

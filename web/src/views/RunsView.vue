@@ -334,10 +334,10 @@ const snippet = computed(
             <div class="run-actions"><button type="submit" :disabled="rateBusy">{{ rateBusy ? '保存中…' : '保存汇率' }}</button><button type="button" :disabled="rateBusy" @click="editingRate = false">取消</button></div>
             <p v-if="rateError" class="error" role="alert">{{ rateError }}</p>
           </form>
-          <p v-if="current.is_stale" class="notice">
+          <p v-if="current.is_stale" class="notice" role="status">
             超过两分钟没有收到心跳，请检查执行端进程和网络。
           </p>
-          <p v-if="current.error" class="error">{{ current.error }}</p>
+          <p v-if="current.error" class="error" role="alert">{{ current.error }}</p>
         </section>
         <section class="run-config">
           <h2>运行配置</h2>
@@ -363,10 +363,10 @@ const snippet = computed(
           <thead>
             <tr>
               <th>运行</th>
-              <th>状态</th>
-              <th>进度</th>
-              <th>费用</th>
-              <th>最近更新</th>
+              <th class="run-status-col">状态</th>
+              <th class="run-progress-col">进度</th>
+              <th class="run-cost-col">费用</th>
+              <th class="run-updated-col">最近更新</th>
             </tr>
           </thead>
           <tbody>
@@ -381,9 +381,9 @@ const snippet = computed(
                 ><small
                   >{{ run.stage || '—'
                   }}<span v-if="run.config.demo"> / 合成样例</span></small
-                >
+                ><small class="run-mobile-meta">{{ run.completed }} / {{ run.total || '—' }} · {{ runCost(run) }} · {{ date(run.heartbeat_at) }}</small>
               </td>
-              <td>
+              <td class="run-status-col">
                 <span
                   :class="['status', run.is_stale ? 'failed' : run.status]"
                   >{{
@@ -391,14 +391,15 @@ const snippet = computed(
                   }}</span
                 >
               </td>
-              <td>
+              <td class="run-progress-col">
                 <progress
                   :value="run.completed"
                   :max="Math.max(run.total ?? 0, run.completed, 1)"
+                  :aria-label="`${run.name} 进度 ${run.completed} / ${run.total || '未知'}`"
                 /><small>{{ run.completed }} / {{ run.total || '—' }}</small>
               </td>
-              <td>{{ runCost(run) }}</td>
-              <td>{{ date(run.heartbeat_at) }}</td>
+              <td class="run-cost-col">{{ runCost(run) }}</td>
+              <td class="run-updated-col">{{ date(run.heartbeat_at) }}</td>
             </tr>
           </tbody>
         </table>
@@ -421,11 +422,19 @@ h1, .run-origin, .run-config .help { overflow-wrap: anywhere; }
 .run-search > div { display: flex; gap: var(--space-2); }
 .run-search input { min-width: 0; width: 100%; }
 .run-pages { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-4); font-size: 12px; }
-.run-table table { table-layout: fixed; min-width: 700px; }
+.run-table table { table-layout: fixed; min-width: 680px; }
 .run-table th:first-child { width: 36%; }
 .run-table .run-title, .run-table td:first-child small { white-space: normal; overflow-wrap: anywhere; }
 .run-table .run-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .run-table progress { max-width: 100%; }
+.run-mobile-meta { display: none; }
+@media (max-width: 700px) {
+  .run-table table { min-width: 0; }
+  .run-table th:first-child { width: auto; }
+  .run-table th.run-status-col { width: 92px; }
+  .run-progress-col, .run-cost-col, .run-updated-col { display: none; }
+  .run-mobile-meta { display: block; margin-top: 4px; font-variant-numeric: tabular-nums; }
+}
 @media (max-width: 640px) { .page-heading { align-items: flex-start; flex-wrap: wrap; } .run-actions { width: 100%; } .run-filters > label { flex-basis: 140px; } .run-filters > .run-search { flex-basis: 100%; } }
 
 .run-actions { display: flex; flex-wrap: wrap; gap: 8px; }

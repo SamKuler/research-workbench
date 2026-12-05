@@ -80,4 +80,7 @@ function focusTrigger() {
 .app-select-indicator { position: absolute; right: 8px; display: flex; align-items: center; }
 .app-select-scroll { display: flex; justify-content: center; padding: 4px; background: var(--surface, #fff); }
 .app-select-native { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+@media (max-width: 850px) {
+  .app-select-trigger { min-height: 44px; }
+}
 </style>

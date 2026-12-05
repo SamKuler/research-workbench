@@ -47,18 +47,33 @@ const emit = defineEmits<{
   logout: [];
   close: [];
 }>();
-const nav = [
-  { key: 'overview', label: '项目概览', icon: LayoutDashboard },
-  { key: 'roadmap', label: '路线图', icon: Route },
-  { key: 'materials', label: '研究材料', icon: FileText },
-  { key: 'references', label: '文献库', icon: Library },
-  { key: 'tasks', label: '任务看板', icon: KanbanSquare },
-  { key: 'runs', label: '实验运行', icon: Activity },
-  { key: 'budget', label: '预算与费用', icon: Wallet },
-  { key: 'results', label: '结果与图表', icon: ChartNoAxesCombined },
-  { key: 'team', label: '成员与访问', icon: Users },
-  { key: 'settings', label: '项目设置', icon: Settings },
-  { key: 'trash', label: '回收站', icon: Trash2 },
+const navGroups = [
+  {
+    label: '研究与资料',
+    items: [
+      { key: 'overview', label: '项目概览', icon: LayoutDashboard },
+      { key: 'roadmap', label: '路线图', icon: Route },
+      { key: 'materials', label: '研究材料', icon: FileText },
+      { key: 'references', label: '文献库', icon: Library },
+    ],
+  },
+  {
+    label: '执行与实验',
+    items: [
+      { key: 'tasks', label: '任务看板', icon: KanbanSquare },
+      { key: 'runs', label: '实验运行', icon: Activity },
+      { key: 'results', label: '结果与图表', icon: ChartNoAxesCombined },
+      { key: 'budget', label: '预算与费用', icon: Wallet },
+    ],
+  },
+  {
+    label: '项目管理',
+    items: [
+      { key: 'team', label: '成员与访问', icon: Users },
+      { key: 'settings', label: '项目设置', icon: Settings },
+      { key: 'trash', label: '回收站', icon: Trash2 },
+    ],
+  },
 ];
 </script>
 <template>
@@ -90,22 +105,30 @@ const nav = [
           @update:model-value="emit('switch-project', $event)"
       /></label>
       <nav aria-label="项目导航">
-        <RouterLink
-          v-for="item in nav"
-          :key="item.key"
-          :to="activeId ? `/projects/${activeId}/${item.key}` : '/'"
-          :class="{
-            selected:
-              routeName === item.key ||
-              (item.key === 'materials' && routeName.startsWith('materials-')),
-          }"
-          :aria-label="item.label"
-          :title="compact ? item.label : undefined"
-          @click="emit('navigate')"
-          ><component :is="item.icon" :size="19" /><span v-if="!compact">{{
-            item.label
-          }}</span></RouterLink
+        <div
+          v-for="(group, index) in navGroups"
+          :key="group.label"
+          class="nav-group"
         >
+          <div v-if="!compact" class="nav-group-label">{{ group.label }}</div>
+          <div v-else-if="index > 0" class="nav-group-divider" aria-hidden="true" />
+          <RouterLink
+            v-for="item in group.items"
+            :key="item.key"
+            :to="activeId ? `/projects/${activeId}/${item.key}` : '/'"
+            :class="{
+              selected:
+                routeName === item.key ||
+                (item.key === 'materials' && routeName.startsWith('materials-')),
+            }"
+            :aria-label="item.label"
+            :title="compact ? item.label : undefined"
+            @click="emit('navigate')"
+            ><component :is="item.icon" :size="17" /><span v-if="!compact">{{
+              item.label
+            }}</span></RouterLink
+          >
+        </div>
       </nav>
       <button
         class="new-project"
@@ -130,6 +153,7 @@ const nav = [
             <DropdownMenuItem as-child><RouterLink to="/account#security" @click="emit('navigate')"><KeyRound :size="16" />密码与登录设备</RouterLink></DropdownMenuItem>
             <DropdownMenuItem v-if="isAdmin" as-child><RouterLink to="/admin/users" @click="emit('navigate')"><ShieldCheck :size="16" />站点管理</RouterLink></DropdownMenuItem>
             <DropdownMenuSeparator class="account-menu-separator" />
+            <div class="account-menu-section">开发与开源</div>
             <DropdownMenuItem as-child><a href="/downloads/research-workbench-skill.zip" download><Download :size="16" />Agent Skill</a></DropdownMenuItem>
             <DropdownMenuItem as-child><a href="https://github.com/SamKuler/research-workbench" target="_blank" rel="noopener noreferrer"><Code :size="16" />源码</a></DropdownMenuItem>
             <DropdownMenuItem as-child><a href="https://github.com/SamKuler/research-workbench/blob/main/LICENSE" target="_blank" rel="noopener noreferrer"><FileBadge :size="16" />许可</a></DropdownMenuItem>
@@ -149,21 +173,44 @@ const nav = [
   flex: 1;
   min-height: 100%;
 }
-.workspace-return { display: flex; align-items: center; gap: 10px; padding: 10px 8px; margin-bottom: 20px; color: var(--muted); font-size: 13px; text-decoration: none; }
-.workspace-return:hover { color: var(--ink); background: var(--border); }
+.nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nav-group + .nav-group {
+  margin-top: 10px;
+}
+.nav-group-label {
+  padding: 2px 10px 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+.nav-group-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 8px 6px;
+}
+.workspace-return { display: flex; align-items: center; gap: 10px; padding: 10px 8px; margin-bottom: 20px; color: var(--muted); font-size: 13px; text-decoration: none; border-radius: 6px; }
+.workspace-return:hover { color: var(--ink); background: #eceff3; }
 .workspace-return.compact { justify-content: center; }
 .workspace-return svg { flex-shrink: 0; }
 .brand button {
   margin-left: auto;
 }
-.account-footer { padding: 10px 0 0; }
-.account-trigger { display: flex; width: 100%; min-width: 0; align-items: center; gap: 10px; border: 0; padding: 10px 8px; text-align: left; background: transparent; }
-.account-trigger:hover, .account-trigger[data-state='open'] { background: var(--border); }
+.account-footer { padding: 10px 0 0; border-top: 1px solid var(--border); }
+.account-trigger { display: flex; width: 100%; min-width: 0; align-items: center; gap: 10px; border: 1px solid transparent; border-radius: 6px; padding: 8px; text-align: left; background: transparent; font-weight: 400; }
+.account-trigger:hover, .account-trigger[data-state='open'] { background: #eceff3; border-color: transparent; }
 .account-trigger > svg { flex-shrink: 0; }
 .account-trigger.compact { justify-content: center; }
 .account-identity { display: grid; flex: 1; min-width: 0; gap: 2px; }
 .account-identity strong { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-identity small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 850px) {
+  .account-trigger { min-height: 44px; }
+}
 </style>
 
 <style>
@@ -174,5 +221,6 @@ const nav = [
 .account-menu [role='menuitem'] { display: flex; align-items: center; gap: var(--menu-item-gap); padding: var(--menu-item-padding); min-height: var(--menu-item-height); border-radius: var(--menu-item-radius); font-size: 13px; text-decoration: none; color: var(--ink); cursor: pointer; outline: none; }
 .account-menu [role='menuitem'][data-highlighted] { background: var(--control-hover); }
 .account-menu-separator { height: 1px; background: var(--border); margin: 4px 5px; }
+.account-menu-section { padding: 4px 12px 2px; font-size: 11px; font-weight: 500; color: var(--muted); }
 @media (max-width: 850px) { .account-menu [role='menuitem'] { min-height: 44px; } }
 </style>

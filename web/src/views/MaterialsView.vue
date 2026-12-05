@@ -372,9 +372,10 @@ function generated(doc: Document) {
       <div class="materials-list">
         <article v-for="doc in filtered" :key="doc.id" class="material-row">
           <input v-if="canEdit" class="material-checkbox" type="checkbox" :checked="selected.has(doc.id)" :disabled="busy" :aria-label="`选择：${doc.title}`" @change="toggleSelection(doc.id)" />
+          <PinControl kind="document" :resource-id="doc.id" :title="doc.title" />
           <component
             :is="doc.kind === 'doc' ? FileText : Presentation"
-            :size="21"
+            :size="20"
             class="material-icon"
           />
           <div class="material-info">
@@ -388,7 +389,6 @@ function generated(doc: Document) {
             >
           </div>
           <div class="material-actions">
-            <PinControl kind="document" :resource-id="doc.id" :title="doc.title" />
             <button
               v-if="doc.kind === 'doc' && !doc.archived_at && canEdit"
               :disabled="busy"
@@ -458,8 +458,9 @@ function generated(doc: Document) {
   flex-direction: row;
   align-items: center;
   gap: 8px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
+  background: var(--surface);
+  border: 1px solid #d6dbe1;
+  border-radius: 6px;
   padding: 0 var(--space-3);
   color: var(--muted);
 }
@@ -467,6 +468,7 @@ function generated(doc: Document) {
   border: 0;
   background: transparent;
   min-width: 0;
+  min-height: 38px;
   padding-inline: 0;
 }
 .material-search:focus-within {
@@ -481,7 +483,8 @@ function generated(doc: Document) {
   color: var(--muted);
 }
 .archive-toggle[aria-pressed='true'] {
-  background: #eef1f4;
+  background: #eef2f5;
+  border-color: #c7d1db;
   color: var(--ink);
 }
 .materials-count {
@@ -495,10 +498,12 @@ function generated(doc: Document) {
 }
 .material-row {
   display: flex;
-  gap: var(--space-4);
+  gap: var(--space-3);
   align-items: center;
-  padding: var(--space-4) var(--space-2);
+  margin-inline: -8px;
+  padding: var(--space-3) var(--space-2);
   border-radius: 6px;
+  transition: background-color 120ms ease;
 }
 .material-row:hover, .material-row:focus-within { background: var(--control-hover); }
 .material-selection-bar, .material-batch-actions { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-3); font-size: 13px; }
@@ -546,6 +551,14 @@ function generated(doc: Document) {
   font-size: 12px;
   min-height: 32px;
   padding: var(--space-2);
+  border-color: transparent;
+  background: transparent;
+  font-weight: 400;
+}
+.material-actions button:hover:not(:disabled),
+.material-actions .button:hover {
+  background: #e1e9ee;
+  border-color: transparent;
 }
 .material-empty {
   padding: var(--section-gap) 0;
@@ -581,6 +594,11 @@ function generated(doc: Document) {
   font-size: 13px;
   font-weight: 500;
 }
+@media (max-width: 850px) {
+  .material-search input {
+    min-height: 42px;
+  }
+}
 @media (max-width: 700px) {
   .materials-tools {
     flex-wrap: wrap;
@@ -597,11 +615,22 @@ function generated(doc: Document) {
     margin-left: 0;
   }
   .material-row {
+    flex-wrap: wrap;
     gap: var(--space-2);
-    padding: var(--space-3) 0;
+    margin-inline: -6px;
+    padding: var(--space-3) 6px;
+  }
+  .material-info {
+    flex-basis: 10rem;
   }
   .material-actions {
     flex-shrink: 0;
+    margin-left: auto;
+  }
+  .material-actions button,
+  .material-actions .button {
+    min-width: 40px;
+    min-height: 40px;
   }
   .material-actions button span {
     display: none;

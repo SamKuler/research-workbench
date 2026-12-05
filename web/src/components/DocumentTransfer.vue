@@ -101,7 +101,7 @@ async function exportDocument() {
     <DialogPortal>
       <DialogOverlay class="transfer-overlay" />
       <DialogContent class="transfer-dialog" @escape-key-down="busy && $event.preventDefault()" @interact-outside="busy && $event.preventDefault()">
-        <header><div><DialogTitle>导入 / 导出</DialogTitle><DialogDescription>导出使用当前草稿，包含结果快照与来源。公式保留 LaTeX。</DialogDescription></div><DialogClose :disabled="busy" aria-label="关闭导入导出"><X :size="18" /></DialogClose></header>
+        <header><div><DialogTitle>导入 / 导出</DialogTitle><DialogDescription>导出使用当前草稿，包含结果快照与来源。公式保留 LaTeX。</DialogDescription></div><DialogClose class="icon-button" :disabled="busy" aria-label="关闭导入导出"><X :size="18" /></DialogClose></header>
         <div class="transfer-body" :aria-busy="busy">
           <form class="transfer-export" @submit.prevent="exportDocument">
             <label>导出格式<AppSelect v-model="format" :disabled="busy" :options="[{ value: 'docx', label: 'Word（.docx）' }, { value: 'md', label: 'Markdown（.md）' }, { value: 'html', label: '独立 HTML' }, { value: 'pdf', label: '打印 / PDF' }]" /></label>

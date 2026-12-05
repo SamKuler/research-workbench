@@ -79,7 +79,7 @@ onBeforeUnmount(() => generation++);
 </script>
 <template>
   <DialogRoot :open="open" @update:open="close"><DialogPortal><DialogOverlay class="aggregate-overlay" /><DialogContent class="aggregate-dialog" @escape-key-down="saving && $event.preventDefault()" @interact-outside="$event.preventDefault()">
-    <header class="aggregate-heading"><div><DialogTitle>{{ outputResultId ? '重新计算统计结果' : '生成分组统计' }}</DialogTitle><DialogDescription>从数据表的固定版本计算，生成一份保留来源与配方的新结果。</DialogDescription></div><DialogClose aria-label="关闭分组统计" :disabled="saving"><X :size="18" /></DialogClose></header>
+    <header class="aggregate-heading"><div><DialogTitle>{{ outputResultId ? '重新计算统计结果' : '生成分组统计' }}</DialogTitle><DialogDescription>从数据表的固定版本计算，生成一份保留来源与配方的新结果。</DialogDescription></div><DialogClose class="icon-button" aria-label="关闭分组统计" :disabled="saving"><X :size="18" /></DialogClose></header>
     <form @submit.prevent="save"><div class="aggregate-body" :aria-busy="loading || saving"><p v-if="loading" role="status">正在读取完整数据表…</p><fieldset v-if="source" :disabled="saving" class="aggregate-fields">
       <p class="help">本次来源：{{ source.title }} · v{{ source.revision }}<template v-if="output">；输出基线：{{ output.title }} · v{{ expectedRevision }}</template></p>
       <div class="aggregate-grid"><label>统计结果标题<input v-model="title" required maxlength="300" /></label><label>{{ outputResultId ? '结果标识' : '新结果标识' }}<input v-model="key" required maxlength="200" :disabled="!!outputResultId" /></label></div>

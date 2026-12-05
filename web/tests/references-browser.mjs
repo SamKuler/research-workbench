@@ -42,6 +42,18 @@ assert.equal((await page.request.post(`${base}/api/auth/login`, {data:{token}}))
 const errors=[];page.on('pageerror',e=>errors.push(String(e)));page.on('dialog',d=>d.accept());
 try {
  await page.goto(`${base}/projects/${project}/references`);
+ await page.setViewportSize({width:390,height:844});
+ await page.getByRole('button',{name:'导入文献',exact:true}).click();
+ const importDraft='@article{draft,title={Unsubmitted import}}';
+ await page.getByPlaceholder('选择文件，或粘贴 BibTeX / RIS 内容').fill(importDraft);
+ await page.getByRole('button',{name:'添加文献',exact:true}).click();
+ await page.getByRole('textbox',{name:'论文标题 必填'}).waitFor();
+ assert.equal(await page.getByRole('button',{name:'收起导入',exact:true}).isVisible(),true,'mobile detail must retain the open import panel controls');
+ assert.equal(await page.getByPlaceholder('选择文件，或粘贴 BibTeX / RIS 内容').inputValue(),importDraft);
+ await page.getByRole('button',{name:'收起导入',exact:true}).click();
+ assert.equal(await page.getByPlaceholder('选择文件，或粘贴 BibTeX / RIS 内容').isVisible(),false);
+ await page.getByRole('button',{name:'返回列表',exact:true}).click();
+ await page.setViewportSize({width:1280,height:800});
  await page.getByRole('button',{name:'导入文献',exact:true}).click();
  await page.getByPlaceholder('选择文件，或粘贴 BibTeX / RIS 内容').fill('@article{update,title={Updated DOI},doi={https://doi.org/10.1234/abc}}\n@article{new,title={Imported paper},doi={10.1234/new}}');
  await page.getByRole('button',{name:'预览导入',exact:true}).click();
@@ -87,6 +99,7 @@ try {
  assert.equal(await page.getByRole('searchbox',{name:'搜索标题、作者或笔记',exact:true}).inputValue(),'DOI');
  await page.getByRole('searchbox',{name:'搜索标题、作者或笔记',exact:true}).fill('');
  await page.waitForFunction(()=>document.querySelectorAll('.reference-row').length===39);
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
  await page.locator('.reference-list').evaluate(element=>element.scrollTop=1200);
  const scroll=await page.locator('.reference-list').evaluate(element=>element.scrollTop);assert.ok(scroll>1000);
  await page.evaluate(({project,id})=>window.testRouter.push(`/projects/${project}/materials/doc/${id}`),{project,id:document.id});

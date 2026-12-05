@@ -149,7 +149,7 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
     <PinFeedback />
     <p v-if="notice" role="status" class="save-notice">{{ notice }} <button class="text-button" @click="notice = ''" aria-label="关闭保存提示"><X :size="14" /></button></p>
     <template v-if="detail">
-      <nav class="detail-navigation" aria-label="结果导航"><PinControl v-if="detailResult" kind="result" :resource-id="detailResult.id" :title="detailResult.title" /><button class="text-button" @click="closeDetail"><ArrowLeft :size="16" />返回结果列表</button></nav>
+      <nav class="detail-navigation" aria-label="结果导航"><button class="text-button" @click="closeDetail"><ArrowLeft :size="16" />返回结果列表</button><PinControl v-if="detailResult" kind="result" :resource-id="detailResult.id" :title="detailResult.title" /></nav>
       <p v-if="detailError" class="error" role="alert">{{ detailError }}</p>
       <ResultCard v-else :key="`${detail.resultId}:${detail.revision ?? 'latest'}:${detailReload}`" :result-id="detail.resultId" :project-id="projectId" :revision="detail.revision" @loaded="detailResult = $event" />
       <p v-if="lineage" class="result-lineage">统计来源：<RouterLink :to="detailLocation(lineage.result_id!, lineage.revision)">来源数据表 v{{ lineage.revision }}</RouterLink></p>
@@ -160,7 +160,7 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
       </div>
     </template>
     <template v-else>
-    <header class="page-heading"><div><h1>结果与图表</h1></div><div class="heading-actions"><button aria-label="刷新结果" :disabled="loading" @click="pins.refresh(); loadResults(); loadContext()"><RefreshCw :size="16" /></button><button v-if="canManage" class="primary" :disabled="contextLoading || !runs.length" @click="composer = {}"><Plus :size="17" />添加结果</button></div></header>
+    <header class="page-heading"><div><h1>结果与图表</h1></div><div class="heading-actions"><button class="icon-button" aria-label="刷新结果" :disabled="loading" @click="pins.refresh(); loadResults(); loadContext()"><RefreshCw :size="16" /></button><button v-if="canManage" class="primary" :disabled="contextLoading || !runs.length" @click="composer = {}"><Plus :size="17" />添加结果</button></div></header>
     <p v-if="contextError" class="error" role="alert">运行与附件读取失败：{{ contextError }} <button @click="loadContext">重试</button></p>
     <div class="result-filters"><label class="search-field"><span>搜索结果</span><div><Search :size="16" aria-hidden="true" /><input v-model="search" type="search" placeholder="搜索标题或标识" /></div></label><label>类型<AppSelect :model-value="kind" :options="kinds" @update:model-value="filter($event, 'kind')" /></label><label>运行<AppSelect :model-value="runId" :options="runOptions" @update:model-value="filter($event, 'run')" /></label></div>
     <button v-if="appliedSearch || kind || runId" class="text-button clear-result-filters" @click="clearFilters">清除筛选</button>
@@ -188,7 +188,7 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
     </template>
     <ResultComposer v-if="composer" :open="true" :project-id="projectId" :runs="runs" :result-id="composer.resultId" @update:open="!$event && (composer = undefined)" @saved="saved" />
     <ResultAggregate v-if="aggregate" :open="true" :result-id="aggregate.resultId" :revision="aggregate.revision" :output-result-id="aggregate.outputResultId" @update:open="!$event && (aggregate = undefined)" @saved="saved" />
-    <DialogRoot :open="comparing" @update:open="comparing = $event"><DialogPortal><DialogOverlay class="result-overlay" /><DialogContent class="result-detail-dialog comparison-dialog"><header class="result-detail-heading"><div><DialogTitle>比较实验结果</DialogTitle><DialogDescription>各份结果可独立选择版本，指标按名称与单位对照。</DialogDescription></div><DialogClose aria-label="关闭结果比较"><X :size="18" /></DialogClose></header><div class="result-detail-body"><ResultComparison v-if="comparing" :result-ids="selected" /></div></DialogContent></DialogPortal></DialogRoot>
+    <DialogRoot :open="comparing" @update:open="comparing = $event"><DialogPortal><DialogOverlay class="result-overlay" /><DialogContent class="result-detail-dialog comparison-dialog"><header class="result-detail-heading"><div><DialogTitle>比较实验结果</DialogTitle><DialogDescription>各份结果可独立选择版本，指标按名称与单位对照。</DialogDescription></div><DialogClose class="icon-button" aria-label="关闭结果比较"><X :size="18" /></DialogClose></header><div class="result-detail-body"><ResultComparison v-if="comparing" :result-ids="selected" /></div></DialogContent></DialogPortal></DialogRoot>
   </section>
 </template>
 <style scoped>
@@ -227,7 +227,7 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
 .artifact-item img { width: 56px; height: 56px; object-fit: contain; flex-shrink: 0; }
 .artifact-item svg { flex-shrink: 0; }
 .artifact-item small { display: block; color: var(--muted); font-size: 11px; }
-.detail-navigation { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-5); }
+.detail-navigation { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-5); }
 .detail-navigation button { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 13px; }
 .detail-actions { display: flex; flex-wrap: wrap; gap: var(--control-gap); margin-top: var(--space-4); padding-top: var(--space-4); border-top: 1px solid var(--border); }
 .detail-actions button { font-size: 12px; }
@@ -240,7 +240,7 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
 .result-detail-heading { padding: var(--panel-padding); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; gap: var(--space-4); }
 .result-detail-heading h2 { font-size: 19px; margin: 0; }
 .result-detail-heading p { font-size: 13px; color: var(--muted); margin: var(--space-2) 0 0; }
-.result-detail-body { padding: var(--panel-padding); overflow: auto; min-height: 0; }
+.result-detail-body { padding: var(--panel-padding); overflow: auto; overscroll-behavior: contain; min-height: 0; }
 @media(max-width: 1100px) {
   .result-columns { display: none; }
   .result-row { grid-template-columns: 18px minmax(0, 1fr) 68px; gap: var(--space-2) var(--space-3); }

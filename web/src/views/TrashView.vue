@@ -130,9 +130,9 @@ onBeforeUnmount(() => { session++; listController?.abort(); actionController?.ab
 <style scoped>
 .trash-page > .page-heading { flex-direction: row; align-items: flex-start; }
 .trash-filters { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-5); }
-.trash-search { display: flex; flex-direction: row; align-items: center; flex: 1; max-width: 420px; gap: var(--space-2); padding-inline: var(--space-3); border: 1px solid var(--border); border-radius: 5px; color: var(--muted); }
+.trash-search { display: flex; flex-direction: row; align-items: center; flex: 1; max-width: 420px; gap: var(--space-2); padding-inline: var(--space-3); background: var(--surface); border: 1px solid #d6dbe1; border-radius: 6px; color: var(--muted); }
 .trash-search svg { flex-shrink: 0; }
-.trash-search input { min-width: 0; padding-inline: 0; border: 0; background: transparent; }
+.trash-search input { min-width: 0; min-height: 38px; padding-inline: 0; border: 0; background: transparent; }
 .trash-search:focus-within { border-color: var(--accent); }
 .trash-filters :deep(.app-select-trigger) { width: 150px; }
 .trash-count { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
@@ -154,6 +154,7 @@ onBeforeUnmount(() => { session++; listController?.abort(); actionController?.ab
 .trash-empty h2 { margin: var(--space-3) 0 var(--space-2); color: var(--ink); font-size: 16px; }
 .trash-empty p { font-size: 13px; }
 @media (max-width: 850px) {
+  .trash-search input { min-height: 42px; }
   .trash-columns { display: none; }
   .trash-row { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2) var(--space-3); padding-block: var(--space-4); }
   .trash-title { grid-column: 1 / -1; }

@@ -145,7 +145,7 @@ onBeforeUnmount(() => {
             <DialogTitle class="history-title">版本历史</DialogTitle>
             <DialogDescription class="history-description">查看、比较已保存版本；恢复后生成新版本。</DialogDescription>
           </div>
-          <DialogClose aria-label="关闭版本历史" :disabled="busy"><X :size="18" /></DialogClose>
+          <DialogClose class="icon-button" aria-label="关闭版本历史" :disabled="busy"><X :size="18" /></DialogClose>
         </header>
         <p v-if="error" class="error history-status" role="alert">{{ error }} <button @click="load">重试</button></p>
         <p v-else-if="loading" class="history-status" role="status">正在读取版本…</p>
@@ -210,14 +210,15 @@ onBeforeUnmount(() => {
 .history-modes button[aria-pressed="true"] { color: var(--accent); background: #edf4f7; border-color: var(--accent); }
 .history-comparison { flex: 1; min-height: 0; }
 .history-layout { display: grid; grid-template-columns: 238px minmax(0, 1fr); flex: 1; min-height: 0; }
-.history-list { overflow-y: auto; border-right: 1px solid var(--border); padding: 8px; }
-.history-version { width: 100%; text-align: left; display: flex; align-items: flex-start; flex-direction: column; gap: 5px; padding: 12px; margin-bottom: 4px; border: 0; border-radius: 5px; }
+.history-list { overflow-y: auto; overscroll-behavior: contain; border-right: 1px solid var(--border); padding: 8px; }
+.history-version { width: 100%; text-align: left; display: flex; align-items: flex-start; flex-direction: column; gap: 5px; padding: 12px; margin-bottom: 4px; border: 0; background: transparent; border-radius: 5px; font-weight: 400; }
+.history-version:hover { background: var(--canvas); border-color: transparent; }
 .history-version.selected { background: #edf4f7; color: var(--accent); }
 .history-version strong { display: flex; gap: var(--control-gap); align-items: center; }
 .history-version strong span { font-size: 11px; font-weight: 400; }
 .history-version-title { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .history-version small { font-size: 12px; color: var(--muted); }
-.history-preview { min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; background: var(--canvas, #f7f8fa); }
+.history-preview { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; background: var(--canvas, #f7f8fa); }
 .history-preview-heading { padding: var(--space-4) var(--panel-padding); }
 .history-preview-heading h3 { margin: 0 0 5px; font-size: 17px; overflow-wrap: anywhere; }
 .history-preview-heading span, .history-reference-note { color: var(--muted); font-size: 12px; }
