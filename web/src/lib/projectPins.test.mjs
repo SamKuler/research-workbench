@@ -130,3 +130,53 @@ test('viewers see shared pins without editable controls',async()=>{
   assert.equal(await readPage.getByRole('img',{name:`已置顶：${docs[0].title}`,exact:true}).isVisible(),true);
   await viewer.close();
 });
+
+test('overview gathers all pin kinds, filters and expands them, and links directly to details',async()=>{
+  for (const [kind,item] of [['document',docs[0]],['document',docs[1]],['reference',references[0]],['reference',references[1]],['result',results[0]],['task',tasks[0]],['milestone',milestones[0]]]) {
+    const response=await context.request.put(base+`/api/pins/${kind}/${item.id}`,{data:{pinned:true}});assert.equal(response.status(),200);
+  }
+  await goto('overview');
+  const panel=page.getByRole('region',{name:'项目置顶',exact:true});
+  await panel.getByRole('button',{name:'展开全部（7）',exact:true}).click();
+  assert.equal(await panel.locator('.overview-pin-row').count(),7);
+  for (const [item,suffix] of [[docs[0],`materials/doc/${docs[0].id}`],[docs[1],`materials/deck/${docs[1].id}`],[references[0],`references/${references[0].id}`],[results[0],`results/${results[0].id}`],[tasks[0],`tasks/${tasks[0].id}`],[milestones[0],`roadmap/${milestones[0].id}`]]) {
+    assert.equal(await panel.getByRole('link').filter({hasText:item.title}).getAttribute('href'),`/projects/${project.id}/${suffix}`);
+  }
+  await panel.getByRole('combobox',{name:'置顶类型',exact:true}).click();await page.getByRole('option',{name:'材料（2）',exact:true}).click();
+  assert.equal(await panel.locator('.overview-pin-row').count(),2);
+  await panel.getByRole('combobox',{name:'置顶类型',exact:true}).click();await page.getByRole('option',{name:'全部类型（7）',exact:true}).click();
+  assert.equal(await panel.locator('.overview-pin-row').count(),6);
+  await capture('overview');
+  await panel.getByRole('link').filter({hasText:tasks[0].title}).click();await page.getByRole('dialog').waitFor();
+  assert(page.url().endsWith('/tasks/'+tasks[0].id));await page.getByRole('button',{name:'关闭任务表单',exact:true}).click();
+});
+
+test('overview unpins without navigating and preserves content on transient read errors',async()=>{
+  await goto('overview');
+  const panel=page.getByRole('region',{name:'项目置顶',exact:true});
+  await panel.getByRole('button',{name:`取消置顶：${milestones[0].title}`,exact:true}).click();
+  await page.waitForFunction(()=>document.querySelectorAll('.overview-pin-row').length===6);
+  assert(page.url().endsWith('/overview'));
+  const entries=await (await context.request.get(base+`/api/pins?project_id=${project.id}`)).json();assert(!entries.some(item=>item.resource_id===milestones[0].id));
+  await page.route('**/api/pins?**',route=>route.fulfill({status:503,json:{detail:'Synthetic failure'}}));
+  await panel.getByRole('button',{name:'刷新项目置顶',exact:true}).click();await panel.getByRole('alert').waitFor();
+  assert.equal(await panel.locator('.overview-pin-row').count(),6);
+  await page.reload();await panel.getByRole('alert').waitFor();assert.equal(await panel.locator('.pin-empty').count(),0);
+  await page.unroute('**/api/pins?**');await panel.getByRole('button',{name:'刷新置顶状态',exact:true}).click();await panel.locator('.overview-pin-row').first().waitFor();
+  await page.route('**/api/pins?**',route=>route.fulfill({status:404,json:{detail:'Resource not found'}}));
+  await panel.getByRole('button',{name:'刷新项目置顶',exact:true}).click();await panel.getByRole('alert').waitFor();assert.equal(await panel.locator('.overview-pin-row').count(),0);
+  await page.unroute('**/api/pins?**');
+});
+
+test('overview shared links remain usable for viewers on mobile and empty projects explain pinning',async()=>{
+  const reader=await browser.newContext({viewport:{width:390,height:844}});
+  await reader.request.post(base+'/api/auth/login',{data:{username:'pin-viewer',password:'synthetic-viewer-password'}});
+  const readPage=await reader.newPage();await readPage.goto(`${base}/projects/${project.id}/overview`);
+  const panel=readPage.getByRole('region',{name:'项目置顶',exact:true});await panel.locator('.overview-pin-row').first().waitFor();
+  assert.equal(await panel.locator('button.pin-control').count(),0);
+  assert.equal(await readPage.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+  await panel.getByRole('link').filter({hasText:references[1].title}).click();await readPage.waitForURL(`**/references/${references[1].id}`);await reader.close();
+  const emptyProject=await post('/projects',{name:'Empty synthetic project'});
+  await page.goto(`${base}/projects/${emptyProject.id}/overview`);
+  await page.locator('.pin-empty').waitFor();assert.equal(await page.locator('.overview-pin-row').count(),0);
+});

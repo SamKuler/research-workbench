@@ -11,6 +11,7 @@ import {
 } from 'lucide-vue-next';
 import { materialPath } from '../lib/materials';
 import PageLoading from '../components/PageLoading.vue';
+import OverviewPins from '../components/OverviewPins.vue';
 import { api, money, date, statusNames } from '../lib/api';
 import type { Project, Task, Run, Document } from '../lib/types';
 const props = defineProps<{ projectId?: string }>(),
@@ -110,6 +111,7 @@ const upcoming = computed(() =>
       {{ project ? '更新失败，当前显示上次读取的数据。' : '无法读取项目。' }}
       {{ error }} <button @click="load">重试</button>
     </p>
+    <OverviewPins v-if="projectId" :key="projectId" :project-id="projectId" />
     <PageLoading v-if="loading" label="正在读取项目…" />
     <div v-else-if="project" class="overview-layout">
       <section class="research-shelf">

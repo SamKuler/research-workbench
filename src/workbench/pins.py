@@ -2,7 +2,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, literal, or_, select, union_all
 
 from . import db
 from .access import Principal, authorize
@@ -30,14 +30,44 @@ def pinned_at(resource, kind: PinKind):
     ).correlate(resource).scalar_subquery()
 
 
+def pin_details(conn, project_id):
+    pins = db.project_pins
+    queries = []
+    for kind, resource in RESOURCES.items():
+        query = select(
+            pins.c.kind, pins.c.resource_id, pins.c.pinned_at, resource.c.title,
+            (resource.c.kind if kind in {"document", "result"} else literal(None)).label("resource_kind"),
+            (resource.c.revision if kind == "result" else resource.c.version if "version" in resource.c else literal(None)).label("version"),
+            (resource.c.status if "status" in resource.c else literal(None)).label("status"),
+            (resource.c.archived_at if kind == "document" else literal(None)).label("archived_at"),
+        ).select_from(pins.join(resource, and_(
+            pins.c.resource_id == resource.c.id, pins.c.project_id == resource.c.project_id,
+        ))).where(pins.c.project_id == str(project_id), pins.c.kind == kind)
+        if "deleted_at" in resource.c:
+            query = query.where(resource.c.deleted_at.is_(None))
+        if kind == "result":
+            history = resource.alias("pin_result_history")
+            latest = select(func.max(history.c.revision)).where(
+                history.c.id == pins.c.resource_id, history.c.project_id == pins.c.project_id,
+            ).correlate(pins).scalar_subquery()
+            query = query.where(resource.c.revision == latest)
+        queries.append(query)
+    summaries = union_all(*queries).subquery()
+    return db.fetch(conn, select(summaries).order_by(
+        summaries.c.pinned_at.desc(), summaries.c.kind, summaries.c.resource_id,
+    ))
+
+
 def router(engine):
     api = APIRouter()
     pins = db.project_pins
 
     @api.get("/pins")
-    def list_pins(project_id: UUID, actor: Principal):
+    def list_pins(project_id: UUID, actor: Principal, include_details: bool = False):
         with engine.connect() as conn:
             authorize(conn, actor, project_id)
+            if include_details:
+                return pin_details(conn, project_id)
             visible = []
             for kind, resource in RESOURCES.items():
                 exists = select(resource.c.id).where(

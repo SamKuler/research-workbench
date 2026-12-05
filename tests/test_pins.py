@@ -159,3 +159,55 @@ def test_pin_payload_validation_and_unknown_resources(client):
     assert client.put(f'/api/pins/task/{item["id"]}', json={"pinned": True, "project_id": pid}).status_code == 422
     assert client.put(f'/api/pins/budget/{item["id"]}', json={"pinned": True}).status_code == 422
     assert client.put('/api/pins/task/00000000-0000-0000-0000-000000000001', json={"pinned": True}).status_code == 404
+
+
+def test_pin_details_join_current_metadata_without_content_or_duplicate_revisions(client):
+    pid = project(client)['id']
+    items = {kind: resource(client, pid, kind, f'Synthetic {kind}') for kind in ('document', 'reference', 'result', 'task', 'milestone')}
+    deck = posted(client, '/api/documents', {'project_id': pid, 'kind': 'deck', 'title': 'Synthetic deck'})
+    for kind, item in items.items():
+        assert pin(client, kind, item).status_code == 200
+    assert pin(client, 'document', deck).status_code == 200
+    archived = client.patch('/api/documents/' + deck['id'] + '/archive', json={'archived': True, 'version': deck['version']})
+    assert archived.status_code == 200
+    result = items['result']
+    latest = posted(client, f'/api/runs/{result["run_id"]}/results', {
+        'key': result['key'], 'title': 'Revised measurement', 'kind': 'metrics',
+        'payload': {'values': {'score': 7}}, 'expected_revision': result['revision'],
+    })
+    document = items['document']
+    updated = client.put('/api/documents/' + document['id'], json={
+        'title': 'Revised document', 'content': {'type': 'doc', 'content': []}, 'version': document['version'],
+    })
+    assert updated.status_code == 200
+    response = client.get('/api/pins', params={'project_id': pid, 'include_details': True})
+    assert response.status_code == 200, response.text
+    rows = response.json()
+    assert len(rows) == 6 and len({(row['kind'], row['resource_id']) for row in rows}) == 6
+    assert rows[0]['resource_id'] == deck['id']
+    assert rows[0]['resource_kind'] == 'deck' and rows[0]['archived_at']
+    by_id = {row['resource_id']: row for row in rows}
+    assert by_id[result['id']]['title'] == latest['title'] and by_id[result['id']]['version'] == latest['revision']
+    assert by_id[document['id']]['title'] == updated.json()['title']
+    assert by_id[items['task']['id']]['status'] == items['task']['status']
+    assert all(set(row) == {'kind', 'resource_id', 'pinned_at', 'title', 'resource_kind', 'version', 'status', 'archived_at'} for row in rows)
+    assert all(set(row) == {'kind', 'resource_id', 'pinned_at'} for row in listed(client, pid))
+    assert client.delete('/api/tasks/' + items['task']['id']).status_code == 204
+    assert len(client.get('/api/pins', params={'project_id': pid, 'include_details': True}).json()) == 5
+
+
+def test_pin_details_use_project_read_access_and_hide_inaccessible_titles(client):
+    pid = project(client)['id']
+    item = resource(client, pid, 'document', 'Shared summary')
+    assert pin(client, 'document', item).status_code == 200
+    with TestClient(client.app) as viewer:
+        posted(viewer, '/api/auth/accept-invite', acceptance(invite(client, pid, 'viewer'), 'summary-viewer'))
+        params = {'project_id': pid, 'include_details': True}
+        assert viewer.get('/api/pins', params=params).json()[0]['title'] == item['title']
+        private = project(viewer, 'Private summaries')['id']
+        hidden = resource(viewer, private, 'reference', 'Private title')
+        assert pin(viewer, 'reference', hidden).status_code == 200
+        assert client.get('/api/pins', params={'project_id': private, 'include_details': True}).status_code == 404
+        assert len(client.get('/api/pins', params=params).json()) == 1
+    token = posted(client, f'/api/projects/{pid}/tokens', {'name': 'Summary reader', 'permissions': ['read']})
+    assert client.get('/api/pins', params=params, headers={'Authorization': 'Bearer ' + token['token']}).json()[0]['title'] == item['title']

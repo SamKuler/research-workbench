@@ -20,7 +20,7 @@ const route = useRoute(), router = useRouter(), detailError = ref('');
 const results = ref<Result[]>([]), artifacts = ref<Artifact[]>([]), runs = ref<Run[]>([]), error = ref(''), contextError = ref(''), loading = ref(true), contextLoading = ref(false), loaded = ref(false);
 const search = ref(''), appliedSearch = ref(''), kind = ref(''), runId = ref(''), page = ref(0), hasNext = ref(false), selected = ref<string[]>([]), comparing = ref(false), notice = ref('');
 const composer = ref<{ resultId?: string }>(), aggregate = ref<{ resultId: string; revision: number; outputResultId?: string }>(), detail = ref<{ resultId: string; revision?: number }>(), detailResult = ref<Result>();
-const pins = useProjectPins(() => props.projectId, () => { if (page.value) updateListQuery({ page: undefined }); else void loadResults(); });
+const pins = useProjectPins(() => props.projectId, { onChange: () => { if (page.value) updateListQuery({ page: undefined }); else void loadResults(); } });
 const pageSize = 20, detailReload = ref(0);
 const role = inject(projectRoleKey), canManage = computed(() => canRun(role?.value));
 const kinds = [{ value: '', label: '全部类型' }, { value: 'classification', label: '评估汇总' }, { value: 'metrics', label: '指标' }, { value: 'table', label: '数据表' }, { value: 'chart', label: '图表' }, { value: 'text', label: '文本' }, { value: 'image', label: '图片' }, { value: 'file', label: '文件' }];
