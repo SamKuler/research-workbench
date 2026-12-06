@@ -200,6 +200,56 @@ class Client:
         resolved_version = self.get_milestone(milestone_id)["version"] if version is None else version
         self._request("DELETE", f"milestones/{_id(milestone_id)}", params={"version": resolved_version})
 
+    def list_experiments(self, project_id: str) -> list[dict[str, Any]]:
+        """Read root experiments and sub-experiments with progress and cost summaries."""
+        return self._request("GET", "experiments", params={"project_id": project_id})
+
+    def get_experiment(self, experiment_id: str) -> dict[str, Any]:
+        """Read an experiment with its summary and direct children."""
+        return self._request("GET", f"experiments/{_id(experiment_id)}")
+
+    def create_experiment(
+        self,
+        project_id: str,
+        title: str,
+        *,
+        parent_id: str | None = None,
+        description: str = "",
+        config: dict[str, Any] | None = None,
+        task_id: str | None = None,
+        milestone_id: str | None = None,
+        budget_usd: float | None = None,
+        budget_cny: float | None = None,
+        target_runs: int = 1,
+        due_at: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a root experiment, or a child using the root's parent_id."""
+        return self._request("POST", "experiments", json={
+            "project_id": project_id, "title": title, "parent_id": parent_id,
+            "description": description, "config": {} if config is None else config,
+            "task_id": task_id, "milestone_id": milestone_id,
+            "budget_usd": budget_usd, "budget_cny": budget_cny,
+            "target_runs": target_runs, "due_at": due_at,
+        })
+
+    def update_experiment(
+        self, experiment_id: str, *, version: int | None = None, **fields: Any,
+    ) -> dict[str, Any]:
+        """Patch fields using an observed version; None clears nullable fields."""
+        resolved_version = self.get_experiment(experiment_id)["version"] if version is None else version
+        return self._request("PATCH", f"experiments/{_id(experiment_id)}",
+                             json={"version": resolved_version, **fields})
+
+    def delete_experiment(self, experiment_id: str, *, version: int | None = None) -> None:
+        """Move an experiment to trash; move active children first."""
+        resolved_version = self.get_experiment(experiment_id)["version"] if version is None else version
+        self._request("DELETE", f"experiments/{_id(experiment_id)}", params={"version": resolved_version})
+
+    def assign_run_experiment(self, run_id: str, experiment_id: str | None) -> dict[str, Any]:
+        """Assign an existing run to a sub-experiment, or clear its assignment."""
+        return self._request("PUT", f"runs/{_id(run_id)}/experiment",
+                             json={"experiment_id": experiment_id})
+
     def tasks(self, project_id: str) -> list[dict[str, Any]]:
         return self._request("GET", "tasks", params={"project_id": project_id})
 
@@ -358,6 +408,8 @@ class Client:
         project_id: str,
         *,
         task_id: str | None = None,
+        experiment_id: str | None = None,
+        unassigned: bool = False,
         status: str | None = None,
         search: str | None = None,
         limit: int | None = None,
@@ -366,6 +418,8 @@ class Client:
         params: dict[str, Any] = {"project_id": project_id}
         for key, value in (
             ("task_id", task_id),
+            ("experiment_id", experiment_id),
+            ("unassigned", True if unassigned else None),
             ("status", status),
             ("search", search),
             ("limit", limit),
@@ -635,6 +689,7 @@ class Client:
         project_id: str | None = None,
         *,
         run_id: str | None = None,
+        experiment_id: str | None = None,
         kind: str | None = None,
         search: str | None = None,
         limit: int = 200,
@@ -642,7 +697,7 @@ class Client:
         include_payload: bool = False,
     ) -> list[dict[str, Any]]:
         """Read a page of latest revisions; payloads are optional for lists."""
-        params = {"project_id": project_id, "run_id": run_id, "kind": kind,
+        params = {"project_id": project_id, "run_id": run_id, "experiment_id": experiment_id, "kind": kind,
                   "search": search, "limit": limit, "offset": offset,
                   "include_payload": include_payload}
         return self._request("GET", "results", params={
@@ -668,8 +723,11 @@ class Client:
         config: dict[str, Any] | None = None,
         task_id: str | None = None,
         parent_run_id: str | None = None,
+        *,
+        experiment_id: Any = _UNSET,
     ) -> Run:
-        return Run(self, project_id, name, total, config, task_id, parent_run_id)
+        return Run(self, project_id, name, total, config, task_id, parent_run_id,
+                   experiment_id=experiment_id)
 
 
 class Run:
@@ -684,6 +742,8 @@ class Run:
         config: dict[str, Any] | None,
         task_id: str | None,
         parent_run_id: str | None = None,
+        *,
+        experiment_id: Any = _UNSET,
     ) -> None:
         self._client = client
         self._create = {
@@ -697,6 +757,10 @@ class Run:
             self._create["parent_run_id"] = parent_run_id
             if task_id is None:
                 self._create.pop("task_id")
+        if experiment_id is not _UNSET:
+            self._create["experiment_id"] = experiment_id
+            if experiment_id is not None and task_id is None:
+                self._create.pop("task_id", None)
         self.id: str | None = None
         self._enter_attempted = False
         self._finalize_attempted = False

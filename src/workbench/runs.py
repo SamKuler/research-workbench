@@ -16,8 +16,9 @@ from .costs import (
 )
 from .results import finalize_results, publish, publish_metrics
 from .notifications import run_changed
+from .experiments import experiment_run_ids, validate_run_experiment
 from .projects import authorize_task_run
-from .schemas import Heartbeat, MetricBatch, RecordBatch, RunCreate, RunPatch
+from .schemas import Heartbeat, MetricBatch, RecordBatch, RunCreate, RunPatch, RunExperiment
 
 STALE_AFTER = timedelta(seconds=120)
 TASK_OUTCOME = {"completed": "done", "failed": "failed", "cancelled": "todo"}
@@ -117,11 +118,15 @@ def router(engine):
 
     @api.get("/runs")
     def list_runs(actor: Principal, project_id: UUID | None = None, task_id: UUID | None = None,
-                  search: str | None = None,
+                  search: str | None = None, experiment_id: UUID | None = None, unassigned: bool = False,
                   status: Literal["running", "completed", "failed", "cancelled"] | None = None,
                   limit: Annotated[int | None, Query(ge=1, le=1000)] = None,
                   offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0):
+        if experiment_id is not None and unassigned:
+            raise HTTPException(422, "Choose experiment_id or unassigned")
         query = select(runs).order_by(runs.c.created_at.desc(), runs.c.id.desc())
+        if unassigned:
+            query = query.where(runs.c.experiment_id.is_(None))
         if search:
             query = query.where(runs.c.name.icontains(search, autoescape=True))
         if status is not None:
@@ -129,6 +134,8 @@ def router(engine):
         if task_id is not None:
             query = query.where(runs.c.task_id == str(task_id))
         with engine.connect() as conn:
+            if experiment_id is not None:
+                query = query.where(runs.c.id.in_(experiment_run_ids(conn, actor, experiment_id, project_id)))
             visible = scope(conn, actor, query, runs.c.project_id, project_id)
             return public_runs(conn, db.fetch(conn, visible.limit(limit).offset(offset)))
 
@@ -146,6 +153,11 @@ def router(engine):
                 if "task_id" in payload.model_fields_set and values["task_id"] != parent["task_id"]:
                     raise HTTPException(409, "Parent and new run must belong to the same task")
                 values["task_id"] = parent["task_id"]
+                if "experiment_id" not in payload.model_fields_set:
+                    values["experiment_id"] = parent["experiment_id"]
+            experiment = validate_run_experiment(conn, actor, payload.project_id, values["experiment_id"])
+            if experiment is not None and "task_id" not in payload.model_fields_set and payload.parent_run_id is None:
+                values["task_id"] = experiment["task_id"]
             timestamp = db.now()
             if values["task_id"]:
                 task = db.get(conn, tasks, values["task_id"])
@@ -169,6 +181,15 @@ def router(engine):
         with engine.connect() as conn:
             run = db.get(conn, runs, run_id)
             authorize_run(conn, actor, run)
+            return public_run(run, load_project_pricing(conn, run["project_id"]))
+
+    @api.put("/runs/{run_id}/experiment")
+    def assign_experiment(run_id: UUID, payload: RunExperiment, actor: Principal):
+        with db.write_transaction(engine) as conn:
+            run = db.get(conn, runs, run_id)
+            authorize_run(conn, actor, run, "runs:write")
+            validate_run_experiment(conn, actor, run["project_id"], payload.experiment_id)
+            run = db.update(conn, runs, run_id, payload.values())
             return public_run(run, load_project_pricing(conn, run["project_id"]))
 
     @api.get("/runs/{run_id}/related")

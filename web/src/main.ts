@@ -8,6 +8,7 @@ import App from './App.vue';
 import OverviewView from './views/OverviewView.vue';
 const TasksView = () => import('./views/TasksView.vue');
 const RunsView = () => import('./views/RunsView.vue');
+const ExperimentsView = () => import('./views/ExperimentsView.vue');
 const DocumentsView = () => import('./views/DocumentsView.vue');
 const SlidesView = () => import('./components/SlidesView.vue');
 import AuthView from './components/AuthView.vue';
@@ -82,6 +83,7 @@ const router = createRouter({
       roadmap: RoadmapView,
       tasks: TasksView,
       runs: RunsView,
+      experiments: ExperimentsView,
       results: ResultsView,
       references: ReferencesView,
       settings: ProjectSettingsView,

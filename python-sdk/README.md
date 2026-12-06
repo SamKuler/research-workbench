@@ -139,3 +139,35 @@ python examples/general_results.py --project-id PROJECT_ID --output /tmp/general
 显式 `expected_revision` 的版本前置条件优先于相同内容判断。若服务器已经写入、响应在网络中丢失，SDK 重发同一 CAS 请求可能得到 409；此时读取最新内容和版本核对写入结果，再决定后续更新。省略版本前置条件的相同内容发布可直接幂等重试。
 
 运行终结会保存最终状态的结果修订。终态补写已有结果前，重新读取当前 revision 作为 CAS 前置条件；已保存的固定版本继续可读。
+
+## 实验、子实验与运行
+
+项目的“实验”按两层组织研究条件：根实验汇总目标，子实验保存具体条件，每次执行创建独立运行。子实验可设置成功运行目标、USD/CNY 预算、截止时间、关联任务和里程碑。配置作为实验计划保存，执行时由脚本明确传入运行配置。
+
+```python
+with Client.from_env() as client:
+    experiment = client.create_experiment(project_id, "方法对比")
+    condition = client.create_experiment(
+        project_id, "条件 A", parent_id=experiment["id"],
+        target_runs=3, config={"method": "A"}, budget_usd=10,
+    )
+    for seed in range(3):
+        with client.run(
+            project_id, f"条件 A / seed={seed}",
+            experiment_id=condition["id"],
+            config={**condition["config"], "seed": seed},
+        ) as run:
+            # 在此执行实际实验，使用 run 上报其进度与产物。
+            execute_experiment(run)
+    summary = client.get_experiment(experiment["id"])["summary"]
+```
+
+`list_experiments(project_id)` 返回根实验和子实验的扁平列表，每项带 `summary`；`get_experiment(id)` 还返回直接子实验 `children`。运行分页用 `runs(project_id, experiment_id=id, limit=50, offset=0)`，结果分页用 `list_results(project_id, experiment_id=id)`。根实验筛选覆盖其子实验的运行和结果。
+
+`update_experiment(id, version=current["version"], **fields)` 更新提供的字段；日期、预算和关联可用 `None` 清空。父级与所属项目在创建时确定。管理实验需要 `tasks:write`；运行上报沿用 `runs:write` 和创建者限制。
+
+`run(..., experiment_id=子实验ID)` 创建归属于子实验的运行。省略 `task_id` 时采用子实验的关联任务；任务分配、认领及执行权限仍按现有规则校验。重跑传 `parent_run_id` 并省略 `experiment_id` 时继承来源归属。显式传 `experiment_id=None` 创建未归属运行。历史运行可用 `assign_run_experiment(run_id, child_id)` 调整归属，传 `None` 清空；任务、结果 ID 和固定修订引用保持原值。
+
+进度按各子实验达到的成功运行数和目标计算，单个子实验超出目标的重复运行仅增加运行统计。所有尝试均计入费用，包括失败、重跑和回收站子实验的运行。USD/CNY 分别保留，缺少人民币汇率时 `total_cost_usd` 为 `None`；`unreported_runs` 提示缺失账单，`estimated_cost_usd` 标明估算部分。实验预算用于该实验范围的核对，与项目及任务预算分别展示。
+
+`delete_experiment(id, version=...)` 移入回收站；删除根实验前需先移入其活跃子实验。通过 `restore_trash("experiment", id, deleted_at=...)` 恢复，先恢复父实验再恢复子实验。永久删除子实验会解除运行归属，运行与结果继续保留。永久删除根实验前需处理其全部子实验。

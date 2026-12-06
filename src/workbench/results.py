@@ -21,6 +21,7 @@ from pydantic import ValidationError
 
 from . import db
 from .pins import pinned_at
+from .experiments import experiment_run_ids
 from .notifications import run_changed
 from .costs import run_total_usd
 from .access import Principal, authorize, authorize_run, scope
@@ -269,7 +270,7 @@ def router(engine, artifact_directory: Path | None = None):
 
     @api.get("/results")
     def list_results(actor: Principal, project_id: UUID | None = None, run_id: UUID | None = None,
-                     kind: str | None = None, search: str | None = None,
+                     kind: str | None = None, search: str | None = None, experiment_id: UUID | None = None,
                      limit: Annotated[int, Query(ge=1, le=1000)] = 200,
                      offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0, include_payload: bool = False,
                      pinned_first: bool = False):
@@ -279,6 +280,8 @@ def router(engine, artifact_directory: Path | None = None):
             if run_id is not None:
                 authorize_run(conn, actor, db.get(conn, db.runs, run_id))
                 latest = latest.where(results.c.run_id == str(run_id))
+            if experiment_id is not None:
+                latest = latest.where(results.c.run_id.in_(experiment_run_ids(conn, actor, experiment_id, project_id)))
             latest = latest.group_by(results.c.id).subquery()
             columns = public_columns if include_payload else [column for column in public_columns if column.name != "payload"]
             query = select(*columns).join(

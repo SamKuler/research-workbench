@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import shutil
 import stat
+import tomllib
 from zipfile import ZipFile, ZipInfo
 
 from fastapi.testclient import TestClient
@@ -177,10 +178,11 @@ def test_real_packaged_skill_zip_passes_manifest_and_self_update_verification(tm
     updater = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(updater)
 
+    sdk_version = tomllib.loads((repo_root / "python-sdk/pyproject.toml").read_text())["project"]["version"]
     raw = zip_path.read_bytes()
     with ZipFile(zip_path) as archive:
         manifest = json.loads(archive.read("research-workbench/skill-manifest.json").decode("utf-8"))
-        assert manifest["sdk_version"] == "0.2.0"
+        assert manifest["sdk_version"] == sdk_version
         assert "scripts/update_skill.py" in manifest["files"]
         assert "assets/python-sdk/src/research_workbench/client.py" in manifest["files"]
 
@@ -192,7 +194,7 @@ def test_real_packaged_skill_zip_passes_manifest_and_self_update_verification(tm
         expected_archive_sha256=hashlib.sha256(raw).hexdigest(),
         expected_content_sha256=manifest["content_sha256"],
     )
-    assert result["sdk_version"] == "0.2.0"
+    assert result["sdk_version"] == sdk_version
     assert (target / "scripts/update_skill.py").is_file()
     assert (target / "assets/python-sdk/src/research_workbench/client.py").is_file()
 

@@ -7,6 +7,7 @@ import { projectRoleKey, canRun, canEditProject } from '../lib/access';
 import type { Run, Task } from '../lib/types';
 import RunComparison from '../components/RunComparison.vue';
 import RunResults from '../components/RunResults.vue';
+import RunExperimentLink from '../components/RunExperimentLink.vue';
 import PageLoading from '../components/PageLoading.vue';
 import AppSelect from '../components/ui/AppSelect.vue';
 import { useListState } from '../lib/useListState';
@@ -37,7 +38,7 @@ const listQuery = computed(() => ({ ...route.query }));
 const listState = useListState('runs', () => props.projectId, () => loaded.value && !props.itemId);
 let request = 0, rateRequest = 0, relatedRequest = 0, tasksRequest = 0;
 let initializedListProject = '';
-const filterKeys = ['search', 'status', 'task_id', 'page'] as const;
+const filterKeys = ['search', 'status', 'task_id', 'page', 'experiment_id', 'unassigned'] as const;
 let controller: AbortController | undefined;
 const active = (run?: Run) => run?.status === 'running';
 const unavailable = (reason: unknown) => reason instanceof ApiError && [401, 403, 404].includes(reason.status);
@@ -105,6 +106,8 @@ async function load() {
       if (queryText('search').trim()) params.set('search', queryText('search').trim());
       if (status.value) params.set('status', status.value);
       if (taskId.value) params.set('task_id', taskId.value);
+      if (queryText('experiment_id')) params.set('experiment_id', queryText('experiment_id'));
+      else if (queryText('unassigned') === 'true') params.set('unassigned', 'true');
       const data = await api<Run[]>(`/runs?${params}`, { signal: controller.signal });
       if (seq !== request) return;
       runs.value = data.slice(0, 50);
@@ -136,7 +139,7 @@ function changeFilters(changes: Record<string, string | undefined>) {
 function submitSearch() { changeFilters({ search: search.value.trim() || undefined }); }
 function changePage(value: number) { listState.resetScroll(); void router.push({ query: { ...route.query, page: value > 1 ? String(value) : undefined } }); }
 watch(() => props.projectId, () => { tasks.value = []; tasksError.value = ''; if (!props.itemId) void loadTasks(); }, { immediate: true });
-watch(() => [props.projectId, props.itemId, queryText('search'), status.value, taskId.value, page.value], () => {
+watch(() => [props.projectId, props.itemId, queryText('search'), status.value, taskId.value, page.value, queryText('experiment_id'), queryText('unassigned')], () => {
   if (!props.itemId && initializedListProject !== props.projectId) {
     initializedListProject = props.projectId;
     if (!filterKeys.some(key => Object.hasOwn(route.query, key))) {
@@ -204,6 +207,7 @@ with Client.from_env() as client:
         project_id=${JSON.stringify(run.project_id)},
         name=${JSON.stringify(run.name + ' · 重跑')},
         parent_run_id=${JSON.stringify(run.id)},
+${run.experiment_id ? `        experiment_id=${JSON.stringify(run.experiment_id)},\n` : ''}
 ${run.task_id ? `        task_id=${JSON.stringify(run.task_id)},\n` : ''}        total=${run.total ?? 'None'},
         config=config,
     ) as run:
@@ -308,6 +312,7 @@ const snippet = computed(
       <p class="help">在实验机器上执行，并设置超时、预算与上报逻辑。</p>
       <p v-if="copyStatus" role="status">{{ copyStatus }}</p>
     </section>
+    <p v-if="!itemId && (queryText('experiment_id') || queryText('unassigned') === 'true')" class="help">{{ queryText('experiment_id') ? '当前实验的运行' : '未归属运行' }} <button class="text-button" @click="changeFilters({experiment_id: undefined, unassigned: undefined})">查看全部运行</button></p>
     <form v-if="!itemId" class="run-filters" role="search" @submit.prevent="submitSearch">
       <label class="run-search">搜索运行<div><input v-model="search" type="search" aria-label="搜索运行" placeholder="按运行名称搜索" /><button type="submit" aria-label="应用运行搜索"><Search :size="16" /></button></div></label>
       <label>运行状态<AppSelect :model-value="status" :options="statusOptions" aria-label="运行状态" @update:model-value="changeFilters({ status: $event || undefined })" /></label>
@@ -323,6 +328,7 @@ const snippet = computed(
       ><div v-if="current.config.demo" class="notice">
         合成样例运行，用于验证上报和结果引用流程。
       </div>
+      <RunExperimentLink :run="current" @changed="refresh" />
       <p v-if="current.parent_run_id" class="run-origin">基于运行
         <RouterLink :to="{ path: `/projects/${projectId}/runs/${current.parent_run_id}`, query: listQuery }">{{ parent?.name || current.parent_run_id }}</RouterLink>
       </p>

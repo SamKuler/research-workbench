@@ -10,8 +10,9 @@ from .access import Principal, authorize
 from .documents import snapshot
 from .schemas import Input
 
-TrashKind = Literal['task', 'reference', 'expense', 'document', 'milestone']
+TrashKind = Literal['task', 'reference', 'expense', 'document', 'milestone', 'experiment']
 RESOURCES = {
+    'experiment': (db.experiments, 'tasks:write'),
     'milestone': (db.milestones, 'tasks:write'),
     'task': (db.tasks, 'tasks:write'),
     'reference': (db.references, 'documents:write'),
@@ -59,6 +60,10 @@ def router(engine):
     def restore(kind: TrashKind, resource_id: UUID, payload: Restore, actor: Principal):
         with db.write_transaction(engine) as conn:
             table, row = selected(conn, actor, kind, resource_id, payload.deleted_at)
+            if kind == 'experiment' and row['parent_id'] is not None:
+                parent = db.get(conn, db.experiments, row['parent_id'], include_deleted=True)
+                if parent['deleted_at'] is not None:
+                    raise HTTPException(409, 'Restore the parent experiment first')
             changes = {'deleted_at': None, 'updated_at': db.now()}
             if 'version' in table.c:
                 changes['version'] = row['version'] + 1
@@ -72,6 +77,15 @@ def router(engine):
               deleted_at: Annotated[str, Query(min_length=1, max_length=64)]):
         with db.write_transaction(engine) as conn:
             table, row = selected(conn, actor, kind, resource_id, deleted_at, purge=True)
+            if kind == 'experiment':
+                if conn.scalar(select(db.experiments.c.id).where(db.experiments.c.parent_id == str(resource_id)).limit(1)):
+                    raise HTTPException(409, 'Remove sub-experiments from the recycle bin first')
+                conn.execute(db.runs.update().where(db.runs.c.experiment_id == str(resource_id)).values(experiment_id=None))
+            if kind in {'task', 'milestone'}:
+                column = db.experiments.c.task_id if kind == 'task' else db.experiments.c.milestone_id
+                conn.execute(db.experiments.update().where(column == str(resource_id)).values({
+                    column.name: None, 'version': db.experiments.c.version + 1, 'updated_at': db.now(),
+                }))
             if kind == 'task':
                 conn.execute(db.runs.update().where(db.runs.c.task_id == str(resource_id)).values(task_id=None))
             if kind == 'milestone':

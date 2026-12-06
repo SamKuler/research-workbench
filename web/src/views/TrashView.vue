@@ -7,7 +7,7 @@ import { materialPath } from '../lib/materials';
 import AppSelect from '../components/ui/AppSelect.vue';
 import PageLoading from '../components/PageLoading.vue';
 
-type TrashKind = 'task' | 'reference' | 'expense' | 'document' | 'milestone';
+type TrashKind = 'task' | 'reference' | 'expense' | 'document' | 'milestone' | 'experiment';
 interface TrashItem {
   id: string;
   kind: TrashKind;
@@ -26,11 +26,12 @@ const kinds = [
   { value: 'all', label: '全部类型' },
   { value: 'task', label: '任务' },
   { value: 'milestone', label: '里程碑' },
+  { value: 'experiment', label: '实验与子实验' },
   { value: 'reference', label: '文献' },
   { value: 'expense', label: '手工支出' },
   { value: 'document', label: '研究材料' },
 ];
-const labels: Record<TrashKind, string> = { task: '任务', milestone: '里程碑', reference: '文献', expense: '手工支出', document: '研究材料' };
+const labels: Record<TrashKind, string> = { experiment: '实验与子实验', task: '任务', milestone: '里程碑', reference: '文献', expense: '手工支出', document: '研究材料' };
 const label = (item: TrashItem) => item.kind === 'document' ? item.document_kind === 'deck' ? '演示稿' : '文档' : labels[item.kind];
 const key = (item: TrashItem) => `${item.kind}:${item.id}`;
 const deletedTime = (value: string) => new Date(value).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -58,6 +59,7 @@ async function load() {
 }
 function destination(item: TrashItem, projectId: string) {
   const base = `/projects/${projectId}`;
+  if (item.kind === 'experiment') return `${base}/experiments/${item.id}`;
   if (item.kind === 'milestone') return `${base}/roadmap/${item.id}`;
   if (item.kind === 'document') return item.document_kind ? materialPath(projectId, item.id, item.document_kind) : `${base}/materials`;
   return item.kind === 'expense' ? `${base}/budget` : `${base}/${item.kind === 'task' ? 'tasks' : 'references'}/${item.id}`;
@@ -65,7 +67,7 @@ function destination(item: TrashItem, projectId: string) {
 async function act(item: TrashItem, purge = false) {
   if (pending.value || (purge ? !canPurge.value : !canRestore.value)) return;
   if (purge) {
-    const consequence = item.kind === 'milestone' ? '里程碑记录将永久移除，关联任务和实验继续保留。'
+    const consequence = item.kind === 'experiment' ? '实验记录将永久移除，运行、结果和材料引用继续保留。' : item.kind === 'milestone' ? '里程碑记录将永久移除，关联任务和实验继续保留。'
       : item.kind === 'document' ? '正文、历史版本和评论将永久移除。'
       : item.kind === 'task' ? '任务记录将永久移除，实验运行、结果和费用继续保留。'
         : item.kind === 'reference' ? '文献条目及阅读笔记将永久移除。' : '支出记录将永久移除。';

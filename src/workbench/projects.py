@@ -207,8 +207,11 @@ def router(engine):
                 db.get(conn, projects, new_project)
                 linked_run = conn.scalar(select(db.runs.c.id).where(db.runs.c.task_id == str(task_id))
                                          .limit(1))
-                if linked_run:
-                    raise HTTPException(409, "A task with runs cannot move to another project")
+                linked_experiment = conn.scalar(select(db.experiments.c.id).where(
+                    db.experiments.c.task_id == str(task_id),
+                ).limit(1))
+                if linked_run or linked_experiment:
+                    raise HTTPException(409, "A task with runs or experiments cannot move to another project")
                 conn.execute(db.project_pins.delete().where(
                     db.project_pins.c.kind == "task", db.project_pins.c.resource_id == str(task_id),
                 ))

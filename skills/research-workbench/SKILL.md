@@ -59,6 +59,12 @@ Windows 使用 `.venv\Scripts\python.exe`。源码仓库内开发时先运行 `p
 
 `client.update_milestone(id, version=latest["version"], **fields)` 只更新提供的字段，`client.delete_milestone(id, version=...)` 移入回收站；`start_date=None` 或 `due_date=None` 可清除对应日期。遇到 409 先重新读取里程碑并核对计划，创建或更新响应不确定时先核对已有记录。里程碑、任务、手工支出与项目费率表写入需要 `tasks:write` 权限；研究文档、评论与文献写入需要 `documents:write` 权限（均已封装在 SDK `Client` 中，见 [SDK 接入参考](references/sdk.md)）。
 
+### 管理实验层级
+
+通过 `list_experiments(project_id)` 和 `get_experiment(id)` 读取“实验 → 子实验 → 多次运行”。获得计划维护授权后，使用 `create_experiment(..., parent_id=根实验ID)` 创建子实验，配置成功运行目标、任务、里程碑和 USD/CNY 预算。计划维护需要 `tasks:write`，执行者可使用已有子实验上报运行。
+
+创建运行时传 `experiment_id=子实验ID`；省略 `task_id` 时继承该子实验的关联任务。重跑使用 `parent_run_id`，默认继承来源的子实验归属。旧运行使用 `assign_run_experiment(run_id, child_id)` 归类，结果 ID 和引用保持不变。查询根实验的运行或结果可用 `experiment_id` 筛选。进度统计成功次数，费用涵盖所有尝试；分项指标的统计口径由实验设计决定。字段、分页及回收站操作见 [实验层级接口](references/sdk.md#实验子实验与运行)。
+
 ### 执行已授权实验
 
 使用 `get_task(task_id)` 读取最新负责人、领取者及版本。`create_task(..., assignee_user_id=member_id)` 可指派项目中有效的管理员、协作者或执行者；`GET /api/projects/{project_id}/assignable-members` 返回可选成员。

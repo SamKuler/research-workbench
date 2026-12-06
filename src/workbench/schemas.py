@@ -272,6 +272,7 @@ class TaskCreate(TaskFields):
 
 
 class RunCreate(Input):
+    experiment_id: UUID | None = None
     project_id: UUID
     parent_run_id: UUID | None = None
     task_id: UUID | None = None
@@ -446,3 +447,38 @@ class ExpenseCreate(ExpenseFields):
         if self.amount is None and self.amount_usd is None:
             raise ValueError("An amount is required")
         return self
+
+
+class ExperimentFields(Input):
+    nonnull = ("title", "description", "config", "target_runs")
+    title: Name | None = None
+    description: Text | None = None
+    config: dict[str, JsonValue] | None = None
+    task_id: UUID | None = None
+    milestone_id: UUID | None = None
+    budget_usd: Money | None = None
+    budget_cny: Money | None = None
+    target_runs: Annotated[int, Field(strict=True, ge=1, le=1000000)] | None = None
+    due_at: AwareDatetime | None = None
+
+    @field_validator("due_at")
+    @classmethod
+    def utc_due_at(cls, value):
+        return value.astimezone(timezone.utc) if value else None
+
+
+class ExperimentCreate(ExperimentFields):
+    project_id: UUID
+    parent_id: UUID | None = None
+    title: Name
+    description: Text = ""
+    config: dict[str, JsonValue] = Field(default_factory=dict)
+    target_runs: Annotated[int, Field(strict=True, ge=1, le=1000000)] = 1
+
+
+class ExperimentPatch(ExperimentFields):
+    version: Annotated[int, Field(strict=True, ge=1)]
+
+
+class RunExperiment(Input):
+    experiment_id: UUID | None

@@ -99,8 +99,19 @@ tasks = table(
     reference("claimed_by_token_id", "api_tokens", nullable=True),
     text_field("claimed_at", nullable=True),
 )
+experiments = table(
+    "experiments", identifier(), reference("project_id", "projects"),
+    reference("parent_id", "experiments", nullable=True), text_field("title"),
+    text_field("description"), Column("config", JSON, nullable=False),
+    reference("task_id", "tasks", nullable=True), reference("milestone_id", "milestones", nullable=True),
+    Column("budget_usd", Float), Column("budget_cny", Float),
+    Column("target_runs", Integer, nullable=False, server_default="1"), text_field("due_at", nullable=True),
+    text_field("created_at"), text_field("updated_at"),
+    Column("version", Integer, nullable=False, server_default="1"), text_field("deleted_at", nullable=True),
+)
 runs = table(
     "runs", identifier(), reference("project_id", "projects"),
+    reference("experiment_id", "experiments", nullable=True),
     reference("task_id", "tasks", nullable=True), reference("parent_run_id", "runs", nullable=True),
     text_field("name"), text_field("status"),
     text_field("stage", nullable=True), Column("total", Integer),
@@ -204,7 +215,7 @@ project_pricing = table(
 )
 
 
-TRASH_TABLES = (tasks, documents, references, expenses, milestones)
+TRASH_TABLES = (experiments, tasks, documents, references, expenses, milestones)
 
 
 def open_database(data_dir: Path):
@@ -290,6 +301,9 @@ def open_database(data_dir: Path):
         if "archived_at" not in document_columns:
             conn.exec_driver_sql("ALTER TABLE documents ADD COLUMN archived_at TEXT")
         run_columns = {column["name"] for column in inspect(conn).get_columns("runs")}
+        if "experiment_id" not in run_columns:
+            conn.exec_driver_sql("ALTER TABLE runs ADD COLUMN experiment_id TEXT REFERENCES experiments(id)")
+        conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_runs_experiment_id ON runs (experiment_id)")
         if "cost_cny" not in run_columns:
             conn.exec_driver_sql("ALTER TABLE runs ADD COLUMN cost_cny FLOAT NOT NULL DEFAULT 0")
         if "cny_usd_rate" not in run_columns:

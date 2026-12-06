@@ -13,6 +13,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="在 Research Workbench 上运行合成样例")
     parser.add_argument("--project-id", required=True)
     parser.add_argument("--task-id")
+    parser.add_argument("--experiment-id", help="已有子实验 ID")
     parser.add_argument("--count", type=int, default=20)
     parser.add_argument("--delay", type=float, default=1)
     args = parser.parse_args()
@@ -29,7 +30,8 @@ def main() -> None:
     }
     cases = [(True, True, 0.9), (True, False, 0.4), (False, True, 0.6), (False, False, 0.1)]
     with Client.from_env() as client:
-        with client.run(args.project_id, "合成样例 · 检测实验", args.count, config, args.task_id) as run:
+        with client.run(args.project_id, "合成样例 · 检测实验", args.count, config, args.task_id,
+                        experiment_id=args.experiment_id) as run:
             print(f"合成样例运行 ID：{run.id}", flush=True)
             run.heartbeat(stage="生成合成记录")
             correct = 0

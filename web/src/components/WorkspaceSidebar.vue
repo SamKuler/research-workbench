@@ -7,6 +7,7 @@ import {
   Route,
   KanbanSquare,
   Activity,
+  FlaskConical,
   FileText,
   ChartNoAxesCombined,
   Users,
@@ -61,6 +62,7 @@ const navGroups = [
     label: '执行与实验',
     items: [
       { key: 'tasks', label: '任务看板', icon: KanbanSquare },
+      { key: 'experiments', label: '实验', icon: FlaskConical },
       { key: 'runs', label: '实验运行', icon: Activity },
       { key: 'results', label: '结果与图表', icon: ChartNoAxesCombined },
       { key: 'budget', label: '预算与费用', icon: Wallet },

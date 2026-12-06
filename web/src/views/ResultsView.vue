@@ -25,7 +25,8 @@ const pins = useProjectPins(() => props.projectId, { onChange: () => { if (page.
 const pageSize = 20, detailReload = ref(0), listReady = ref(false);
 const listState = useListState('results', () => props.projectId, () => listReady.value && !props.itemId);
 let initializedListProject = '';
-const filterKeys = ['search', 'kind', 'run', 'page'] as const;
+const experimentId = computed(() => typeof route.query.experiment_id === 'string' ? route.query.experiment_id : '');
+const filterKeys = ['search', 'kind', 'run', 'page', 'experiment_id'] as const;
 onBeforeRouteUpdate((to, from) => {
   if (!from.params.itemId && to.params.itemId) listState.captureScroll();
 });
@@ -48,6 +49,7 @@ async function loadResults(quiet = false) {
   const params = new URLSearchParams({ project_id: props.projectId, pinned_first: 'true', limit: String(pageSize + 1), offset: String(page.value * pageSize) });
   if (kind.value) params.set('kind', kind.value);
   if (runId.value) params.set('run_id', runId.value);
+  if (experimentId.value) params.set('experiment_id', experimentId.value);
   if (appliedSearch.value.trim()) params.set('search', appliedSearch.value.trim());
   try {
     const [data] = await Promise.all([api<Result[]>(`/results?${params}`, { signal: listController.signal }), pins.refresh()]);
@@ -60,7 +62,7 @@ async function loadContext() {
   const request = ++contextGeneration;
   contextLoading.value = true; contextError.value = '';
   try {
-    const [nextRuns, nextArtifacts] = await Promise.all([api<Run[]>(`/runs?project_id=${encodeURIComponent(props.projectId)}`), api<Artifact[]>(`/artifacts?project_id=${encodeURIComponent(props.projectId)}`)]);
+    const [nextRuns, nextArtifacts] = await Promise.all([api<Run[]>(`/runs?project_id=${encodeURIComponent(props.projectId)}${experimentId.value ? '&experiment_id=' + encodeURIComponent(experimentId.value) : ''}`), api<Artifact[]>(`/artifacts?project_id=${encodeURIComponent(props.projectId)}`)]);
     if (request !== contextGeneration) return;
     runs.value = nextRuns; artifacts.value = nextArtifacts;
   } catch (reason) { if (request === contextGeneration) contextError.value = reason instanceof Error ? reason.message : '读取运行和附件失败'; }
@@ -107,11 +109,11 @@ watch(search, value => {
   if (value === appliedSearch.value) return;
   searchTimer = setTimeout(() => updateListQuery({ search: value || undefined, page: undefined }), 300);
 });
-watch(() => props.projectId, () => {
+watch(() => [props.projectId, experimentId.value], () => {
   clearTimeout(searchTimer); search.value = ''; appliedSearch.value = ''; kind.value = ''; runId.value = ''; page.value = 0; results.value = []; runs.value = []; artifacts.value = []; loaded.value = false; listReady.value = false; selected.value = []; composer.value = undefined; aggregate.value = undefined; detail.value = undefined; detailResult.value = undefined; detailError.value = ''; comparing.value = false; notice.value = '';
   void loadContext();
 }, { immediate: true });
-watch(() => [props.projectId, props.itemId, route.query.search, route.query.kind, route.query.run, route.query.page], () => {
+watch(() => [props.projectId, props.itemId, route.query.search, route.query.kind, route.query.run, route.query.page, experimentId.value], () => {
   clearTimeout(searchTimer);
   if (!props.itemId && initializedListProject !== props.projectId) {
     initializedListProject = props.projectId;
@@ -140,7 +142,7 @@ watch(() => [props.projectId, props.itemId, route.query.search, route.query.kind
   }
 }, { immediate: true });
 watch(() => [props.projectId, props.itemId, route.query.revision], openRouteDetail, { immediate: true });
-watch(() => [props.projectId, appliedSearch.value, kind.value, runId.value, page.value], () => loadResults(), { immediate: true });
+watch(() => [props.projectId, appliedSearch.value, kind.value, runId.value, page.value, experimentId.value], () => loadResults(), { immediate: true });
 const timer = setInterval(() => { if (!document.hidden) void loadResults(true); }, 8000);
 onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneration++; listController?.abort(); clearTimeout(searchTimer); });
 </script>
@@ -162,6 +164,7 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
     <template v-else>
     <header class="page-heading"><div><h1>结果与图表</h1></div><div class="heading-actions"><button class="icon-button" aria-label="刷新结果" :disabled="loading" @click="pins.refresh(); loadResults(); loadContext()"><RefreshCw :size="16" /></button><button v-if="canManage" class="primary" :disabled="contextLoading || !runs.length" @click="composer = {}"><Plus :size="17" />添加结果</button></div></header>
     <p v-if="contextError" class="error" role="alert">运行与附件读取失败：{{ contextError }} <button @click="loadContext">重试</button></p>
+    <p v-if="experimentId" class="help"><RouterLink :to="`/projects/${projectId}/experiments/${experimentId}`">返回所属实验</RouterLink> · 当前展示该实验的结果 <button class="text-button" @click="updateListQuery({experiment_id: undefined, page: undefined}); selected = []">查看全部结果</button></p>
     <div class="result-filters"><label class="search-field"><span>搜索结果</span><div><Search :size="16" aria-hidden="true" /><input v-model="search" type="search" placeholder="搜索标题或标识" /></div></label><label>类型<AppSelect :model-value="kind" :options="kinds" @update:model-value="filter($event, 'kind')" /></label><label>运行<AppSelect :model-value="runId" :options="runOptions" @update:model-value="filter($event, 'run')" /></label></div>
     <button v-if="appliedSearch || kind || runId" class="text-button clear-result-filters" @click="clearFilters">清除筛选</button>
     <div v-if="selected.length" class="comparison-bar"><span>已选 {{ selected.length }} / 6 份结果</span><button :disabled="selected.length < 2" @click="comparing = true"><GitCompareArrows :size="16" />比较所选</button><button class="text-button" @click="selected = []">清空选择</button></div>

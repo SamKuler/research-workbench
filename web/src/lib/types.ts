@@ -76,11 +76,25 @@ export interface Task {
   created_at: string;
   updated_at: string;
 }
+export interface ExperimentSummary {
+  runs_total: number; running: number; completed: number; failed: number; cancelled: number; stale: number;
+  cost_usd: number; cost_cny: number; total_cost_usd: number | null; estimated_cost_usd: number;
+  unreported_runs: number; unconverted_runs: number; target_runs: number; achieved_runs: number; percent: number | null;
+}
+export interface Experiment {
+  id: string; project_id: string; parent_id: string | null; title: string; description: string;
+  config: Record<string, unknown>; task_id: string | null; milestone_id: string | null;
+  budget_usd: number | null; budget_cny: number | null; target_runs: number; due_at: string | null;
+  created_at: string; updated_at: string; version: number; deleted_at: string | null;
+  summary: ExperimentSummary;
+}
+export interface ExperimentDetail extends Experiment { children: Experiment[]; }
 export interface Run {
   id: string;
   project_id: string;
   task_id: string | null;
   parent_run_id: string | null;
+  experiment_id?: string | null;
   name: string;
   status: string;
   stage: string;
