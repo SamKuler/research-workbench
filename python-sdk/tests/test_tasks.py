@@ -39,3 +39,58 @@ def test_task_conflicts_do_not_refetch_or_overwrite_new_version():
             client.update_task('task', version=3, title='Draft')
     assert conflict.value.status_code == 409
     assert calls == [{'version': 3, 'title': 'Draft'}]
+
+
+def test_task_budget_breakdown_agent_instructions_optional_version_and_pricing():
+    calls = []
+
+    def respond(request):
+        body = json.loads(request.content) if request.content else None
+        calls.append((request.method, request.url.path, dict(request.url.params), body))
+        if request.method == 'DELETE':
+            return httpx.Response(204)
+        if request.method == 'GET' and request.url.path.endswith('/pricing'):
+            return httpx.Response(200, json=[{'resource': 'a100-gpu', 'rates': [{'metric': 'gpu_hour', 'unit_size': 1, 'usd_per_unit': 2.4}]}])
+        if request.method == 'PUT' and request.url.path.endswith('/pricing'):
+            return httpx.Response(200, json=body['items'])
+        return httpx.Response(200, json={'id': 'task', 'version': 9})
+
+    breakdown = [{'component': 'train', 'resource': 'a100-gpu', 'limits': {'gpu_hour': 8.0}, 'budget_usd': 19.2}]
+    pricing = [{'resource': 'a100-gpu', 'rates': [{'metric': 'gpu_hour', 'unit_size': 1, 'usd_per_unit': 2.4}]}]
+    with Client('https://workbench.test', 'synthetic-token', transport=httpx.MockTransport(respond)) as client:
+        client.create_task(
+            'project', 'Multi-stage',
+            budget_breakdown=breakdown,
+            agent_instructions='## Steps\nRun eval and log metrics.',
+        )
+        client.update_task(
+            'task',
+            budget_usd=80.0,
+            budget_breakdown=breakdown,
+            due_at='2027-01-15T00:00:00Z',
+            agent_instructions='Updated instructions',
+        )
+        client.delete_task('task')
+        assert client.get_pricing('project') == pricing
+        assert client.set_pricing('project', pricing) == pricing
+
+    assert calls == [
+        ('POST', '/api/tasks', {}, {
+            'project_id': 'project', 'title': 'Multi-stage', 'description': '',
+            'status': 'todo', 'priority': 'p1', 'due_at': None, 'budget_usd': None,
+            'budget_breakdown': breakdown,
+            'agent_instructions': '## Steps\nRun eval and log metrics.',
+        }),
+        ('GET', '/api/tasks/task', {}, None),
+        ('PATCH', '/api/tasks/task', {}, {
+            'version': 9,
+            'due_at': '2027-01-15T00:00:00Z',
+            'budget_usd': 80.0,
+            'budget_breakdown': breakdown,
+            'agent_instructions': 'Updated instructions',
+        }),
+        ('GET', '/api/tasks/task', {}, None),
+        ('DELETE', '/api/tasks/task', {'version': '9'}, None),
+        ('GET', '/api/projects/project/pricing', {}, None),
+        ('PUT', '/api/projects/project/pricing', {}, {'items': pricing}),
+    ]

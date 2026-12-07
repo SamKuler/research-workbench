@@ -15,14 +15,20 @@ with Client.from_env() as client:
 
 项目专属包使用 `scripts/run_with_config.py` 启动此类脚本，自动注入配套配置。通用包中 `WORKBENCH_PROJECT_ID` 是接入程序自己的参数。`Client.from_env()` 只读取 `WORKBENCH_URL`、`WORKBENCH_TOKEN`。`Client` 可接收网站根地址或带 `/api` 的地址，公开方法有：
 
-- `projects()`、`tasks(project_id)`、`runs(project_id)`、`results(project_id)`。
-- `create_task(project_id, title, description='', status='todo', priority='p1', due_at=None, budget_usd=None, milestone_id=None, assignee_user_id=None)`；截止时间使用含时区的 ISO 8601，负责人为可执行任务的有效项目成员。
-- `get_task(task_id)` 读取任务详情与版本；`update_task(task_id, version=..., **fields)` 更新指定字段，409 时保留草稿并核对最新版本。
+- `projects()`、`get_project(project_id)`、`update_project(project_id, name=..., description=..., budget_usd=..., external_links=...)`（需要管理员或项目所有者 `project:manage` 权限，项目 API Token 会返回 403）、`overview(project_id)`、`assignable_members(project_id)`、`search(project_id, query, kind=None, limit=20, offset=0)`、`pins(project_id, include_details=False)`、`skill_version()`。
+- `milestones(project_id)`、`get_milestone(milestone_id)`、`create_milestone(...)`、`update_milestone(milestone_id, version=None, **fields)`、`delete_milestone(milestone_id, version=None)`。
+- `tasks(project_id)`、`create_task(project_id, title, description='', agent_instructions=None, status='todo', priority='p1', due_at=None, budget_usd=None, budget_breakdown=None, milestone_id=None, assignee_user_id=None)`；截止时间使用含时区的 ISO 8601，负责人为可执行任务的有效项目成员。`agent_instructions` 用于给 Agent 提供实验详细要求、命令与交付标准；`budget_breakdown` 为全自由计量子项列表（`{"component": "...", "resource": "...", "limits": {"<任意指标名>": 上限}, "budget_usd": ...}`），省略 `budget_usd` 时由服务器自动汇总子项美元预算。
+- `get_task(task_id)` 读取任务详情与版本；`update_task(task_id, version=None, title=..., description=..., agent_instructions=..., status=..., priority=..., due_at=..., budget_usd=..., budget_breakdown=..., **fields)` 更新指定字段（省略 `version` 时自动先读最新版本号；显式传 `version` 保留乐观锁冲突检测）。
 - `claim_task(task_id)`：认领 `queued` 任务，记录实际账号或 Token 与时间。`release_task(task_id, version=...)` 释放本人领取的任务；`transfer_task(task_id, assignee_user_id, version=...)` 转交负责人并等待对方领取。活动实验须先结束或取消。
-- `delete_task(task_id, version=...)` 将任务移入回收站。运行推进状态也会递增任务版本，后续写入使用最新读取的版本。
-- `get_result(result_id, revision=None)`：完整结果载荷。
-- `list_results(project_id=None, run_id=None, kind=None, search=None, limit=200, offset=0, include_payload=False)`：最新版本分页，默认省略载荷；过滤参数通过关键字传入。旧 `results(project_id)` 保持可用。
-- `revisions(result_id, limit=100, offset=0)`：版本元数据分页，分页参数通过关键字传入。
+- `delete_task(task_id, version=None)` 将任务移入回收站（省略 `version` 时自动读取最新版本号）。运行推进状态也会递增任务版本，后续写入建议显式传最新版本号。
+- `get_pricing(project_id)` / `set_pricing(project_id, items)`：读取或全量设置项目资源费率表，每项格式为 `{"resource": "...", "rates": [{"metric": "<任意指标名>", "unit_size": 计价基数, "usd_per_unit": 单价USD}]}`，按匹配 `resource` 与 `metric` 自动折算 `cost_usd=None` 的运行子项用量。
+- `budget(project_id)`、`expenses(project_id=None)`、`create_expense(project_id, title, amount, date, category='other', currency='USD', usd_rate=None, note='')`、`update_expense(expense_id, version=..., ...)`、`delete_expense(expense_id, version=...)`：读取预算双维度汇总与维护手工支出。
+- `runs(project_id, task_id=None, status=None, search=None, limit=None, offset=None)`、`get_run(run_id)`、`related_runs(run_id, limit=100, offset=0)`、`run_records(run_id)`、`run_metrics(run_id)`、`update_run_rate(run_id, cny_usd_rate)`。
+- `documents(project_id=None, kind=None, include_archived=False, include_content=False, limit=None, offset=0)`、`get_document(document_id)`、`create_document(project_id, title, kind='doc', content=...)`、`update_document(document_id, content, title=..., version=None)`、`rename_document(document_id, title, version=None)`、`archive_document(document_id, archived=True, version=None)`、`delete_document(document_id, version=None)`、`document_versions(document_id)`、`restore_document(document_id, source_version, version=None)`。
+- `document_comments(document_id, include_resolved=True)`、`create_comment(document_id, body, document_version=None, parent_id=None, anchor=None)`、`update_comment(document_id, comment_id, version=..., body=..., resolved=...)`、`delete_comment(document_id, comment_id, version=...)`。
+- `references(project_id=None)`、`get_reference(reference_id)`、`create_reference(...)`、`update_reference(reference_id, version=None, ...)`、`delete_reference(reference_id, version=None)`、`export_references(project_id, format='bibtex', ids=None)`。
+- `trash(project_id)`、`restore_trash(kind, resource_id, deleted_at=...)`、`purge_trash(kind, resource_id, deleted_at=...)`（永久清理需 `project:manage` 权限，项目 API Token 会返回 403）、`artifacts(project_id=None, run_id=None)`、`download_artifact(artifact_id)`。
+- `results(project_id)`、`get_result(result_id, revision=None)`、`list_results(...)`、`revisions(result_id, limit=100, offset=0)`。
 - `run(project_id, name, total=0, config=None, task_id=None, parent_run_id=None)`：返回需要进入的运行上下文。
 
 ## 将现有评测接入运行
@@ -72,7 +78,7 @@ with Client.from_env() as client:
 
 `run` 的公开方法：
 
-- `heartbeat(stage=None, completed=None, total=None, cost_usd=None, cost_cny=None, cny_usd_rate=None, input_tokens=None, output_tokens=None)`。
+- `heartbeat(stage=None, completed=None, total=None, cost_usd=None, cost_cny=None, cny_usd_rate=None, input_tokens=None, output_tokens=None, usage_breakdown=None)`。其中 `usage_breakdown` 为按 `(component, resource)` 唯一标识并单调累计合并的子项列表（单次运行上限 200 项、每项至多 30 个指标），每项为 `{"component": "...", "resource": "...", "metrics": {"<任意指标名>": 累计数值}, "cost_usd": 金额或None, "cost_source": "reported"|"estimated"|None}`。未显式传总 `cost_usd` 时，服务端会自动汇总已实报子项金额回填 `cost_usd`（仅全部子项均已实报时 `cost_reported=True`）；存在 `None` 时结合项目费率表动态计算 `estimated_cost_usd` 而不覆盖原始 `null`。
 - `log_records(records)`；每批至多 1,000 条，具体约束以服务器 schema 为准。
 - `log_metrics(values: dict[str, float], step: int)`。
 - `upload_image(path)`：PNG/JPEG，至多 20 MiB、3,200 万像素，需要图片权限并在运行终结前上传。
@@ -183,13 +189,17 @@ page = client.list_results(project_id, run_id=run.id, kind='table', limit=50, of
 | `POST /api/results/{id}/aggregate` | JSON：revision、key、title、group_by、aggregations、可选 expected_revision |
 | `GET /api/results/{id}/export?format=json或csv&revision=N` | JSON 完整版本或 table CSV |
 | `GET /api/results/{id}/chart.svg?revision=N` | 材料使用的结果快照 |
+| `GET /api/projects/{project_id}/pricing` | 读取项目级资源费率表（需要 `read`） |
+| `PUT /api/projects/{project_id}/pricing` | 全量更新项目级资源费率表（需要 `tasks:write`） |
+| `GET /api/skill/version` | 读取服务端最新 Skill 版本与 SHA-256 校验和 |
+| `GET /api/skill/package` | 下载通用（无凭证）最新 Skill 安装包供 `update_skill.py` 校验自更新 |
 | `POST /api/artifacts` | multipart：project_id、run_id、file；返回不可变附件 |
 
-发布、导入和聚合需要 `runs:write` 并满足运行所有者限制；附件上传另需 `artifacts:write`。完整服务器 schema 可从实例 `/openapi.json` 检查。
+发布、导入和聚合需要 `runs:write` 并满足运行所有者限制；附件上传另需 `artifacts:write`。具体字段校验规则见服务端 `src/workbench/schemas.py`。
 
-## 文档、演示稿和图片
+## 文档、演示稿、文献和图片
 
-SDK 提供多种结果发布、附件上传和版本读取。文档/幻灯片优先在网页插入结果。需要程序化编辑已有研究文档时，可用 httpx 调用现有 HTTP API：`GET /api/documents/{id}` 后用其 `version` 提交 `PUT /api/documents/{id}`，正文为 Tiptap JSON，权限为 `documents:write`。409 时重新读取并合并；保留他人修改。演示稿采用 PPTist 数据结构，使用网站编辑器进行原生编辑。
+SDK 已封装研究文档/幻灯片（`documents` / `create_document` / `update_document` / `rename_document` / `archive_document` / `delete_document` / `restore_document`）、评论（`document_comments` / `create_comment` / `update_comment` / `delete_comment`）以及文献库（`references` / `create_reference` / `update_reference` / `delete_reference` / `export_references`），写操作均需 `documents:write` 权限。文档正文为 Tiptap JSON，409 时重新读取并合并以保留他人修改。演示稿采用 PPTist 数据结构，建议优先使用网站编辑器进行原生编辑。
 
 ## 网络与重试
 

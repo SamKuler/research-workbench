@@ -32,7 +32,18 @@ Windows 使用 `.venv\Scripts\python.exe`。源码仓库内开发时先运行 `p
 
 实验脚本照常使用 `Client.from_env()`，项目 ID 从 `os.environ['WORKBENCH_PROJECT_ID']` 读取。连接配置不会写入 SDK 源码或 SKILL.md。每个项目包安装到独立目录，保留其配套配置；同时接入多个项目时，按用户指定项目选择对应目录。
 
-连接脚本仅读取项目和可选项目任务，输出项目 ID 与名称。指定项目时运行 `check_connection.py --project-id PROJECT_ID`。同时可见多个项目且用户未明确选择时，先确定目标项目；任务、运行和结果 ID 均来自 API 响应。
+连接脚本仅读取项目和可选项目任务，输出项目 ID 与名称（同时自动检测服务端是否有新版 Skill）。指定项目时运行 `check_connection.py --project-id PROJECT_ID`。同时可见多个项目且用户未明确选择时，先确定目标项目；任务、运行和结果 ID 均来自 API 响应。
+
+### 检查与自更新 Skill
+
+运行以下命令可在**保留本地 `workbench-config.json` 与 `.venv`** 的前提下，检查并从当前工作台安全更新 Skill 文档、脚本与随包 Python SDK（下载后强制校验 archive 与内容双 SHA-256）：
+
+```bash
+# 仅检查服务端是否有更新
+"$SKILL_DIR/.venv/bin/python" "$SKILL_DIR/scripts/update_skill.py" --check
+# 拉取校验并同步更新 Skill 与本地 SDK（系统 python3 也可直接运行）
+"$SKILL_DIR/.venv/bin/python" "$SKILL_DIR/scripts/update_skill.py"
+```
 
 ## 按请求执行
 
@@ -44,22 +55,22 @@ Windows 使用 `.venv\Scripts\python.exe`。源码仓库内开发时先运行 `p
 
 ### 维护已授权计划
 
-使用 `client.create_milestone(project_id, title, description=..., deliverable=..., start_date=..., due_date=...)` 录入阶段目标，日期格式为 `YYYY-MM-DD`。创建关联任务时传 `client.create_task(project_id, title, milestone_id=milestone["id"], ...)`；任务仍可独立创建。运行继续使用 `task_id`，由此关联阶段及其结果。
+使用 `client.create_milestone(project_id, title, description=..., deliverable=..., start_date=..., due_date=...)` 录入阶段目标，日期格式为 `YYYY-MM-DD`。创建关联任务时传 `client.create_task(project_id, title, milestone_id=milestone["id"], budget_breakdown=..., agent_instructions=..., ...)`；若提供 `budget_breakdown` 且未显式传 `budget_usd`，服务器自动将各子项的 `budget_usd` 求和作为任务总预算。通过 `client.get_pricing(project_id)` / `client.set_pricing(project_id, items)` 维护项目级资源费率表，用于自动折算代理接口未返回 `cost_usd` 的分项用量。任务仍可独立创建，运行继续使用 `task_id` 关联阶段及其结果。
 
-`client.update_milestone(id, version=latest["version"], **fields)` 只更新提供的字段；`start_date=None` 或 `due_date=None` 可清除对应日期。遇到409先重新读取里程碑并核对计划，创建或更新响应不确定时先核对已有记录。里程碑与任务写入需要 `tasks:write` 权限。
+`client.update_milestone(id, version=latest["version"], **fields)` 只更新提供的字段，`client.delete_milestone(id, version=...)` 移入回收站；`start_date=None` 或 `due_date=None` 可清除对应日期。遇到 409 先重新读取里程碑并核对计划，创建或更新响应不确定时先核对已有记录。里程碑、任务、手工支出与项目费率表写入需要 `tasks:write` 权限；研究文档、评论与文献写入需要 `documents:write` 权限（均已封装在 SDK `Client` 中，见 [SDK 接入参考](references/sdk.md)）。
 
 ### 执行已授权实验
 
 使用 `get_task(task_id)` 读取最新负责人、领取者及版本。`create_task(..., assignee_user_id=member_id)` 可指派项目中有效的管理员、协作者或执行者；`GET /api/projects/{project_id}/assignable-members` 返回可选成员。
 
-`update_task(task_id, version=task["version"], **fields)` 仅更新提供的字段。释放、转交和删除分别使用 `release_task(task_id, version=...)`、`transfer_task(task_id, assignee_user_id, version=...)`、`delete_task(task_id, version=...)`。409 时保留待更新字段，重新读取并核对并发变化后再决定提交内容。运行自动推进任务状态也会增加版本。
+`update_task(task_id, version=task["version"], **fields)` 仅更新提供的字段（支持 `title`、`description`、`agent_instructions`、`status`、`priority`、`due_at`、`budget_usd`、`budget_breakdown` 等；省略 `version` 时 SDK 会先读取最新版本，建议并发场景仍显式传 `version`）。释放、转交和删除分别使用 `release_task(task_id, version=...)`、`transfer_task(task_id, assignee_user_id, version=...)`、`delete_task(task_id, version=...)`。409 时保留待更新字段，重新读取并核对并发变化后再决定提交内容。运行自动推进任务状态也会增加版本。
 
 释放或转交前先结束活动实验。转交将任务置回 `queued`，由接收成员重新领取。项目管理员和协作者可管理已领取任务，执行者及 Token 仅可管理自身领取记录；个人 Token 还遵循负责人约束。领取响应中的 `claimed_by_token_id` 标识具体凭证，`claimed_by_user_id` 标识账号，`claimed_at` 为领取时间。
 
-1. 读取目标任务，确认实验命令、计算环境、模型/数据配置、预算和完成条件。已有明确授权的内容直接沿用；关键执行信息缺失时先完成可做的准备。
+1. 读取目标任务（重点查看 `agent_instructions` 中的实验详细要求、命令入口、上报与交付标准，以及 `description`、`budget_usd`、`budget_breakdown`）。已有明确授权的内容直接沿用；关键执行信息缺失时先完成可做的准备。
 2. 已分配的任务处于 `queued` 时调用 `claim_task(task_id)`。409 表示该任务当前无法认领，重新读取状态和已有运行后协调分配。`todo` 是计划状态。认领原子更新状态并记录实际账号或 Token 与领取时间，实验命令由执行端启动。
 3. 使用 `client.run(project_id, name, total=..., config=..., task_id=...)` 创建运行，在启动输出中保留运行 ID。配置记录可复现参数、代码版本和数据来源，凭证由环境单独提供。
-4. 执行中上报记录、指标与累计费用。每 30–60 秒发送一次 `run.heartbeat()`；单次工作超过 120 秒时，由进程轮询或工作线程让心跳持续运行。SDK 的心跳为显式调用，`run` 上下文自身不创建后台心跳。
+4. 执行中上报记录、指标与累计费用。每 30–60 秒发送一次 `run.heartbeat(...)`；多阶段或混合资源实验可传 `usage_breakdown`（按自由字符串 `(component, resource)` 唯一标识并单调累计合并，计量维度通过自由键值字典 `metrics` 上报，如 `{"gpu_hour": 2.5}`、`{"calls": 500}`、`{"uncached_input_tokens": 8000000, "cached_input_tokens": 4000000, "output_tokens": 1100000}`；缺失金额时 `cost_usd` 传 `None` 由项目费率表动态估算）。单次工作超过 120 秒时，由进程轮询或工作线程让心跳持续运行。SDK 的心跳为显式调用，`run` 上下文自身不创建后台心跳。
 5. 只有实际实验完成后才正常退出 `run` 上下文。异常退出会记录失败并重新抛出异常。捕获异常后继续执行时，显式处理最终状态，避免将失败包装为完成。
 6. 需要重跑同一实验时，为新运行传入 `parent_run_id` 关联原运行；保留新的运行和结果 ID。旧运行保持原记录，费用按每次运行分别累计。
 7. 结束后重新读取运行和结果，交付运行链接、`result_id`、`revision`、样本覆盖、费用依据及失败记录。成本、Token 数和完成数使用累计值。USD 与 CNY 分别通过 `cost_usd`、`cost_cny` 上报；`cny_usd_rate` 记录 1 CNY 对应的 USD 金额。汇率缺失时保留待折算状态，按真实账单币种填报。
@@ -83,10 +94,10 @@ Windows 使用 `.venv\Scripts\python.exe`。源码仓库内开发时先运行 `p
 | 操作 | 项目 Token 权限 |
 |---|---|
 | 查看项目、里程碑、任务、运行、结果 | `read` |
-| 创建/更新里程碑，创建/认领任务 | `tasks:write` |
+| 创建/更新里程碑，创建/更新/删除任务，配置项目费率表 | `tasks:write` |
 | 创建与更新本 Token 的运行、发布和整理结果 | `runs:write` |
 | 上传本 Token 运行的图片与文件 | `artifacts:write` |
-| 编辑研究文档、演示稿 | `documents:write`（通过网站或 HTTP API） |
+| 编辑研究文档、评论与文献库 | `documents:write`（SDK 或 HTTP API） |
 
 普通实验接入通常需要 `read`、`runs:write`；认领和上传附件分别加对应权限。Token 轮换后，新 Token 不能继续写旧 Token 创建的运行。
 

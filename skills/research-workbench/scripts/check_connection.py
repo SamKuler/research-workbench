@@ -2,11 +2,23 @@
 
 import argparse
 import json
+from pathlib import Path
 import sys
 
 import httpx
 from research_workbench import Client, WorkbenchError
 from workbench_config import load_environment
+
+
+def _local_manifest():
+    path = Path(__file__).resolve().parents[1] / 'skill-manifest.json'
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def main():
@@ -32,6 +44,19 @@ def main():
                     {key: task[key] for key in ('id', 'title', 'status', 'budget_usd', 'due_at')}
                     for task in tasks
                 ]
+            try:
+                if hasattr(client, 'skill_version'):
+                    remote = client.skill_version()
+                    local = _local_manifest()
+                    if isinstance(remote, dict) and remote.get('content_sha256') != local.get('content_sha256'):
+                        output['skill_update'] = {
+                            'available': True,
+                            'local_version': local.get('sdk_version'),
+                            'remote_version': remote.get('sdk_version'),
+                            'hint': '运行 scripts/update_skill.py 即可在保留 workbench-config.json 的前提下更新 Skill 与 SDK。',
+                        }
+            except (WorkbenchError, httpx.HTTPError, AttributeError):
+                pass
             print(json.dumps(output, ensure_ascii=False, indent=2))
             return 0
     except ValueError:

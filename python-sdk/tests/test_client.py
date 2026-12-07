@@ -186,3 +186,28 @@ def test_run_reports_cumulative_native_currency_costs_and_recorded_rate():
         ("POST", "/api/runs/run/heartbeat",
          {"cost_usd": 1, "cost_cny": 70, "cny_usd_rate": 0.14, "completed": 2}),
     ]
+
+
+def test_run_heartbeat_supports_freeform_usage_breakdown():
+    calls = []
+
+    def respond(request):
+        calls.append((request.method, request.url.path, json.loads(request.content)))
+        return httpx.Response(200, json={"id": "run"})
+
+    usage = [{
+        "component": "train",
+        "resource": "a100-gpu",
+        "metrics": {"gpu_hour": 2.5, "checkpoints": 4},
+        "cost_usd": None,
+        "cost_source": "reported",
+    }]
+    with Client("http://workbench.test", "test-token", transport=httpx.MockTransport(respond)) as client:
+        with client.run("project", "Breakdown run") as run:
+            run.heartbeat(usage_breakdown=usage)
+
+    assert calls[1] == (
+        "POST",
+        "/api/runs/run/heartbeat",
+        {"usage_breakdown": usage},
+    )

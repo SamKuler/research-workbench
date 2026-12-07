@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import hashlib
 from io import BytesIO
 import json
 from pathlib import Path
@@ -202,5 +203,47 @@ def router(engine):
     @api.delete("/tokens/{token_id}", status_code=204)
     def revoke_token(project_id: UUID, token_id: UUID, actor: Principal):
         return revoke(project_id, token_id, actor, tokens)
+
+    return api
+
+
+def _read_skill_archive():
+    try:
+        raw = SKILL_ARCHIVE_PATH.read_bytes()
+    except OSError as exc:
+        raise HTTPException(503, "Skill bundle is unavailable") from exc
+    try:
+        with ZipFile(BytesIO(raw)) as archive:
+            manifest = json.loads(archive.read("research-workbench/skill-manifest.json").decode("utf-8"))
+    except (BadZipFile, KeyError, UnicodeDecodeError, ValueError) as exc:
+        raise HTTPException(503, "Skill bundle is unavailable") from exc
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("content_sha256"), str):
+        raise HTTPException(503, "Skill bundle is unavailable")
+    return raw, manifest, hashlib.sha256(raw).hexdigest()
+
+
+def skill_router():
+    api = APIRouter(prefix="/skill")
+
+    @api.get("/version")
+    def skill_version():
+        raw, manifest, archive_sha = _read_skill_archive()
+        return {
+            "sdk_version": str(manifest.get("sdk_version", "0.0.0")),
+            "content_sha256": manifest["content_sha256"],
+            "archive_sha256": archive_sha,
+            "archive_size": len(raw),
+            "download_path": "/api/skill/package",
+        }
+
+    @api.get("/package")
+    def skill_package():
+        raw, _, archive_sha = _read_skill_archive()
+        return Response(raw, media_type="application/zip", headers={
+            "Content-Disposition": 'attachment; filename="research-workbench-skill.zip"',
+            "Cache-Control": "private, no-store",
+            "Pragma": "no-cache",
+            "X-Skill-Sha256": archive_sha,
+        })
 
     return api

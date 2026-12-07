@@ -98,6 +98,7 @@ def create_app(data_dir: Path | str | None = None, token: str | None = None) -> 
     protected_api.include_router(account_routes)
     protected_api.include_router(accounts.router(engine))
     protected_api.include_router(team.router(engine))
+    protected_api.include_router(team.skill_router())
     protected_api.include_router(projects.router(engine))
     protected_api.include_router(overview.router(engine))
     protected_api.include_router(trash.router(engine))

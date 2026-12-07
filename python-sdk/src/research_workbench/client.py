@@ -24,8 +24,11 @@ class WorkbenchError(RuntimeError):
         super().__init__(f"{prefix} (HTTP {status_code}): {message}")
 
 
-def _id(value: str) -> str:
-    return quote(value, safe="")
+def _id(value: Any) -> str:
+    return quote(str(value), safe="")
+
+
+_UNSET = object()
 
 
 class Client:
@@ -75,7 +78,15 @@ class Client:
             return {self._redact(key): self._redact(item) for key, item in value.items()}
         return value
 
-    def _request(self, method: str, path: str, *, retry: bool = False, **kwargs: Any) -> Any:
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        retry: bool = False,
+        response_type: str = "json",
+        **kwargs: Any,
+    ) -> Any:
         attempts = 3 if retry else 1
         for attempt in range(attempts):
             try:
@@ -95,10 +106,64 @@ class Client:
                 payload = response.text or response.reason_phrase
             detail = payload.get("detail", payload) if isinstance(payload, dict) else payload
             raise WorkbenchError(response.status_code, self._redact(detail))
-        return None if response.status_code == 204 else response.json()
+        if response.status_code == 204:
+            return None
+        if response_type == "text":
+            return response.text
+        if response_type == "bytes":
+            return response.content
+        return response.json()
+
+    def skill_version(self) -> dict[str, Any]:
+        """Read the server's latest skill bundle version and SHA-256 checksums."""
+        return self._request("GET", "skill/version")
 
     def projects(self) -> list[dict[str, Any]]:
         return self._request("GET", "projects")
+
+    def get_project(self, project_id: str) -> dict[str, Any]:
+        return self._request("GET", f"projects/{_id(project_id)}")
+
+    def update_project(
+        self,
+        project_id: str,
+        *,
+        name: Any = _UNSET,
+        description: Any = _UNSET,
+        budget_usd: Any = _UNSET,
+        external_links: Any = _UNSET,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {}
+        for key, value in (
+            ("name", name),
+            ("description", description),
+            ("budget_usd", budget_usd),
+            ("external_links", external_links),
+        ):
+            if value is not _UNSET:
+                payload[key] = value
+        return self._request("PATCH", f"projects/{_id(project_id)}", json=payload)
+
+    def overview(self, project_id: str) -> dict[str, Any]:
+        """Read aggregated project overview including budget & breakdowns."""
+        return self._request("GET", f"projects/{_id(project_id)}/overview")
+
+    def assignable_members(self, project_id: str) -> list[dict[str, Any]]:
+        return self._request("GET", f"projects/{_id(project_id)}/assignable-members")
+
+    def search(
+        self,
+        project_id: str,
+        query: str,
+        *,
+        kind: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {"project_id": project_id, "q": query, "limit": limit, "offset": offset}
+        if kind is not None:
+            params["kind"] = kind
+        return self._request("GET", "search", params=params)
 
     def milestones(self, project_id: str) -> list[dict[str, Any]]:
         """Read the project roadmap with task-derived progress."""
@@ -124,11 +189,16 @@ class Client:
         })
 
     def update_milestone(
-        self, milestone_id: str, *, version: int, **fields: Any,
+        self, milestone_id: str, *, version: int | None = None, **fields: Any,
     ) -> dict[str, Any]:
         """Patch supplied fields; None clears a date and version detects concurrent edits."""
+        resolved_version = self.get_milestone(milestone_id)["version"] if version is None else version
         return self._request("PATCH", f"milestones/{_id(milestone_id)}",
-                             json={"version": version, **fields})
+                             json={"version": resolved_version, **fields})
+
+    def delete_milestone(self, milestone_id: str, *, version: int | None = None) -> None:
+        resolved_version = self.get_milestone(milestone_id)["version"] if version is None else version
+        self._request("DELETE", f"milestones/{_id(milestone_id)}", params={"version": resolved_version})
 
     def tasks(self, project_id: str) -> list[dict[str, Any]]:
         return self._request("GET", "tasks", params={"project_id": project_id})
@@ -139,18 +209,24 @@ class Client:
         title: str,
         *,
         description: str = "",
+        agent_instructions: str | None = None,
         status: str = "todo",
         priority: str = "p1",
         due_at: str | None = None,
         budget_usd: float | None = None,
+        budget_breakdown: list[dict[str, Any]] | None = None,
         milestone_id: str | None = None,
         assignee_user_id: str | None = None,
     ) -> dict[str, Any]:
-        payload = {
+        payload: dict[str, Any] = {
             "project_id": project_id, "title": title, "description": description,
             "status": status, "priority": priority, "due_at": due_at,
             "budget_usd": budget_usd,
         }
+        if budget_breakdown is not None:
+            payload["budget_breakdown"] = budget_breakdown
+        if agent_instructions is not None:
+            payload["agent_instructions"] = agent_instructions
         if milestone_id is not None:
             payload["milestone_id"] = milestone_id
         if assignee_user_id is not None:
@@ -163,9 +239,42 @@ class Client:
     def get_task(self, task_id: str) -> dict[str, Any]:
         return self._request("GET", f"tasks/{_id(task_id)}")
 
-    def update_task(self, task_id: str, *, version: int, **fields: Any) -> dict[str, Any]:
-        """Update a task using its observed version; conflicts retain the caller's fields."""
-        return self._request("PATCH", f"tasks/{_id(task_id)}", json={"version": version, **fields})
+    def update_task(
+        self,
+        task_id: str,
+        *,
+        version: int | None = None,
+        title: Any = _UNSET,
+        description: Any = _UNSET,
+        agent_instructions: Any = _UNSET,
+        status: Any = _UNSET,
+        priority: Any = _UNSET,
+        due_at: Any = _UNSET,
+        budget_usd: Any = _UNSET,
+        budget_breakdown: Any = _UNSET,
+        milestone_id: Any = _UNSET,
+        assignee_user_id: Any = _UNSET,
+        **fields: Any,
+    ) -> dict[str, Any]:
+        """Update a task using its observed version (or latest version when omitted)."""
+        resolved_version = self.get_task(task_id)["version"] if version is None else version
+        payload: dict[str, Any] = {"version": resolved_version}
+        for key, value in (
+            ("title", title),
+            ("description", description),
+            ("agent_instructions", agent_instructions),
+            ("status", status),
+            ("priority", priority),
+            ("due_at", due_at),
+            ("budget_usd", budget_usd),
+            ("budget_breakdown", budget_breakdown),
+            ("milestone_id", milestone_id),
+            ("assignee_user_id", assignee_user_id),
+        ):
+            if value is not _UNSET:
+                payload[key] = value
+        payload.update(fields)
+        return self._request("PATCH", f"tasks/{_id(task_id)}", json=payload)
 
     def release_task(self, task_id: str, *, version: int) -> dict[str, Any]:
         return self._request("POST", f"tasks/{_id(task_id)}/release", json={"version": version})
@@ -174,11 +283,349 @@ class Client:
         return self._request("POST", f"tasks/{_id(task_id)}/transfer",
                              json={"version": version, "assignee_user_id": assignee_user_id})
 
-    def delete_task(self, task_id: str, *, version: int) -> None:
-        self._request("DELETE", f"tasks/{_id(task_id)}", params={"version": version})
+    def delete_task(self, task_id: str, *, version: int | None = None) -> None:
+        resolved_version = self.get_task(task_id)["version"] if version is None else version
+        self._request("DELETE", f"tasks/{_id(task_id)}", params={"version": resolved_version})
 
-    def runs(self, project_id: str) -> list[dict[str, Any]]:
-        return self._request("GET", "runs", params={"project_id": project_id})
+    def get_pricing(self, project_id: str) -> list[dict[str, Any]]:
+        """Read project resource pricing rules used to estimate uncosted usage items."""
+        return self._request("GET", f"projects/{_id(project_id)}/pricing")
+
+    def set_pricing(self, project_id: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Replace project resource pricing rules (requires tasks:write)."""
+        return self._request("PUT", f"projects/{_id(project_id)}/pricing", json={"items": items})
+
+    def budget(self, project_id: str) -> dict[str, Any]:
+        """Read project budget summary, component/resource breakdowns, tasks, and expenses."""
+        return self._request("GET", "budget", params={"project_id": project_id})
+
+    def expenses(self, project_id: str | None = None) -> list[dict[str, Any]]:
+        params = {} if project_id is None else {"project_id": project_id}
+        return self._request("GET", "expenses", params=params)
+
+    def create_expense(
+        self,
+        project_id: str,
+        title: str,
+        amount: float,
+        date: str,
+        *,
+        category: str = "other",
+        currency: str = "USD",
+        usd_rate: float | None = None,
+        note: str = "",
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "project_id": project_id, "title": title, "amount": amount,
+            "date": date, "category": category, "currency": currency, "note": note,
+        }
+        if usd_rate is not None:
+            payload["usd_rate"] = usd_rate
+        return self._request("POST", "expenses", json=payload)
+
+    def update_expense(
+        self,
+        expense_id: str,
+        *,
+        version: int,
+        title: Any = _UNSET,
+        category: Any = _UNSET,
+        amount: Any = _UNSET,
+        currency: Any = _UNSET,
+        usd_rate: Any = _UNSET,
+        date: Any = _UNSET,
+        note: Any = _UNSET,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"version": version}
+        for key, value in (
+            ("title", title),
+            ("category", category),
+            ("amount", amount),
+            ("currency", currency),
+            ("usd_rate", usd_rate),
+            ("date", date),
+            ("note", note),
+        ):
+            if value is not _UNSET:
+                payload[key] = value
+        return self._request("PUT", f"expenses/{_id(expense_id)}", json=payload)
+
+    def delete_expense(self, expense_id: str, *, version: int) -> None:
+        self._request("DELETE", f"expenses/{_id(expense_id)}", params={"version": version})
+
+    def runs(
+        self,
+        project_id: str,
+        *,
+        task_id: str | None = None,
+        status: str | None = None,
+        search: str | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {"project_id": project_id}
+        for key, value in (
+            ("task_id", task_id),
+            ("status", status),
+            ("search", search),
+            ("limit", limit),
+            ("offset", offset),
+        ):
+            if value is not None:
+                params[key] = value
+        return self._request("GET", "runs", params=params)
+
+    def get_run(self, run_id: str) -> dict[str, Any]:
+        return self._request("GET", f"runs/{_id(run_id)}")
+
+    def related_runs(self, run_id: str, *, limit: int = 100, offset: int = 0) -> list[dict[str, Any]]:
+        return self._request("GET", f"runs/{_id(run_id)}/related", params={"limit": limit, "offset": offset})
+
+    def run_records(self, run_id: str) -> list[dict[str, Any]]:
+        return self._request("GET", f"runs/{_id(run_id)}/records")
+
+    def run_metrics(self, run_id: str) -> list[dict[str, Any]]:
+        return self._request("GET", f"runs/{_id(run_id)}/metrics")
+
+    def update_run_rate(self, run_id: str, cny_usd_rate: float | None) -> dict[str, Any]:
+        """Record or clear the 1 CNY -> USD settlement rate on a run (including terminal runs)."""
+        return self._request("PATCH", f"runs/{_id(run_id)}", json={"cny_usd_rate": cny_usd_rate})
+
+    def documents(
+        self,
+        project_id: str | None = None,
+        *,
+        kind: str | None = None,
+        include_archived: bool = False,
+        include_content: bool = False,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {
+            "include_archived": str(include_archived).lower(),
+            "include_content": str(include_content).lower(),
+            "offset": offset,
+        }
+        if project_id is not None:
+            params["project_id"] = project_id
+        if kind is not None:
+            params["kind"] = kind
+        if limit is not None:
+            params["limit"] = limit
+        return self._request("GET", "documents", params=params)
+
+    def get_document(self, document_id: str) -> dict[str, Any]:
+        return self._request("GET", f"documents/{_id(document_id)}")
+
+    def create_document(
+        self,
+        project_id: str,
+        title: str,
+        *,
+        kind: str = "doc",
+        content: Any = _UNSET,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"project_id": project_id, "title": title, "kind": kind}
+        if content is not _UNSET:
+            payload["content"] = content
+        return self._request("POST", "documents", json=payload)
+
+    def update_document(
+        self,
+        document_id: str,
+        content: Any,
+        *,
+        title: Any = _UNSET,
+        version: int | None = None,
+    ) -> dict[str, Any]:
+        resolved_version = self.get_document(document_id)["version"] if version is None else version
+        payload: dict[str, Any] = {"version": resolved_version, "content": content}
+        if title is not _UNSET:
+            payload["title"] = title
+        return self._request("PUT", f"documents/{_id(document_id)}", json=payload)
+
+    def rename_document(
+        self,
+        document_id: str,
+        title: str,
+        *,
+        version: int | None = None,
+    ) -> dict[str, Any]:
+        resolved_version = self.get_document(document_id)["version"] if version is None else version
+        return self._request("PATCH", f"documents/{_id(document_id)}",
+                             json={"version": resolved_version, "title": title})
+
+    def archive_document(
+        self,
+        document_id: str,
+        archived: bool = True,
+        *,
+        version: int | None = None,
+    ) -> dict[str, Any]:
+        resolved_version = self.get_document(document_id)["version"] if version is None else version
+        return self._request("PATCH", f"documents/{_id(document_id)}/archive",
+                             json={"version": resolved_version, "archived": archived})
+
+    def delete_document(self, document_id: str, *, version: int | None = None) -> None:
+        resolved_version = self.get_document(document_id)["version"] if version is None else version
+        self._request("DELETE", f"documents/{_id(document_id)}", params={"version": resolved_version})
+
+    def document_versions(self, document_id: str) -> list[dict[str, Any]]:
+        return self._request("GET", f"documents/{_id(document_id)}/versions")
+
+    def restore_document(
+        self,
+        document_id: str,
+        source_version: int,
+        *,
+        version: int | None = None,
+    ) -> dict[str, Any]:
+        resolved_version = self.get_document(document_id)["version"] if version is None else version
+        return self._request("POST", f"documents/{_id(document_id)}/restore",
+                             json={"version": resolved_version, "source_version": source_version})
+
+    def document_comments(self, document_id: str, *, include_resolved: bool = True) -> list[dict[str, Any]]:
+        return self._request("GET", f"documents/{_id(document_id)}/comments",
+                             params={"include_resolved": str(include_resolved).lower()})
+
+    def create_comment(
+        self,
+        document_id: str,
+        body: str,
+        *,
+        document_version: int | None = None,
+        parent_id: str | None = None,
+        anchor: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        resolved_doc_version = (
+            self.get_document(document_id)["version"] if document_version is None else document_version
+        )
+        payload: dict[str, Any] = {"body": body, "document_version": resolved_doc_version}
+        if parent_id is not None:
+            payload["parent_id"] = parent_id
+        if anchor is not None:
+            payload["anchor"] = anchor
+        return self._request("POST", f"documents/{_id(document_id)}/comments", json=payload)
+
+    def update_comment(
+        self,
+        document_id: str,
+        comment_id: str,
+        *,
+        version: int,
+        body: Any = _UNSET,
+        resolved: Any = _UNSET,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"version": version}
+        if body is not _UNSET:
+            payload["body"] = body
+        if resolved is not _UNSET:
+            payload["resolved"] = resolved
+        return self._request("PATCH", f"documents/{_id(document_id)}/comments/{_id(comment_id)}", json=payload)
+
+    def delete_comment(self, document_id: str, comment_id: str, *, version: int) -> None:
+        self._request("DELETE", f"documents/{_id(document_id)}/comments/{_id(comment_id)}",
+                      params={"version": version})
+
+    def references(self, project_id: str | None = None) -> list[dict[str, Any]]:
+        params = {} if project_id is None else {"project_id": project_id}
+        return self._request("GET", "references", params=params)
+
+    def get_reference(self, reference_id: str) -> dict[str, Any]:
+        return self._request("GET", f"references/{_id(reference_id)}")
+
+    def create_reference(
+        self,
+        project_id: str,
+        title: str,
+        *,
+        authors: str = "",
+        year: int | None = None,
+        venue: str = "",
+        url: str = "",
+        doi: str = "",
+        notes: str = "",
+        reading_status: str = "unread",
+    ) -> dict[str, Any]:
+        return self._request("POST", "references", json={
+            "project_id": project_id, "title": title, "authors": authors,
+            "year": year, "venue": venue, "url": url, "doi": doi,
+            "notes": notes, "reading_status": reading_status,
+        })
+
+    def update_reference(
+        self,
+        reference_id: str,
+        *,
+        version: int | None = None,
+        title: Any = _UNSET,
+        authors: Any = _UNSET,
+        year: Any = _UNSET,
+        venue: Any = _UNSET,
+        url: Any = _UNSET,
+        doi: Any = _UNSET,
+        notes: Any = _UNSET,
+        reading_status: Any = _UNSET,
+    ) -> dict[str, Any]:
+        resolved_version = self.get_reference(reference_id)["version"] if version is None else version
+        payload: dict[str, Any] = {"version": resolved_version}
+        for key, value in (
+            ("title", title),
+            ("authors", authors),
+            ("year", year),
+            ("venue", venue),
+            ("url", url),
+            ("doi", doi),
+            ("notes", notes),
+            ("reading_status", reading_status),
+        ):
+            if value is not _UNSET:
+                payload[key] = value
+        return self._request("PUT", f"references/{_id(reference_id)}", json=payload)
+
+    def delete_reference(self, reference_id: str, *, version: int | None = None) -> None:
+        params = {} if version is None else {"version": version}
+        self._request("DELETE", f"references/{_id(reference_id)}", params=params)
+
+    def export_references(
+        self,
+        project_id: str,
+        format: str = "bibtex",
+        *,
+        ids: list[str] | None = None,
+    ) -> str:
+        params: dict[str, Any] = {"project_id": project_id, "format": format}
+        if ids is not None:
+            params["ids"] = ",".join(ids)
+        return self._request("GET", "references/export", params=params, response_type="text")
+
+    def trash(self, project_id: str) -> list[dict[str, Any]]:
+        return self._request("GET", "trash", params={"project_id": project_id})
+
+    def restore_trash(self, kind: str, resource_id: str, *, deleted_at: str) -> None:
+        self._request("POST", f"trash/{_id(kind)}/{_id(resource_id)}/restore",
+                      json={"deleted_at": deleted_at})
+
+    def purge_trash(self, kind: str, resource_id: str, *, deleted_at: str) -> None:
+        self._request("DELETE", f"trash/{_id(kind)}/{_id(resource_id)}",
+                      params={"deleted_at": deleted_at})
+
+    def pins(self, project_id: str, *, include_details: bool = False) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {"project_id": project_id}
+        if include_details:
+            params["include_details"] = "true"
+        return self._request("GET", "pins", params=params)
+
+    def artifacts(self, project_id: str | None = None, *, run_id: str | None = None) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {}
+        if project_id is not None:
+            params["project_id"] = project_id
+        if run_id is not None:
+            params["run_id"] = run_id
+        return self._request("GET", "artifacts", params=params)
+
+    def download_artifact(self, artifact_id: str) -> bytes:
+        return self._request("GET", f"artifacts/{_id(artifact_id)}/content", response_type="bytes")
 
     def results(self, project_id: str) -> list[dict[str, Any]]:
         return self._request("GET", "results", params={"project_id": project_id})
@@ -291,6 +738,7 @@ class Run:
         cny_usd_rate: float | None = None,
         input_tokens: int | None = None,
         output_tokens: int | None = None,
+        usage_breakdown: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         fields = {
             "stage": stage,
@@ -301,6 +749,7 @@ class Run:
             "cny_usd_rate": cny_usd_rate,
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
+            "usage_breakdown": usage_breakdown,
         }
         return self._client._request(
             "POST",

@@ -50,16 +50,31 @@ task = client.create_task(
 
 `client.update_milestone(milestone_id, version=milestone["version"], due_date=None)` 清除截止日期。可更新 `title`、`description`、`deliverable`、`start_date` 和 `due_date`；省略的字段保持原值。409 表示版本已变化，先调用 `get_milestone()` 核对最新计划，再决定如何更新。创建与更新均发送一次，网络结果不确定时先读取服务端状态。
 
-## 任务协作
+## 任务协作、子项预算与 Agent 指令
 
-`create_task(..., assignee_user_id=member_id)` 指定负责人；负责人须为项目中有效的管理员、协作者或实验执行者。`GET /api/projects/{project_id}/assignable-members` 返回可选成员的 ID 和显示名。
+`create_task(..., assignee_user_id=member_id, budget_breakdown=..., agent_instructions=...)` 支持指定负责人、按自由字符串 `(component, resource)` 拆分预算子项以及填写面向 Agent 的详细实验/交付说明（`agent_instructions`）。若提供 `budget_breakdown` 且未显式指定 `budget_usd`，服务端自动汇总子项美元预算。
 
 ```python
 task = client.get_task(task_id)
-task = client.update_task(task_id, version=task["version"], title="完成验证实验")
+task = client.update_task(
+    task_id,
+    version=task["version"],  # 省略 version 时 SDK 自动读取最新版本
+    budget_breakdown=[{"component": "execution", "resource": "deepseek-flash", "budget_usd": 55.0}],
+    agent_instructions="## 运行命令\npython run_eval.py",
+)
 claimed = client.claim_task(task_id)  # queued → running
 released = client.release_task(task_id, version=claimed["version"])
 ```
+
+## 分项用量与项目费率表
+
+`run.heartbeat(..., usage_breakdown=...)` 支持按自由标签 `(component, resource)` 与自由计量字典 `metrics`（如 `{"gpu_hour": 2.5}`、`{"calls": 500}`、`{"uncached_input_tokens": 8000000, "output_tokens": 1100000}`）单调累计上报。代理接口未返回金额时保持 `cost_usd=None`，服务端结合 `client.get_pricing(project_id)` / `client.set_pricing(project_id, items)` 维护的项目费率表（`{"resource": "...", "rates": [{"metric": "...", "unit_size": ..., "usd_per_unit": ...}]}`）动态折算估算费用并保留原始 `null`。
+
+## 完整数据 CRUD 封装
+
+`Client` 同时封装了项目与概览（`get_project` / `update_project`（需 `project:manage`） / `overview` / `assignable_members` / `search` / `pins`）、里程碑（含 `delete_milestone`）、预算与手工支出（`budget` / `expenses` / `create_expense` / `update_expense` / `delete_expense`）、运行查询与汇率补录（`get_run` / `related_runs` / `run_records` / `run_metrics` / `update_run_rate`）、研究文档与评论（`documents` / `create_document` / `update_document` / `rename_document` / `archive_document` / `restore_document` / `delete_document` / `document_comments` / `create_comment` / `update_comment` / `delete_comment`）、文献库（`references` / `create_reference` / `update_reference` / `delete_reference` / `export_references`）、回收站（`trash` / `restore_trash` / `purge_trash`（需 `project:manage`））、附件读取（`artifacts` / `download_artifact`）以及 Skill 版本检查（`skill_version`）。
+
+## 任务协作补充说明
 
 任务响应包含 `assignee_user_id`、`assignee_name`、`claimed_by_user_id`、`claimed_by_token_id`、`claimed_by_member_user_id`、`claimant_name`、`claimed_at` 和 `version`。领取在事务内记录实际账号或 Token 身份及时间，原有 `claim_task(task_id)` 调用保持兼容。
 
