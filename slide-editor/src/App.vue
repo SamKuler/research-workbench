@@ -90,6 +90,7 @@ const previewHeight = ref(500)
 let loading = false
 let hasSnapshotDatabase = false
 let sourceDocument: DeckContent['source_document']
+let externalTitleSync = false
 
 const previewObserver = new ResizeObserver(entries => {
   const { width, height } = entries[0].contentRect
@@ -127,8 +128,19 @@ async function load(title: string, deck: DeckContent, canEdit: boolean) {
     send({ type: 'loaded', slideId: slidesStore.currentSlide?.id, ...content() })
     if (canEdit) {
       watch(
-        () => [slidesStore.title, slidesStore.slides, slidesStore.theme, slidesStore.viewportSize, slidesStore.viewportRatio],
-        () => send({ type: 'changed', ...content() }),
+        () => slidesStore.title,
+        () => {
+          if (externalTitleSync) {
+            externalTitleSync = false
+            return
+          }
+          send({ type: 'changed', titleChanged: true, ...content() })
+        },
+        { flush: 'sync' },
+      )
+      watch(
+        () => [slidesStore.slides, slidesStore.theme, slidesStore.viewportSize, slidesStore.viewportRatio],
+        () => send({ type: 'changed', titleChanged: false, ...content() }),
         { deep: true, flush: 'post' },
       )
     }
@@ -246,6 +258,14 @@ function onMessage(event: MessageEvent) {
     const index = slidesStore.slides.findIndex(slide => slide.id === message.slideId)
     if (index >= 0) slidesStore.updateSlideIndex(index)
     send({ type: 'slide-selection', slideId: message.slideId, found: index >= 0 })
+  }
+  if (message.type === 'set-title' && !readonly.value && typeof message.title === 'string') {
+    const next = message.title.trim()
+    if (next && slidesStore.title !== next) {
+      externalTitleSync = true
+      slidesStore.setTitle(next)
+      externalTitleSync = false
+    }
   }
   if (message.type === 'insert-chart' && !readonly.value) insertChart(message.chart)
   if (message.type === 'insert' && !readonly.value) insert(message.image)

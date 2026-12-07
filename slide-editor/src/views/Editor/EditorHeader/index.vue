@@ -52,7 +52,10 @@
           class="title-input" 
           ref="titleInputRef"
           v-model:value="titleValue" 
+          :maxlength="300"
           @blur="handleUpdateTitle()" 
+          @enter="handleUpdateTitle($event)"
+          @keydown.esc="cancelEditTitle($event)"
           v-if="editingTitle" 
         ></Input>
         <div 
@@ -142,8 +145,16 @@ const startEditTitle = () => {
   nextTick(() => titleInputRef.value?.focus())
 }
 
-const handleUpdateTitle = () => {
-  slidesStore.setTitle(titleValue.value)
+const handleUpdateTitle = (event?: Event) => {
+  if (event && 'isComposing' in event && (event as KeyboardEvent).isComposing) return
+  if (!editingTitle.value) return
+  const trimmed = titleValue.value.trim()
+  if (trimmed) slidesStore.setTitle(trimmed)
+  editingTitle.value = false
+}
+
+const cancelEditTitle = (event?: KeyboardEvent) => {
+  if (event?.isComposing) return
   editingTitle.value = false
 }
 

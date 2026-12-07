@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import {
   computed,
+  nextTick,
   onBeforeUnmount,
   onMounted,
   ref,
   shallowRef,
   watch,
 } from "vue";
-import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from "vue-router";
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
 import {
   ArrowLeft,
   History,
@@ -52,10 +53,14 @@ interface DeckDraft {
 }
 
 const props = defineProps<{ projectId: string; itemId?: string }>();
+const route = useRoute();
 const router = useRouter();
 const documents = shallowRef<DocumentSummary[]>([]);
 const current = shallowRef<Document>();
 const draft = shallowRef<DeckDraft>();
+const title = ref("");
+const titleInput = ref<HTMLInputElement>();
+const titleBlank = computed(() => !title.value.trim());
 const sourceDocument = computed(() => (draft.value?.content ?? current.value?.content as DeckContent | undefined)?.source_document);
 const frame = ref<HTMLIFrameElement>();
 const editorReady = ref(false);
@@ -85,7 +90,7 @@ async function openComments() {
   const generation = viewGeneration;
   const saved = await ensureSaved();
   if (generation !== viewGeneration) return;
-  if (!saved) { saveError.value ||= '请先保存演示稿，再添加评论。'; return; }
+  if (!saved) { if (!titleError.value) saveError.value ||= '请先保存演示稿，再添加评论。'; return; }
   if (!commentsPanel.value?.hasDraft) commentSelection.value = selectedSlideId.value ? { kind: 'slide', slide_id: selectedSlideId.value } : undefined;
   commentsOpen.value = true;
 }
@@ -102,6 +107,7 @@ const restoring = ref(false);
 const restoreError = ref("");
 const error = ref("");
 const saveError = ref("");
+const titleError = ref("");
 const resultError = ref("");
 const resultNotice = ref("");
 const selectedSlideId = ref<string>();
@@ -119,6 +125,7 @@ let saveTimer: ReturnType<typeof setTimeout>;
 let refreshTimer: ReturnType<typeof setInterval>;
 let inFlightSave: Promise<void> | undefined;
 let editorTimer: ReturnType<typeof setTimeout>;
+let pendingTitleFocus = route.query.new === "1" ? props.itemId : undefined;
 
 const deckPath = (id: string) => materialPath(props.projectId, id, "deck");
 const errorText = (error: unknown) =>
@@ -130,6 +137,7 @@ async function load() {
   restoring.value = false;
   restoreError.value = "";
   const { projectId, itemId } = props;
+  if (pendingTitleFocus !== itemId) pendingTitleFocus = undefined;
   if (listingProject !== projectId) {
     documents.value = [];
     listingProject = projectId;
@@ -139,6 +147,7 @@ async function load() {
   if (!itemId) {
     current.value = undefined;
     draft.value = undefined;
+    title.value = "";
   }
   dirty.value = false;
   if (current.value?.project_id !== projectId) canCreate.value = false;
@@ -147,6 +156,7 @@ async function load() {
   resultNotice.value = "";
   selectedSlideId.value = undefined;
   saveError.value = "";
+  titleError.value = "";
   editorReady.value = false;
   closePicker();
   frameSelection = undefined;
@@ -168,6 +178,7 @@ async function load() {
     }
     draft.value = undefined;
     current.value = deck;
+    title.value = deck?.title ?? "";
     if (deck) {
       editorTimer = setTimeout(() => {
         error.value = "幻灯片编辑器加载超时，请重新加载编辑器。";
@@ -177,6 +188,19 @@ async function load() {
     if (viewGeneration === generation) error.value = errorText(reason);
   } finally {
     if (viewGeneration === generation) loading.value = false;
+  }
+  if (
+    pendingTitleFocus &&
+    pendingTitleFocus === itemId &&
+    current.value?.id === itemId &&
+    canEdit.value
+  ) {
+    await nextTick();
+    if (viewGeneration === generation && pendingTitleFocus === itemId) {
+      titleInput.value?.focus({ preventScroll: true });
+      titleInput.value?.select();
+      pendingTitleFocus = undefined;
+    }
   }
 }
 
@@ -205,7 +229,7 @@ function onMessage(event: MessageEvent) {
   if (message.type === "ready") {
     send({
       type: "load",
-      title: draft.value?.title ?? deck.title,
+      title: title.value.trim() || draft.value?.title.trim() || deck.title,
       content: draft.value?.content ?? deck.content,
       canEdit: canEdit.value,
     });
@@ -214,7 +238,11 @@ function onMessage(event: MessageEvent) {
     error.value = "";
     editorReady.value = true;
     selectedSlideId.value = message.slideId;
-    draft.value = { title: message.title, content: message.content };
+    const desired = title.value.trim();
+    draft.value = { title: title.value, content: message.content };
+    if (desired && desired !== message.title) {
+      send({ type: "set-title", title: desired });
+    }
     void refreshResults();
   } else if (
     message.type === "preview-refreshed" &&
@@ -223,10 +251,15 @@ function onMessage(event: MessageEvent) {
   ) {
     draft.value = { title: message.title, content: message.content };
   } else if (message.type === "changed" && canEdit.value && editorReady.value) {
-    draft.value = { title: message.title, content: message.content };
+    const nextTitle = message.titleChanged ? message.title : title.value;
+    if (message.titleChanged) {
+      title.value = message.title;
+      titleError.value = "";
+    }
+    draft.value = { title: nextTitle, content: message.content };
     dirty.value = true;
     clearTimeout(saveTimer);
-    if (!saveError.value) saveTimer = setTimeout(() => void save(), 800);
+    if (!saveError.value && nextTitle.trim()) saveTimer = setTimeout(() => void save(), 800);
   } else if (message.type === "active-slide") {
     selectedSlideId.value = message.slideId;
   } else if (message.type === "save" && canEdit.value) {
@@ -237,10 +270,40 @@ function onMessage(event: MessageEvent) {
   }
 }
 
+function onTitleInput() {
+  if (!canEdit.value || loading.value || restoring.value || !current.value) return;
+  dirty.value = true;
+  const baseContent = draft.value?.content ?? (current.value.content as DeckContent);
+  draft.value = { title: title.value, content: baseContent };
+  const trimmed = title.value.trim();
+  clearTimeout(saveTimer);
+  if (!trimmed) return;
+  titleError.value = "";
+  if (editorReady.value) send({ type: "set-title", title: trimmed });
+  if (!saveError.value) saveTimer = setTimeout(() => void save(), 800);
+}
+
+function commitTitle(event: KeyboardEvent) {
+  if (event.isComposing) return;
+  event.preventDefault();
+  if (!canEdit.value || loading.value || restoring.value) return;
+  if (titleBlank.value) {
+    titleError.value = "标题不能为空，请输入标题后再保存。";
+    return;
+  }
+  titleInput.value?.blur();
+  if (dirty.value) void save();
+}
+
 function save() {
   clearTimeout(saveTimer);
   if (inFlightSave) return inFlightSave;
   if (restoring.value) return Promise.resolve();
+  if (titleBlank.value) {
+    titleError.value = "标题不能为空，请输入标题后再保存。";
+    titleInput.value?.focus();
+    return Promise.resolve();
+  }
   if (!dirty.value || !draft.value || !current.value || !canEdit.value)
     return Promise.resolve();
   inFlightSave = saveDrafts().finally(() => {
@@ -254,12 +317,19 @@ async function saveDrafts() {
   const generation = viewGeneration;
   saving.value = true;
   saveError.value = "";
+  titleError.value = "";
   while (dirty.value && draft.value && current.value) {
     const snapshot = draft.value;
+    const trimmedTitle = snapshot.title.trim();
+    if (!trimmedTitle) {
+      titleError.value = "标题不能为空，请输入标题后再保存。";
+      return;
+    }
     const deck = current.value;
     try {
       const saved = await put<Document>(`/documents/${deck.id}`, {
         ...snapshot,
+        title: trimmedTitle,
         version: deck.version,
       });
       if (generation !== viewGeneration) return;
@@ -268,6 +338,9 @@ async function saveDrafts() {
         item.id === saved.id ? saved : item,
       );
       dirty.value = draft.value !== snapshot;
+      if (!dirty.value) {
+        title.value = saved.title;
+      }
     } catch (reason) {
       if (generation !== viewGeneration) return;
       saveError.value =
@@ -297,6 +370,8 @@ async function restoreVersion(sourceVersion: number) {
     if (generation !== viewGeneration) return;
     current.value = restored;
     draft.value = { title: restored.title, content: restored.content };
+    title.value = restored.title;
+    titleError.value = "";
     documents.value = documents.value.map((entry) => entry.id === restored.id ? restored : entry);
     dirty.value = false;
     saveError.value = "";
@@ -341,6 +416,7 @@ async function createDeck() {
     });
     if (viewGeneration === generation) {
       documents.value = [deck, ...documents.value];
+      pendingTitleFocus = deck.id;
       await router.push(deckPath(deck.id));
     }
   } catch (reason) {
@@ -527,6 +603,11 @@ function reloadEditor() {
   }, 15000);
 }
 function escapeFocus(event: KeyboardEvent) {
+  if (!event.defaultPrevented && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
+    event.preventDefault();
+    if (canEdit.value) void save();
+    return;
+  }
   if (!event.defaultPrevented && event.key === "Escape" && !activePicker.value)
     focused.value = false;
 }
@@ -611,9 +692,18 @@ onBeforeUnmount(() => {
           材料已归档。<RouterLink :to="`/projects/${projectId}/materials?archived=1`">查看归档材料</RouterLink>
         </p>
         <header class="document-header slides-header">
-          <h1>
-            {{ loading ? "正在打开演示稿…" : draft?.title || current?.title }}
-          </h1>
+          <input
+            ref="titleInput"
+            v-model="title"
+            class="document-title-input slides-title-input"
+            aria-label="演示稿标题"
+            :placeholder="loading ? '正在打开演示稿…' : '输入演示稿标题'"
+            maxlength="300"
+            :title="canEdit ? '点击修改标题' : undefined"
+            :readonly="!canEdit || restoring || loading"
+            @input="onTitleInput"
+            @keydown.enter="commitTitle"
+          />
           <RouterLink v-if="sourceDocument" class="source-document"
             :to="materialPath(projectId, sourceDocument.id, 'doc')">
             来源：{{ sourceDocument.title }} · v{{ sourceDocument.version }}
@@ -624,16 +714,18 @@ onBeforeUnmount(() => {
                 ? "只读"
                 : saving
                   ? "保存中…"
-                  : dirty
-                    ? "有未保存修改"
-                    : "已保存"
+                  : titleBlank
+                    ? "标题不能为空"
+                    : dirty
+                      ? "有未保存修改"
+                      : "已保存"
             }}
           </span>
           <button
             v-if="canEdit"
             type="button"
             class="primary"
-            :disabled="!dirty || saving || restoring"
+            :disabled="!dirty || saving || restoring || titleBlank"
             @click="save"
           >
             <Save :size="16" />保存
@@ -691,7 +783,7 @@ onBeforeUnmount(() => {
             }}
           </button>
         </div>
-        <p v-if="saveError" class="error" role="alert">{{ saveError }}</p>
+        <p v-if="titleError || saveError" class="error" role="alert">{{ titleError || saveError }}</p>
         <p v-if="resultNotice" class="muted" role="status">{{ resultNotice }}</p>
         <p v-if="resultError" class="error" role="alert">{{ resultError }}</p>
         <EditorPopover
@@ -806,12 +898,12 @@ onBeforeUnmount(() => {
   margin: 0;
   flex-shrink: 0;
 }
-.slides-header h1 {
+.slides-title-input {
   flex: 1;
   min-width: 12ch;
-  margin: 0;
-  overflow-wrap: anywhere;
-  font-size: 15px;
+  min-height: 34px;
+  padding: 3px 0;
+  font-size: 16px;
 }
 .save-state {
   color: var(--muted);
@@ -867,7 +959,7 @@ onBeforeUnmount(() => {
   .deck-navigation > button:last-child {
     display: none;
   }
-  .slides-header h1 {
+  .slides-title-input {
     flex-basis: 100%;
   }
 }

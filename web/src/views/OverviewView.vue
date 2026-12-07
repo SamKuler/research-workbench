@@ -12,8 +12,40 @@ import {
 import { materialPath } from '../lib/materials';
 import PageLoading from '../components/PageLoading.vue';
 import OverviewPins from '../components/OverviewPins.vue';
+import BudgetBreakdownSection from '../components/BudgetBreakdownSection.vue';
 import { ApiError, api, money, date, statusNames } from '../lib/api';
-import type { ProjectOverview } from '../lib/types';
+import { canEditProject } from '../lib/access';
+import type { OverviewRun, ProjectOverview } from '../lib/types';
+
+function liveRunCost(run: OverviewRun): string {
+  const reported = run.reported_cost_usd ?? run.cost_usd;
+  const estimated = run.estimated_cost_usd ?? 0;
+  const unpriced = run.unpriced_usage_items ?? 0;
+  if (run.cost_reported && estimated === 0 && unpriced === 0) {
+    return [
+      reported > 0 || !run.cost_cny ? money(reported) : '',
+      run.cost_cny ? `CNY ${run.cost_cny.toFixed(2)}` : '',
+    ]
+      .filter(Boolean)
+      .join(' + ');
+  }
+  const parts: string[] = [];
+  if (reported > 0) parts.push(`实报 ${money(reported)}`);
+  if (run.cost_cny > 0) parts.push(`CNY ${run.cost_cny.toFixed(2)}`);
+  if (estimated > 0) parts.push(`估算 ${money(estimated)}`);
+  if (parts.length) {
+    const suffix =
+      unpriced > 0
+        ? ` · ${unpriced} 项待补费率`
+        : run.cost_reported || estimated > 0
+          ? ''
+          : '（部分）';
+    return `${parts.join(' + ')}${suffix}`;
+  }
+  if (unpriced > 0) return `无费率待补充（${unpriced} 项）`;
+  if (run.cost_reported) return money(reported);
+  return '费用未上报';
+}
 
 const ACTIVE_POLL_MS = 5000;
 const IDLE_POLL_MS = 30000;
@@ -258,6 +290,10 @@ onUnmounted(() => {
               <dd>{{ money(overview.budget.remaining_usd) }}</dd>
             </div>
           </dl>
+          <p v-if="overview.budget.estimated_cost_usd" class="help">
+            含实报 {{ money(overview.budget.reported_cost_usd ?? 0) }} · 按费率表估算
+            {{ money(overview.budget.estimated_cost_usd) }}
+          </p>
           <p v-if="overview.budget.native_costs.CNY > 0" class="help">
             原币：{{ money(overview.budget.native_costs.USD) }} + CNY
             {{ overview.budget.native_costs.CNY.toFixed(2) }}
@@ -265,6 +301,13 @@ onUnmounted(() => {
           <p v-if="overview.budget.unconverted_items" class="help">
             {{ overview.budget.unconverted_items }} 笔 CNY
             费用待填写汇率，汇总与余额待补齐。
+          </p>
+          <p v-if="overview.budget.unpriced_usage_items" class="help">
+            {{ overview.budget.unpriced_usage_items }} 项资源用量无费率待补充，暂未计入金额。<RouterLink
+              v-if="canEditProject(overview.project.role)"
+              :to="`/projects/${projectId}/settings#pricing`"
+              >配置费率表</RouterLink
+            >
           </p>
           <p v-if="overview.budget.unreported_runs" class="help">
             {{ overview.budget.unreported_runs }} 次运行尚未上报费用，支出总额待补齐。
@@ -278,6 +321,14 @@ onUnmounted(() => {
           >
             已超过项目预算。
           </p>
+          <BudgetBreakdownSection
+            v-if="projectId"
+            compact
+            :project-id="projectId"
+            :components="overview.budget.component_breakdown"
+            :resources="overview.budget.resource_breakdown"
+            :can-edit-pricing="canEditProject(overview.project.role)"
+          />
         </section>
         <section class="live-runs">
           <div class="section-heading">
@@ -303,18 +354,7 @@ onUnmounted(() => {
             />
             <div class="muted small">
               {{ run.completed }} / {{ run.total || '—' }} 题
-              <span>{{
-                run.cost_reported
-                  ? [
-                      run.cost_usd > 0 || !run.cost_cny
-                        ? money(run.cost_usd)
-                        : '',
-                      run.cost_cny ? `CNY ${run.cost_cny.toFixed(2)}` : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' + ')
-                  : '费用未上报'
-              }}</span>
+              <span>{{ liveRunCost(run) }}</span>
             </div></RouterLink
           >
         </section>

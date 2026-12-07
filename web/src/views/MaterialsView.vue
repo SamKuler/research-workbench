@@ -3,7 +3,7 @@ import { useListState } from '../lib/useListState';
 import { useProjectPins } from '../lib/projectPins';
 import PinControl from '../components/PinControl.vue';
 import PinFeedback from '../components/PinFeedback.vue';
-import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   FileText,
@@ -13,11 +13,20 @@ import {
   Archive,
   ArchiveRestore,
   ArrowUpRight,
+  Pencil,
   Plus,
   Ellipsis,
   Trash2,
+  X,
 } from 'lucide-vue-next';
 import {
+  DialogRoot,
+  DialogPortal,
+  DialogOverlay,
+  DialogContent,
+  DialogTitle,
+  DialogDescription,
+  DialogClose,
   DropdownMenuRoot,
   DropdownMenuTrigger,
   DropdownMenuPortal,
@@ -48,7 +57,12 @@ const search = ref(''),
   sort = ref('updated'),
   history = ref<DocumentSummary>(),
   restoreError = ref(''),
-  conversion = ref<DocumentSummary>();
+  conversion = ref<DocumentSummary>(),
+  renaming = ref<DocumentSummary>(),
+  renameTitle = ref(''),
+  renameError = ref(''),
+  renameConflict = ref(false),
+  renameInput = ref<HTMLInputElement>();
 const kind = ref('all'), archived = ref(false);
 const listState = useListState('materials', () => props.projectId, () => loaded.value);
 const selected = ref(new Set<string>());
@@ -101,6 +115,10 @@ watch(
     documents.value = [];
     history.value = undefined;
     conversion.value = undefined;
+    renaming.value = undefined;
+    renameTitle.value = '';
+    renameError.value = '';
+    renameConflict.value = false;
     readFilters();
     selected.value = new Set();
     batchFailures.value = [];
@@ -213,6 +231,7 @@ async function runBatch(action: BatchAction, items: DocumentSummary[], refresh =
         }
         if (history.value?.id === doc.id) history.value = undefined;
         if (conversion.value?.id === doc.id) conversion.value = undefined;
+        if (renaming.value?.id === doc.id) renaming.value = undefined;
         selected.value.delete(doc.id);
         succeeded++;
       } catch (cause) {
@@ -269,6 +288,108 @@ async function restore(version: number) {
 function openHistory(doc: DocumentSummary) {
   restoreError.value = '';
   history.value = doc;
+}
+function openRename(doc: DocumentSummary) {
+  if (!canEdit.value || doc.archived_at || busy.value) return;
+  renaming.value = doc;
+  renameTitle.value = doc.title;
+  renameError.value = '';
+  renameConflict.value = false;
+}
+function closeRename() {
+  if (busy.value) return;
+  renaming.value = undefined;
+  renameError.value = '';
+  renameConflict.value = false;
+}
+function focusRenameInput() {
+  void nextTick(() => {
+    renameInput.value?.focus();
+    renameInput.value?.select();
+  });
+}
+function removeMissingRenameTarget(id: string) {
+  documents.value = documents.value.filter((d) => d.id !== id);
+  selected.value.delete(id);
+  if (history.value?.id === id) history.value = undefined;
+  if (conversion.value?.id === id) conversion.value = undefined;
+  renaming.value = undefined;
+  renameError.value = '';
+  renameConflict.value = false;
+  notice.value = '材料已删除，已从列表移除。';
+}
+async function refreshRenameTarget() {
+  const target = renaming.value;
+  if (!target || busy.value) return;
+  const projectId = props.projectId;
+  busy.value = true;
+  try {
+    const latest = await api<Document>(`/documents/${target.id}`);
+    if (disposed || props.projectId !== projectId) return;
+    documents.value = documents.value.map((d) => (d.id === latest.id ? latest : d));
+    if (latest.archived_at) {
+      renaming.value = undefined;
+      renameError.value = '';
+      renameConflict.value = false;
+      notice.value = '材料已归档，请恢复归档后再重命名。';
+      return;
+    }
+    renaming.value = latest;
+    renameConflict.value = false;
+    renameError.value = '';
+  } catch (e: any) {
+    if (disposed || props.projectId !== projectId) return;
+    if (e instanceof ApiError && e.status === 404) {
+      removeMissingRenameTarget(target.id);
+      return;
+    }
+    renameError.value = e.message || '读取最新版本失败，请重试。';
+  } finally {
+    if (!disposed && props.projectId === projectId) busy.value = false;
+  }
+}
+async function submitRename() {
+  const target = renaming.value;
+  const trimmed = renameTitle.value.trim();
+  if (!target || !canEdit.value || target.archived_at || busy.value) return;
+  if (!trimmed) {
+    renameError.value = '请输入材料标题。';
+    return;
+  }
+  if (trimmed === target.title) {
+    closeRename();
+    return;
+  }
+  const projectId = props.projectId;
+  busy.value = true;
+  renameError.value = '';
+  renameConflict.value = false;
+  try {
+    const saved = await patch<Document>(`/documents/${target.id}`, {
+      title: trimmed,
+      version: target.version,
+    });
+    if (disposed || props.projectId !== projectId) return;
+    documents.value = documents.value.map((d) => (d.id === saved.id ? saved : d));
+    if (history.value?.id === saved.id) history.value = saved;
+    if (conversion.value?.id === saved.id) conversion.value = saved;
+    renaming.value = undefined;
+    notice.value = `已重命名为「${saved.title}」。`;
+  } catch (e: any) {
+    if (disposed || props.projectId !== projectId) return;
+    if (e instanceof ApiError && e.status === 404) {
+      removeMissingRenameTarget(target.id);
+      return;
+    }
+    renameConflict.value = e instanceof ApiError && e.status === 409;
+    renameError.value = renameConflict.value
+      ? '材料已有更新，请刷新最新版本后重试。'
+      : e instanceof Error
+        ? e.message
+        : '重命名失败，请重试。';
+  } finally {
+    if (!disposed && props.projectId === projectId) busy.value = false;
+  }
 }
 function generated(doc: Document) {
   conversion.value = undefined;
@@ -403,7 +524,7 @@ function generated(doc: Document) {
               @click="openHistory(doc)"
             >
               <History :size="16" /></button
-            ><DropdownMenuRoot v-if="canEdit"><DropdownMenuTrigger :disabled="busy" :aria-label="`更多操作：${doc.title}`" title="更多操作"><Ellipsis :size="16" /></DropdownMenuTrigger><DropdownMenuPortal><DropdownMenuContent as-child align="end" :side-offset="5" :collision-padding="10"><div class="material-row-menu"><DropdownMenuItem class="material-row-menu-item" @select="archive(doc)"><ArchiveRestore v-if="doc.archived_at" :size="15" /><Archive v-else :size="15" />{{ doc.archived_at ? '恢复归档' : '归档' }}</DropdownMenuItem><DropdownMenuItem class="material-row-menu-item" @select="remove(doc)"><Trash2 :size="15" />移入回收站</DropdownMenuItem></div></DropdownMenuContent></DropdownMenuPortal></DropdownMenuRoot
+            ><DropdownMenuRoot v-if="canEdit"><DropdownMenuTrigger :disabled="busy" :aria-label="`更多操作：${doc.title}`" title="更多操作"><Ellipsis :size="16" /></DropdownMenuTrigger><DropdownMenuPortal><DropdownMenuContent as-child align="end" :side-offset="5" :collision-padding="10"><div class="material-row-menu"><DropdownMenuItem v-if="!doc.archived_at" class="material-row-menu-item" @select="openRename(doc)"><Pencil :size="15" />重命名</DropdownMenuItem><DropdownMenuItem class="material-row-menu-item" @select="archive(doc)"><ArchiveRestore v-if="doc.archived_at" :size="15" /><Archive v-else :size="15" />{{ doc.archived_at ? '恢复归档' : '归档' }}</DropdownMenuItem><DropdownMenuItem class="material-row-menu-item" @select="remove(doc)"><Trash2 :size="15" />移入回收站</DropdownMenuItem></div></DropdownMenuContent></DropdownMenuPortal></DropdownMenuRoot
             ><RouterLink
               class="button"
               :to="materialPath(projectId, doc.id, doc.kind)"
@@ -442,6 +563,48 @@ function generated(doc: Document) {
       @update:open="!$event && (conversion = undefined)"
       @created="generated"
     />
+    <DialogRoot :open="Boolean(renaming) && canEdit" @update:open="!$event && closeRename()">
+      <DialogPortal>
+        <DialogOverlay class="rename-overlay" />
+        <DialogContent
+          class="rename-dialog"
+          @open-auto-focus.prevent="focusRenameInput"
+          @escape-key-down="busy && $event.preventDefault()"
+          @interact-outside="busy && $event.preventDefault()"
+        >
+          <header class="rename-heading">
+            <div>
+              <DialogTitle class="rename-title">重命名材料</DialogTitle>
+              <DialogDescription class="rename-description">修改标题会保留内容并记录到版本历史。</DialogDescription>
+            </div>
+            <DialogClose class="icon-button" aria-label="关闭重命名窗口" :disabled="busy"><X :size="18" /></DialogClose>
+          </header>
+          <form class="rename-form" @submit.prevent="submitRename">
+            <label class="rename-field">
+              标题
+              <input
+                ref="renameInput"
+                v-model="renameTitle"
+                type="text"
+                aria-label="材料标题"
+                maxlength="300"
+                required
+                :disabled="busy"
+                @keydown.enter="($event as KeyboardEvent).isComposing && $event.preventDefault()"
+              />
+            </label>
+            <p v-if="renameError" class="error rename-error" role="alert">
+              {{ renameError }}
+              <button v-if="renameConflict" type="button" :disabled="busy" @click="refreshRenameTarget">读取最新版本</button>
+            </p>
+            <footer class="rename-actions">
+              <button type="button" :disabled="busy" @click="closeRename">取消</button>
+              <button type="submit" class="primary" :disabled="busy || !renameTitle.trim()">{{ busy ? '正在保存…' : '保存' }}</button>
+            </footer>
+          </form>
+        </DialogContent>
+      </DialogPortal>
+    </DialogRoot>
   </section>
 </template>
 <style scoped>
@@ -567,6 +730,16 @@ function generated(doc: Document) {
 .material-row-menu { z-index: 200; min-width: 176px; padding: var(--popup-padding); background: var(--surface); border: 1px solid var(--border); border-radius: var(--popup-radius); box-shadow: var(--popup-shadow); }
 .material-row-menu-item { display: flex; align-items: center; gap: var(--space-2); padding: var(--menu-item-padding); min-height: var(--menu-item-height); border-radius: var(--menu-item-radius); outline: 0; cursor: pointer; font-size: 13px; }
 .material-row-menu-item[data-highlighted] { background: var(--control-hover); }
+.rename-overlay { position: fixed; inset: 0; z-index: 120; background: rgb(20 28 36 / 32%); }
+.rename-dialog { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 121; width: min(440px, calc(100vw - 32px)); background: var(--surface); border-radius: 10px; box-shadow: 0 16px 48px rgb(0 0 0 / 16%); }
+.rename-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-4); padding: var(--panel-padding); border-bottom: 1px solid var(--border); }
+.rename-title { margin: 0; font-size: 18px; }
+.rename-description { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+.rename-form { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--panel-padding); }
+.rename-field { display: flex; flex-direction: column; gap: var(--space-2); font-size: 13px; font-weight: 500; }
+.rename-field input { font-weight: 400; }
+.rename-error { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.rename-actions { display: flex; justify-content: flex-end; gap: var(--control-gap); }
 .material-create-menu {
   z-index: 200;
   width: 180px;

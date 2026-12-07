@@ -138,11 +138,12 @@ thead th { color: var(--muted); font-size: 12px; }
 .table-tools input { min-width: 0; width: min(100%, 260px); }
 .quiet-button { display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-2); min-height: 32px; border: 0; background: transparent; color: var(--accent); font-size: 12px; }
 .quiet-button:hover { background: var(--canvas); }
-.table-scroll { max-width: 100%; overflow: auto; max-height: 640px; border-block: 1px solid var(--border); }
+.table-scroll { max-width: 100%; overflow: auto; overscroll-behavior: contain; max-height: 640px; border-block: 1px solid var(--border); }
 .embedded .table-scroll { max-height: 440px; }
+.data-table { border-collapse: separate; border-spacing: 0; }
 .data-table th, .data-table td { min-width: 100px; max-width: 360px; }
 .data-table td:not(.numeric) { white-space: pre-wrap; }
-.data-table th { position: sticky; top: 0; background: var(--canvas); z-index: 1; }
+.data-table th { position: sticky; top: 0; background: var(--canvas); background-clip: padding-box; box-shadow: 0 -2px 0 var(--canvas); z-index: 2; }
 th button { display: flex; width: 100%; gap: var(--space-1); align-items: center; border: 0; padding: 0; background: transparent; text-align: inherit; min-height: 32px; font: inherit; color: inherit; }
 th.numeric button { justify-content: flex-end; }
 th button span { white-space: normal; overflow-wrap: anywhere; }

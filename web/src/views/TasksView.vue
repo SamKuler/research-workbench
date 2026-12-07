@@ -17,13 +17,41 @@ import {
   List,
   Columns3,
   Trash2,
+  Bot,
+  Copy,
 } from 'lucide-vue-next';
 import { api, ApiError, post, patch, money, date, statusNames } from '../lib/api';
 import { projectRoleKey, accountKey, canEditProject, canRun } from '../lib/access';
 import { useListState } from '../lib/useListState';
 import AppSelect from '../components/ui/AppSelect.vue';
 import MilestonePicker from '../components/MilestonePicker.vue';
-import type { Task, Run, Milestone } from '../lib/types';
+import type { BudgetItem, Task, Run, Milestone } from '../lib/types';
+
+interface MetricLimitDraft {
+  metric: string;
+  value: string | number;
+}
+
+interface BudgetDraftRow {
+  component: string;
+  resource: string;
+  limits: MetricLimitDraft[];
+  budget_usd: string | number;
+}
+
+const AGENT_INSTRUCTIONS_TEMPLATE = `## 实验目标与范围
+- 说明本次实验需验证的假设、数据集与基线对照组
+
+## 运行命令与环境
+- 执行入口：
+- 关键参数与随机种子：
+
+## 预算与分项上报要求
+- 执行中定期调用 \`run.heartbeat(...)\` 上报进度与 \`usage_breakdown\`
+- 若代理接口不返回金额，保持 \`cost_usd=None\` 由项目费率表自动估算
+
+## 交付标准与验收
+- 必交结果（指标、表格、图表或附件）与完成判定标准`;
 const props = defineProps<{ projectId: string; itemId?: string }>();
 const pins = useProjectPins(() => props.projectId);
 const router = useRouter(), route = useRoute();
@@ -95,21 +123,112 @@ const role = inject(projectRoleKey),
   canEdit = computed(() => canEditProject(role?.value)),
   canClaim = computed(() => canRun(role?.value));
 const states = ['todo', 'queued', 'running', 'done', 'failed'] as const;
+const copyInstructionsStatus = ref('');
+const toBudgetDraft = (item: BudgetItem): BudgetDraftRow => ({
+  component: item.component,
+  resource: item.resource,
+  limits: Object.entries(item.limits ?? {}).map(([metric, value]) => ({
+    metric,
+    value: String(value),
+  })),
+  budget_usd: item.budget_usd == null ? '' : String(item.budget_usd),
+});
 const empty = () => ({
   title: '',
   description: '',
+  agent_instructions: '',
   status: 'todo' as Task['status'],
   priority: 'p1' as Task['priority'],
   due_at: '',
   budget_usd: '',
+  budget_breakdown: [] as BudgetDraftRow[],
   milestone_id: null as string | null,
   assignee_user_id: '',
 });
+function normalizeDraftScalar(value: unknown): string {
+  return value == null ? '' : String(value).trim();
+}
+function normalizeFormSnapshot(data: ReturnType<typeof empty>) {
+  return {
+    ...data,
+    budget_usd: normalizeDraftScalar(data.budget_usd),
+    budget_breakdown: data.budget_breakdown.map((row) => ({
+      component: normalizeDraftScalar(row.component),
+      resource: normalizeDraftScalar(row.resource),
+      limits: row.limits.map((limit) => ({
+        metric: normalizeDraftScalar(limit.metric),
+        value: normalizeDraftScalar(limit.value),
+      })),
+      budget_usd: normalizeDraftScalar(row.budget_usd),
+    })),
+  };
+}
 const form = ref(empty()),
-  baseline = ref(JSON.stringify(empty()));
+  baseline = ref(JSON.stringify(normalizeFormSnapshot(empty())));
 const dirty = computed(
-  () => formOpen.value && JSON.stringify(form.value) !== baseline.value,
+  () => formOpen.value && JSON.stringify(normalizeFormSnapshot(form.value)) !== baseline.value,
 );
+const breakdownUsdSum = computed<number | null>(() => {
+  const nums = form.value.budget_breakdown
+    .map((row) => {
+      const trimmed = String(row.budget_usd).trim();
+      if (!trimmed) return null;
+      const n = Number(trimmed);
+      return Number.isFinite(n) && n >= 0 ? n : null;
+    })
+    .filter((n): n is number => n !== null);
+  if (!nums.length) return null;
+  return nums.reduce((acc, n) => acc + n, 0);
+});
+function addBudgetRow() {
+  form.value.budget_breakdown.push({
+    component: '',
+    resource: '',
+    limits: [],
+    budget_usd: '',
+  });
+}
+function removeBudgetRow(index: number) {
+  form.value.budget_breakdown.splice(index, 1);
+}
+function addBudgetLimit(rowIndex: number) {
+  form.value.budget_breakdown[rowIndex]?.limits.push({ metric: '', value: '' });
+}
+function removeBudgetLimit(rowIndex: number, limitIndex: number) {
+  form.value.budget_breakdown[rowIndex]?.limits.splice(limitIndex, 1);
+}
+function syncBreakdownTotal() {
+  if (breakdownUsdSum.value !== null) {
+    form.value.budget_usd = String(Number(breakdownUsdSum.value.toFixed(6)));
+  }
+}
+function insertAgentTemplate() {
+  if (!form.value.agent_instructions.trim()) {
+    form.value.agent_instructions = AGENT_INSTRUCTIONS_TEMPLATE;
+  }
+}
+async function copyAgentBrief() {
+  const taskId = editing.value?.id;
+  const lines = [
+    `请执行 Research Workbench 实验任务：`,
+    `- project_id: ${props.projectId}`,
+    ...(taskId ? [`- task_id: ${taskId}`] : []),
+    `- 任务名称: ${form.value.title}`,
+  ];
+  if (form.value.budget_usd !== '') lines.push(`- 预算上限 (USD): $${form.value.budget_usd}`);
+  else if (breakdownUsdSum.value !== null) lines.push(`- 子项预算合计 (USD): $${breakdownUsdSum.value}`);
+  if (form.value.agent_instructions.trim()) {
+    lines.push('', '### Agent 执行指令', form.value.agent_instructions.trim());
+  } else if (taskId) {
+    lines.push('', `请先调用 \`client.get_task("${taskId}")\` 读取任务详情后按要求认领并执行。`);
+  }
+  try {
+    await navigator.clipboard.writeText(lines.join('\n'));
+    copyInstructionsStatus.value = '已复制到剪贴板';
+  } catch {
+    copyInstructionsStatus.value = '复制失败，请手动选中复制。';
+  }
+}
 function canLeave() {
   return (
     !bulkBusy.value && !(busy.value && formOpen.value) &&
@@ -153,10 +272,12 @@ function populate(task?: Task) {
   editing.value = task ?? null;
   conflict.value = null;
   transferTo.value = '';
+  copyInstructionsStatus.value = '';
   form.value = task
     ? {
         title: task.title,
         description: task.description,
+        agent_instructions: task.agent_instructions ?? '',
         status: task.status,
         priority: task.priority,
         due_at: task.due_at
@@ -168,11 +289,12 @@ function populate(task?: Task) {
               .slice(0, 16)
           : '',
         budget_usd: task.budget_usd?.toString() ?? '',
+        budget_breakdown: (task.budget_breakdown ?? []).map(toBudgetDraft),
         milestone_id: task.milestone_id ?? null,
         assignee_user_id: task.assignee_user_id ?? '',
       }
     : { ...empty(), milestone_id: milestoneNames.value.has(milestoneFilter.value) ? milestoneFilter.value : null };
-  baseline.value = JSON.stringify(form.value);
+  baseline.value = JSON.stringify(normalizeFormSnapshot(form.value));
   formOpen.value = true;
   error.value = '';
 }
@@ -222,19 +344,64 @@ async function close() {
   if (props.itemId) await router.push(taskLocation());
   else if (canLeave()) formOpen.value = false;
 }
+function parseOptionalFloat(raw: string | number, label: string): number | null {
+  const trimmed = normalizeDraftScalar(raw);
+  if (!trimmed) return null;
+  const n = Number(trimmed);
+  if (!Number.isFinite(n) || n < 0) {
+    throw new Error(`${label}必须是非负有限数字。`);
+  }
+  return n;
+}
+function serializeBudgetBreakdown(rows: BudgetDraftRow[]): BudgetItem[] | null {
+  if (!rows.length) return null;
+  return rows.map((row, idx) => {
+    const component = normalizeDraftScalar(row.component);
+    const resource = normalizeDraftScalar(row.resource);
+    if (!component || !resource) {
+      throw new Error(`子项 ${idx + 1} 必须填写组件和资源标识。`);
+    }
+    const limits: Record<string, number> = {};
+    for (const [lIdx, entry] of row.limits.entries()) {
+      const metric = normalizeDraftScalar(entry.metric);
+      const rawVal = normalizeDraftScalar(entry.value);
+      if (!metric && !rawVal) continue;
+      if (!metric) throw new Error(`子项 ${idx + 1} 第 ${lIdx + 1} 个计量上限缺少指标名。`);
+      if (Object.hasOwn(limits, metric)) {
+        throw new Error(`子项 ${idx + 1} 包含重复计量指标「${metric}」。`);
+      }
+      const val = parseOptionalFloat(rawVal, `子项 ${idx + 1} 指标「${metric}」上限`);
+      if (val === null) throw new Error(`子项 ${idx + 1} 指标「${metric}」上限不能为空。`);
+      limits[metric] = val;
+    }
+    return {
+      component,
+      resource,
+      limits,
+      budget_usd: parseOptionalFloat(row.budget_usd, `子项 ${idx + 1} 美元预算`),
+    };
+  });
+}
 async function save() {
   if (!canEdit.value || busy.value) return;
   busy.value = true;
   error.value = '';
   try {
-    const body = {
-      ...form.value,
+    const serializedBreakdown = serializeBudgetBreakdown(form.value.budget_breakdown);
+    const explicitBudget = parseOptionalFloat(form.value.budget_usd, '预计总预算（USD）');
+    const body: Record<string, unknown> = {
+      title: form.value.title,
+      description: form.value.description,
+      agent_instructions: form.value.agent_instructions,
+      status: form.value.status,
+      priority: form.value.priority,
+      milestone_id: form.value.milestone_id,
       assignee_user_id: form.value.assignee_user_id || null,
       due_at: form.value.due_at
         ? new Date(form.value.due_at).toISOString()
         : null,
-      budget_usd:
-        form.value.budget_usd === '' ? null : Number(form.value.budget_usd),
+      budget_usd: explicitBudget,
+      budget_breakdown: serializedBreakdown,
     };
     if (editing.value) {
       const original = editing.value;
@@ -246,9 +413,23 @@ async function save() {
               ? new Date(String(value)).getTime() !==
                   (prior ? new Date(String(prior)).getTime() : null)
               : prior !== null;
+          if (key === 'budget_breakdown')
+            return JSON.stringify(value ?? null) !== JSON.stringify(prior ?? null);
+          if (key === 'agent_instructions')
+            return value !== (prior ?? '');
           return value !== prior;
         }),
       );
+      if (explicitBudget === null && breakdownUsdSum.value !== null) {
+        const autoSum = Number(breakdownUsdSum.value.toFixed(6));
+        if (autoSum !== original.budget_usd) {
+          changes.budget_usd = autoSum;
+        } else {
+          delete changes.budget_usd;
+        }
+      } else if ('budget_breakdown' in changes && explicitBudget !== null) {
+        changes.budget_usd = explicitBudget;
+      }
       if (Object.keys(changes).length)
         await patch(`/tasks/${original.id}`, { ...changes, version: original.version });
     } else await post('/tasks', { ...body, project_id: props.projectId });
@@ -319,10 +500,24 @@ async function inspectConflict(cause: unknown) {
     if (latest.version !== editing.value.version) conflict.value = latest;
   } catch { /* Keep the current draft and original request error available. */ }
 }
-const fieldLabels: Record<string, string> = { title: '任务名称', description: '任务说明', status: '状态', priority: '优先级', due_at: '截止时间', budget_usd: '预算', milestone_id: '里程碑', assignee_user_id: '负责人' };
+const fieldLabels: Record<string, string> = {
+  title: '任务名称',
+  description: '任务说明',
+  agent_instructions: 'Agent 执行指令',
+  status: '状态',
+  priority: '优先级',
+  due_at: '截止时间',
+  budget_usd: '预算',
+  budget_breakdown: '子项预算',
+  milestone_id: '里程碑',
+  assignee_user_id: '负责人',
+};
 const draftChanges = computed(() => {
   const original = JSON.parse(baseline.value);
-  return Object.entries(form.value).filter(([key, value]) => value !== original[key]);
+  const current = normalizeFormSnapshot(form.value);
+  return Object.entries(current).filter(
+    ([key, value]) => JSON.stringify(value) !== JSON.stringify(original[key]),
+  );
 });
 function fieldValue(key: string, value: unknown): string {
   if (key === 'assignee_user_id') return members.value.find(member => member.id === value)?.display_name || (value ? '原负责人' : '未分配');
@@ -330,7 +525,26 @@ function fieldValue(key: string, value: unknown): string {
   if (key === 'status') return statusNames[String(value)] || String(value);
   if (key === 'priority') return { p0: '高', p1: '普通', p2: '低' }[String(value)] || String(value);
   if (key === 'due_at') return value ? date(String(value)) : '未设定';
-  return value === null || value === '' ? '未设定' : String(value);
+  if (key === 'budget_breakdown') {
+    if (!Array.isArray(value) || !value.length) return '未设定';
+    return value
+      .map((item: any) => {
+        const parts: string[] = [];
+        if (item.budget_usd !== '' && item.budget_usd != null) parts.push(`$${item.budget_usd}`);
+        if (Array.isArray(item.limits)) {
+          for (const l of item.limits) {
+            if (l.metric) parts.push(`${l.metric}≤${l.value}`);
+          }
+        } else if (item.limits && typeof item.limits === 'object') {
+          for (const [m, v] of Object.entries(item.limits)) {
+            parts.push(`${m}≤${v}`);
+          }
+        }
+        return `${item.component || '?'}/${item.resource || '?'}${parts.length ? ` (${parts.join(', ')})` : ''}`;
+      })
+      .join('；');
+  }
+  return value === null || value === '' || value === undefined ? '未设定' : String(value);
 }
 async function retryDraft() {
   const latest = conflict.value;
@@ -399,7 +613,7 @@ const visible = computed(() =>
         (filter.value === 'all' || t.status === filter.value) &&
         (ownership.value === 'all' || t.assignee_user_id === accountId?.value || t.claimed_by_user_id === accountId?.value || t.claimed_by_member_user_id === accountId?.value) &&
         (milestoneFilter.value === 'all' || (milestoneFilter.value === 'none' ? !t.milestone_id : t.milestone_id === milestoneFilter.value)) &&
-        `${t.title} ${t.description}`
+        `${t.title} ${t.description} ${t.agent_instructions ?? ''}`
           .toLowerCase()
           .includes(search.value.toLowerCase()),
     )
@@ -409,12 +623,6 @@ const visible = computed(() =>
         (a.due_at ?? '9999').localeCompare(b.due_at ?? '9999'),
     ),
 );
-const costs = computed(() => {
-  const m: Record<string, number> = {};
-  for (const r of runs.value)
-    if (r.task_id) m[r.task_id] = (m[r.task_id] ?? 0) + r.cost_usd;
-  return m;
-});
 const taskRuns = computed(() =>
   runs.value.filter((r) => r.task_id === editing.value?.id),
 );
@@ -501,7 +709,7 @@ const taskRuns = computed(() =>
               <td>
                 <div class="task-title-actions"><PinControl kind="task" :resource-id="task.id" :title="task.title" /><button class="task-name" @click="open(task)">
                   {{ task.title }}
-                </button></div>
+                </button><span v-if="task.agent_instructions?.trim()" class="agent-pill" title="已填写 Agent 执行指令"><Bot :size="12" />Agent</span></div>
                 <p v-if="task.milestone_id" class="task-milestone"><RouterLink v-if="milestoneNames.has(task.milestone_id)" :to="`/projects/${projectId}/roadmap/${task.milestone_id}`">{{ milestoneNames.get(task.milestone_id) }}</RouterLink><span v-else>里程碑暂不可用</span></p>
                 <p v-if="task.description" class="task-summary">
                   {{ task.description }}
@@ -522,7 +730,10 @@ const taskRuns = computed(() =>
               <td class="task-deadline">
                 {{ task.due_at ? date(task.due_at) : '—' }}
               </td>
-              <td class="task-budget-col">{{ money(task.budget_usd) }}</td>
+              <td class="task-budget-col">
+                {{ money(task.budget_usd) }}
+                <small v-if="task.budget_breakdown?.length" class="budget-subcount">{{ task.budget_breakdown.length }} 项拆分</small>
+              </td>
             </tr>
           </tbody>
         </table>
@@ -587,7 +798,7 @@ const taskRuns = computed(() =>
     <DialogRoot :open="formOpen" @update:open="(value) => { if (!value) void close(); }">
       <DialogPortal>
         <DialogOverlay class="drawer-backdrop" />
-        <DialogContent class="edit-drawer">
+        <DialogContent class="edit-drawer task-drawer">
           <DialogDescription class="visually-hidden">查看任务信息、实验状态与预算。</DialogDescription>
           <header>
             <DialogTitle as="h2">
@@ -608,10 +819,51 @@ const taskRuns = computed(() =>
               ><label
                 >任务说明<textarea
                   v-model="form.description"
-                  rows="5"
-                  placeholder="目标、运行配置与完成标准"
+                  rows="4"
+                  placeholder="背景与目标（面向研究团队）"
                 />
               </label>
+            </fieldset>
+            <div class="agent-instructions-block">
+              <div class="agent-instructions-header">
+                <label for="task-agent-instructions" class="agent-instructions-label">
+                  <Bot :size="15" />Agent 执行指令
+                  <span class="agent-pill">给 Agent</span>
+                </label>
+                <div class="agent-instructions-actions">
+                  <button
+                    v-if="canEdit && !form.agent_instructions.trim()"
+                    type="button"
+                    class="mini-button"
+                    :disabled="busy"
+                    @click="insertAgentTemplate"
+                  >
+                    插入实验模板
+                  </button>
+                  <button
+                    v-if="editing"
+                    type="button"
+                    class="mini-button"
+                    @click="copyAgentBrief"
+                  >
+                    <Copy :size="13" />复制给 Agent
+                  </button>
+                </div>
+              </div>
+              <textarea
+                id="task-agent-instructions"
+                v-model="form.agent_instructions"
+                rows="6"
+                class="agent-instructions-input"
+                :readonly="!canEdit || busy"
+                placeholder="写给 Agent 直接读取并执行的详细要求：运行命令、参数与环境、分项上报与预算要求、交付标准与验收条件…"
+              />
+              <p class="help agent-instructions-help">
+                Agent 可通过 SDK 读取 <code>task["agent_instructions"]</code> 获取可执行细则与交付要求。
+                <span v-if="copyInstructionsStatus" role="status">{{ copyInstructionsStatus }}</span>
+              </p>
+            </div>
+            <fieldset :disabled="!canEdit || busy" class="form-fields">
               <label>负责人<AppSelect v-model="form.assignee_user_id" aria-label="负责人" :disabled="busy || !canEdit" :options="assigneeOptions" /></label>
               <p v-if="editing?.claimed_at" class="help">当前领取者：{{ editing.claimed_by_token_id ? 'Token · ' : '' }}{{ editing.claimant_name }} · {{ date(editing.claimed_at) }}</p>
               <label>里程碑<MilestonePicker v-model="form.milestone_id" :project-id="projectId" :disabled="!canEdit || busy" /></label>
@@ -627,13 +879,131 @@ const taskRuns = computed(() =>
                   v-model="form.due_at"
                   type="datetime-local" /></label
               ><label
-                >预计预算（USD）<input
+                >预计总预算（USD）<input
                   v-model="form.budget_usd"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  placeholder="可选"
+                  type="text"
+                  inputmode="decimal"
+                  placeholder="可选；填写子项预算后留空可自动汇总"
               /></label>
+              <section class="budget-breakdown-editor" aria-label="子项预算拆分">
+                <div class="breakdown-editor-head">
+                  <div>
+                    <strong>子项预算拆分</strong>
+                    <p class="help">按自由标签 <code>component</code> × <code>resource</code> 拆分预算与用量上限。</p>
+                  </div>
+                  <button
+                    v-if="canEdit"
+                    type="button"
+                    class="mini-button"
+                    :disabled="busy || form.budget_breakdown.length >= 200"
+                    @click="addBudgetRow"
+                  >
+                    <Plus :size="14" />添加预算子项
+                  </button>
+                </div>
+                <div v-if="breakdownUsdSum !== null" class="breakdown-sum-bar">
+                  <span>子项美元预算合计：<strong>{{ money(breakdownUsdSum) }}</strong></span>
+                  <span v-if="normalizeDraftScalar(form.budget_usd) === ''" class="help">保存时将自动汇总为任务总预算</span>
+                  <button
+                    v-else-if="canEdit && Math.abs(Number(normalizeDraftScalar(form.budget_usd)) - breakdownUsdSum) > 1e-6"
+                    type="button"
+                    class="mini-button"
+                    :disabled="busy"
+                    @click="syncBreakdownTotal"
+                  >
+                    同步为总预算
+                  </button>
+                </div>
+                <div v-if="form.budget_breakdown.length" class="breakdown-rows">
+                  <div v-for="(row, index) in form.budget_breakdown" :key="index" class="breakdown-row-card">
+                    <div class="breakdown-row-title">
+                      <span>子项 {{ index + 1 }}</span>
+                      <button
+                        v-if="canEdit"
+                        type="button"
+                        class="icon-button"
+                        :aria-label="`移除预算子项 ${index + 1}`"
+                        :disabled="busy"
+                        @click="removeBudgetRow(index)"
+                      >
+                        <Trash2 :size="15" />
+                      </button>
+                    </div>
+                    <div class="breakdown-grid-3">
+                      <label>
+                        阶段 / 组件 (component)
+                        <input
+                          v-model="row.component"
+                          :aria-label="`子项 ${index + 1} 组件`"
+                          required
+                          maxlength="120"
+                          placeholder="如 train / judge"
+                        />
+                      </label>
+                      <label>
+                        资源 (resource)
+                        <input
+                          v-model="row.resource"
+                          :aria-label="`子项 ${index + 1} 资源`"
+                          required
+                          maxlength="120"
+                          placeholder="如 a100-gpu / gpt-6"
+                        />
+                      </label>
+                      <label>
+                        美元预算 (USD)
+                        <input
+                          v-model="row.budget_usd"
+                          :aria-label="`子项 ${index + 1} 美元预算`"
+                          type="text"
+                          inputmode="decimal"
+                          placeholder="可选"
+                        />
+                      </label>
+                    </div>
+                    <div class="limit-list">
+                      <div class="limit-list-head">
+                        <span>计量上限（可选，自由指标名）</span>
+                        <button
+                          v-if="canEdit"
+                          type="button"
+                          class="mini-button"
+                          :disabled="busy || row.limits.length >= 30"
+                          @click="addBudgetLimit(index)"
+                        >
+                          <Plus :size="12" />添加计量上限
+                        </button>
+                      </div>
+                      <div v-for="(limit, lIndex) in row.limits" :key="lIndex" class="limit-row">
+                        <input
+                          v-model="limit.metric"
+                          :aria-label="`子项 ${index + 1} 指标名 ${lIndex + 1}`"
+                          maxlength="120"
+                          placeholder="指标名（如 gpu_hour / calls / tokens）"
+                        />
+                        <input
+                          v-model="limit.value"
+                          :aria-label="`子项 ${index + 1} 指标上限 ${lIndex + 1}`"
+                          type="text"
+                          inputmode="decimal"
+                          placeholder="上限值"
+                        />
+                        <button
+                          v-if="canEdit"
+                          type="button"
+                          class="icon-button"
+                          :aria-label="`移除子项 ${index + 1} 指标 ${lIndex + 1}`"
+                          :disabled="busy"
+                          @click="removeBudgetLimit(index, lIndex)"
+                        >
+                          <Trash2 :size="14" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <p v-else class="help breakdown-empty">暂未拆分预算子项。</p>
+              </section>
               <p v-if="editing" class="help">
                 任务 ID：<code>{{ editing.id }}</code>
               </p>
@@ -726,6 +1096,36 @@ const taskRuns = computed(() =>
 .delete-task:hover:not(:disabled) { background: #fdf1f2; border-color: transparent; }
 .task-delete-area .help { margin-bottom: 0; }
 .task-filter-summary { display: flex; align-items: center; gap: 12px; margin: -4px 0 12px; color: var(--muted); font-size: 12px; }
+.task-drawer { width: min(560px, 100%); }
+.agent-pill { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 500; padding: 1px 6px; border-radius: 999px; background: #e6f2f5; color: #12566d; white-space: nowrap; flex-shrink: 0; }
+.budget-subcount { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); }
+.agent-instructions-block { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: #f8fafb; }
+.agent-instructions-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.agent-instructions-label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--ink); margin: 0; }
+.agent-instructions-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.agent-instructions-input { font-family: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace; font-size: 13px; line-height: 1.5; background: #fff; }
+.agent-instructions-help { margin: 0; }
+.mini-button { min-height: 28px; padding: 4px 10px; font-size: 12px; }
+.budget-breakdown-editor { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--canvas); }
+.breakdown-editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.breakdown-editor-head strong { font-size: 13px; }
+.breakdown-editor-head .help { margin: 2px 0 0; }
+.breakdown-sum-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; font-size: 12px; padding: 8px 10px; border-radius: 6px; background: #fff; border: 1px solid var(--border); }
+.breakdown-sum-bar .help { margin: 0; }
+.breakdown-rows { display: grid; gap: 10px; }
+.breakdown-row-card { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+.breakdown-row-title { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; color: var(--muted); }
+.breakdown-row-card label { font-size: 12px; }
+.breakdown-row-card input { min-height: 34px; padding: 4px 8px; font-size: 13px; }
+.breakdown-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.breakdown-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.limit-list { display: grid; gap: 6px; padding-top: 6px; border-top: 1px dashed var(--border); }
+.limit-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
+.limit-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 30px; gap: 6px; align-items: center; }
+.breakdown-empty { margin: 0; }
+@media (max-width: 560px) {
+  .breakdown-grid-2, .breakdown-grid-3 { grid-template-columns: 1fr; }
+}
 @media (max-width: 850px) {
   .task-title-actions :deep(.pin-control), .task-title-actions :deep(.pin-indicator) { margin: -9px 0 -9px -8px; }
 }

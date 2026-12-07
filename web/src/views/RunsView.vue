@@ -3,7 +3,7 @@ import { ref, watch, onUnmounted, computed, inject } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { Activity, Code, ArrowLeft, RotateCcw, Copy, RefreshCw, Search } from 'lucide-vue-next';
 import { api, ApiError, patch, date, money, statusNames } from '../lib/api';
-import { projectRoleKey, canRun } from '../lib/access';
+import { projectRoleKey, canRun, canEditProject } from '../lib/access';
 import type { Run, Task } from '../lib/types';
 import RunComparison from '../components/RunComparison.vue';
 import RunResults from '../components/RunResults.vue';
@@ -17,6 +17,7 @@ const error = ref(''), loading = ref(true), refreshing = ref(false), loaded = re
 const showCode = ref(false), showRerun = ref(false), copyStatus = ref('');
 const role = inject(projectRoleKey);
 const canRecordRate = computed(() => canRun(role?.value));
+const canEditPricing = computed(() => canEditProject(role?.value));
 const editingRate = ref(false), rateValue = ref<number | string>(''), rateBusy = ref(false), rateError = ref(''), comparisonRefresh = ref(0);
 const tasks = ref<Task[]>([]), tasksError = ref('');
 const relatedError = ref(''), relatedLoading = ref(false), relatedMore = ref(false);
@@ -214,9 +215,55 @@ async function copyRerun() {
 }
 const cny = (value: number) => new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY', maximumFractionDigits: 4 }).format(value);
 const runCost = (run: Run) => {
-  if (!run.cost_reported && !run.cost_usd && !run.cost_cny) return '未上报';
-  return `${money(run.cost_usd)}${run.cost_cny > 0 ? ` + ${cny(run.cost_cny)}` : ''}`;
+  const reported = run.reported_cost_usd ?? run.cost_usd;
+  const estimated = run.estimated_cost_usd ?? 0;
+  const unpriced = run.unpriced_usage_items ?? 0;
+  if (run.cost_reported && estimated === 0 && unpriced === 0) {
+    return `${money(reported)}${run.cost_cny > 0 ? ` + ${cny(run.cost_cny)}` : ''}`;
+  }
+  const parts: string[] = [];
+  if (reported > 0) parts.push(`实报 ${money(reported)}`);
+  if (run.cost_cny > 0) parts.push(cny(run.cost_cny));
+  if (estimated > 0) parts.push(`估算 ${money(estimated)}`);
+  if (parts.length) {
+    return `${parts.join(' + ')}${unpriced > 0 ? ` · ${unpriced} 项待补费率` : ''}`;
+  }
+  if (unpriced > 0) return `无费率待补充（${unpriced} 项）`;
+  if (run.usage_breakdown?.some(item => item.resolved_cost_source === 'estimated')) {
+    return `估算 ${money(0)}`;
+  }
+  if (run.cost_reported) return money(reported);
+  return '未上报';
 };
+const usageMetricKeys = computed(() => {
+  const keys = new Set<string>();
+  for (const item of current.value?.usage_breakdown ?? []) {
+    for (const key of Object.keys(item.metrics ?? {})) keys.add(key);
+  }
+  return [...keys].sort();
+});
+const formatUsageNum = (value: number) =>
+  Number.isInteger(value) ? value.toLocaleString() : Number(value.toFixed(4)).toString();
+const usageTotals = computed(() => {
+  const run = current.value;
+  const items = run?.usage_breakdown ?? [];
+  const metrics: Record<string, number> = {};
+  let reportedUsd = 0, estimatedUsd = 0, unpriced = 0;
+  for (const item of items) {
+    for (const [key, val] of Object.entries(item.metrics ?? {})) {
+      metrics[key] = (metrics[key] ?? 0) + val;
+    }
+    if (item.resolved_cost_source === 'reported' && item.cost_usd != null) reportedUsd += item.cost_usd;
+    else if (item.resolved_cost_source === 'estimated') estimatedUsd += item.estimated_cost_usd ?? item.cost_usd ?? 0;
+    else if (item.resolved_cost_source === 'unpriced') unpriced += 1;
+  }
+  const topReported = run?.reported_cost_usd ?? run?.cost_usd ?? 0;
+  const coveredByTotal = Boolean(run?.cost_reported && topReported > reportedUsd + 1e-9);
+  if (coveredByTotal) {
+    return { metrics, reportedUsd: topReported, estimatedUsd: 0, unpriced: 0, coveredByTotal: true };
+  }
+  return { metrics, reportedUsd, estimatedUsd, unpriced, coveredByTotal: false };
+});
 const snippet = computed(
   () =>
     `from research_workbench import Client\n\nclient = Client.from_env()\nwith client.run(\n    project_id="${props.projectId}",\n    name="示例对照实验",\n    total=100,\n) as run:\n    run.heartbeat(stage="正在执行", completed=0)\n    run.log_records([{\n        "sample_id": "case-001",\n        "y_true": True, "y_pred": True, "score": 0.92\n    }])`,
@@ -279,7 +326,7 @@ const snippet = computed(
       <p v-if="current.parent_run_id" class="run-origin">基于运行
         <RouterLink :to="{ path: `/projects/${projectId}/runs/${current.parent_run_id}`, query: listQuery }">{{ parent?.name || current.parent_run_id }}</RouterLink>
       </p>
-      <p v-if="current.task_id" class="help">关联任务：<RouterLink :to="`/projects/${projectId}/tasks`">{{ current.task_id }}</RouterLink></p>
+      <p v-if="current.task_id" class="help">关联任务：<RouterLink :to="`/projects/${projectId}/tasks/${current.task_id}`">{{ current.task_id }}</RouterLink></p>
       <div class="run-detail">
         <section class="run-state">
           <div class="section-heading">
@@ -304,11 +351,20 @@ const snippet = computed(
               <dt>实际费用</dt>
               <dd>{{ runCost(current) }}</dd>
             </div>
+            <div v-if="(current.estimated_cost_usd ?? 0) > 0 || (current.unpriced_usage_items ?? 0) > 0">
+              <dt>费用来源拆分</dt>
+              <dd class="cost-split-cell">
+                <span v-if="(current.reported_cost_usd ?? 0) > 0">实报 {{ money(current.reported_cost_usd) }}</span>
+                <span v-if="(current.estimated_cost_usd ?? 0) > 0" class="cost-badge estimated">估算 {{ money(current.estimated_cost_usd) }}</span>
+                <span v-if="(current.unpriced_usage_items ?? 0) > 0" class="cost-badge unpriced">{{ current.unpriced_usage_items }} 项无费率待补充</span>
+                <RouterLink v-if="(current.unpriced_usage_items ?? 0) > 0 && canEditPricing" :to="`/projects/${projectId}/settings#pricing`">配置费率</RouterLink>
+              </dd>
+            </div>
             <div v-if="current.cost_cny > 0">
               <dt>记录汇率</dt>
               <dd>{{ current.cny_usd_rate == null ? '待折算' : `1 CNY = ${current.cny_usd_rate} USD` }} <button v-if="canRecordRate && !editingRate" @click="editRate">记录汇率</button></dd>
             </div>
-            <div>
+            <div v-if="current.input_tokens > 0 || current.output_tokens > 0 || !current.usage_breakdown?.length">
               <dt>输入 / 输出 tokens</dt>
               <dd>
                 {{ current.input_tokens.toLocaleString() }} /
@@ -345,6 +401,63 @@ const snippet = computed(
           <p class="help">运行 ID：{{ current.id }}</p>
         </section>
       </div>
+      <section v-if="current.usage_breakdown?.length" class="usage-breakdown-section" aria-labelledby="usage-breakdown-heading">
+        <div class="section-heading">
+          <div>
+            <h2 id="usage-breakdown-heading">分项用量明细</h2>
+            <p class="help">按 <code>component × resource</code> 与实际出现的自由计量指标动态展示累计用量及实报/估算费用。</p>
+          </div>
+          <RouterLink v-if="canEditPricing" :to="`/projects/${projectId}/settings#pricing`" class="button">管理项目费率表</RouterLink>
+        </div>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="分项用量明细表">
+          <table class="usage-table">
+            <thead>
+              <tr>
+                <th scope="col">组件 (component)</th>
+                <th scope="col">资源 (resource)</th>
+                <th v-for="metric in usageMetricKeys" :key="metric" scope="col" class="num">{{ metric }}</th>
+                <th scope="col" class="num">费用（USD）</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in current.usage_breakdown" :key="`${item.component}::${item.resource}`">
+                <td><strong>{{ item.component }}</strong></td>
+                <td><code>{{ item.resource }}</code></td>
+                <td v-for="metric in usageMetricKeys" :key="metric" class="num">
+                  {{ item.metrics?.[metric] != null ? formatUsageNum(item.metrics[metric]) : '—' }}
+                </td>
+                <td class="num cost-cell">
+                  <template v-if="item.resolved_cost_source === 'reported'">
+                    <span>{{ money(item.cost_usd) }}</span>
+                    <span class="cost-badge reported">实报</span>
+                  </template>
+                  <template v-else-if="item.resolved_cost_source === 'estimated'">
+                    <span>{{ money(item.estimated_cost_usd ?? item.cost_usd) }}</span>
+                    <span class="cost-badge estimated" :title="item.billed_metrics?.length ? `按 ${item.billed_metrics.join(', ')} 折算` : '估算'">估算</span>
+                  </template>
+                  <template v-else>
+                    <span class="cost-badge unpriced">无费率待补充</span>
+                  </template>
+                </td>
+              </tr>
+            </tbody>
+            <tfoot>
+              <tr>
+                <th scope="row" colspan="2">合计（{{ current.usage_breakdown.length }} 项）</th>
+                <td v-for="metric in usageMetricKeys" :key="metric" class="num">
+                  {{ usageTotals.metrics[metric] != null ? formatUsageNum(usageTotals.metrics[metric]) : '—' }}
+                </td>
+                <td class="num cost-cell">
+                  <span v-if="usageTotals.reportedUsd > 0">实报 {{ money(usageTotals.reportedUsd) }}</span>
+                  <span v-if="usageTotals.estimatedUsd > 0" class="cost-badge estimated">估算 {{ money(usageTotals.estimatedUsd) }}</span>
+                  <span v-if="usageTotals.unpriced > 0" class="cost-badge unpriced">{{ usageTotals.unpriced }} 项待补费率</span>
+                  <span v-if="usageTotals.reportedUsd === 0 && usageTotals.estimatedUsd === 0 && usageTotals.unpriced === 0">{{ money(0) }}</span>
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </section>
       <RunResults :key="current.id" :run-id="current.id" :running="active(current)" :refresh-key="comparisonRefresh" />
       <p v-if="relatedError" class="error" role="alert">关联运行读取失败：{{ relatedError }} <button @click="loadRelated()">重试关联运行</button></p>
       <RunComparison :key="current.id" :runs="related" :current-id="current.id" :refresh-key="comparisonRefresh" />
@@ -443,4 +556,19 @@ h1, .run-origin, .run-config .help { overflow-wrap: anywhere; }
 .run-origin { margin: 18px 0; }
 .rerun-panel pre { overflow: auto; }
 .rerun-panel > p { max-width: 72ch; }
+.cost-split-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.usage-breakdown-section { margin: var(--section-gap) 0; }
+.usage-breakdown-section .section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; margin-bottom: var(--space-3); }
+.usage-breakdown-section .section-heading h2 { margin: 0 0 4px; font-size: 16px; }
+.usage-breakdown-section .section-heading p { margin: 0; }
+.usage-table { width: 100%; min-width: 760px; border-collapse: collapse; }
+.usage-table th, .usage-table td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.usage-table th { font-size: 12px; color: var(--muted); font-weight: 500; white-space: nowrap; }
+.usage-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.usage-table tfoot th, .usage-table tfoot td { border-top: 2px solid var(--border); border-bottom: 0; background: var(--canvas); font-weight: 500; }
+.cost-cell { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 6px; }
+.cost-badge { display: inline-flex; align-items: center; font-size: 11px; line-height: 1.4; padding: 1px 6px; border-radius: 4px; font-weight: 500; }
+.cost-badge.reported { background: #e6f2f5; color: #12566d; }
+.cost-badge.estimated { background: #fef3e2; color: #9a5b13; }
+.cost-badge.unpriced { background: #fdf2e9; color: #8a4b08; border: 1px solid #f0cfa9; }
 </style>

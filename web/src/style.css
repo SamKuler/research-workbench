@@ -146,8 +146,8 @@ select {
   touch-action: manipulation;
   transition: border-color 140ms ease;
 }
-input:hover:not(:disabled):not(:focus),
-textarea:hover:not(:disabled):not(:focus),
+input:hover:not(:disabled):not(:read-only):not(:focus),
+textarea:hover:not(:disabled):not(:read-only):not(:focus),
 select:hover:not(:disabled):not(:focus) {
   border-color: #bcc5ce;
 }
@@ -170,12 +170,18 @@ label {
   color: #37414c;
 }
 /* Text entry uses its existing border and caret; action controls retain keyboard focus. */
-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus,
-textarea:focus {
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(:read-only):focus,
+textarea:not(:read-only):focus {
   outline: none;
   border-color: var(--accent);
 }
+input:read-only:focus,
+textarea:read-only:focus {
+  outline: none;
+}
 input:is([type="checkbox"], [type="radio"], [type="range"], [type="file"]):focus-visible,
+input:read-only:focus-visible,
+textarea:read-only:focus-visible,
 select:focus-visible,
 button:focus-visible,
 a:focus-visible,
@@ -1147,9 +1153,16 @@ td progress {
   padding: 5px 0;
   flex: 1;
   min-width: 80px;
+  transition: border-bottom-color 120ms ease;
 }
-.document-title-input:focus {
+input.document-title-input:not(:read-only):hover {
+  border-bottom-color: #bcc5ce;
+}
+input.document-title-input:not(:read-only):focus {
   border-bottom-color: var(--accent);
+}
+input.document-title-input:read-only {
+  cursor: default;
 }
 .save-state {
   color: #66717d;
@@ -1439,20 +1452,25 @@ td progress {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
   border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
 }
 .task-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   table-layout: fixed;
   text-align: left;
 }
 .task-table th {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: 2;
   background: #f7f8fa;
+  background-clip: padding-box;
+  box-shadow: 0 -2px 0 #f7f8fa;
   color: var(--muted);
   font-size: 12px;
   font-weight: 500;

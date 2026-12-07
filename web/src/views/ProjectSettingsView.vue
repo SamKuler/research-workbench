@@ -1,15 +1,29 @@
 <script setup lang="ts">
-import { ref, computed, inject, onMounted, onBeforeUnmount } from 'vue';
-import { onBeforeRouteLeave } from 'vue-router';
+import { ref, computed, inject, watch, onBeforeUnmount, nextTick } from 'vue';
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router';
 import PageLoading from '../components/PageLoading.vue';
-import { api, patch } from '../lib/api';
+import { api, patch, put } from '../lib/api';
 import { Plus, Trash2, ExternalLink } from 'lucide-vue-next';
-import { projectRoleKey } from '../lib/access';
-import type { Project, ProjectLink } from '../lib/types';
+import { canEditProject, projectRoleKey } from '../lib/access';
+import type { PricingItem, Project, ProjectLink } from '../lib/types';
+
+interface PricingRateDraft {
+  metric: string;
+  unit_size: string | number;
+  usd_per_unit: string | number;
+}
+
+interface PricingDraftRow {
+  resource: string;
+  rates: PricingRateDraft[];
+}
+
 const props = defineProps<{ projectId: string }>();
 const emit = defineEmits<{ 'project-updated': [] }>();
+const route = useRoute();
 const role = inject(projectRoleKey),
-  canManage = computed(() => role?.value === 'owner');
+  canManage = computed(() => role?.value === 'owner'),
+  canManagePricing = computed(() => canEditProject(role?.value));
 const links = ref<ProjectLink[]>([]);
 const original = ref<Project>(),
   name = ref(''),
@@ -18,28 +32,116 @@ const original = ref<Project>(),
   busy = ref(false),
   error = ref(''),
   saved = ref(false);
+const pricingRows = ref<PricingDraftRow[]>([]),
+  pricingBaseline = ref('[]'),
+  pricingBusy = ref(false),
+  pricingError = ref(''),
+  pricingSaved = ref(false);
+
+function normalizeField(value: string | number | null | undefined): string {
+  return value == null ? '' : String(value).trim();
+}
+
+function normalizePricingRows(rows: PricingDraftRow[]) {
+  return rows.map((row) => ({
+    resource: normalizeField(row.resource),
+    rates: row.rates.map((rate) => ({
+      metric: normalizeField(rate.metric),
+      unit_size: normalizeField(rate.unit_size),
+      usd_per_unit: normalizeField(rate.usd_per_unit),
+    })),
+  }));
+}
+
+function toPricingDraft(item: PricingItem): PricingDraftRow {
+  return {
+    resource: item.resource,
+    rates: (item.rates ?? []).map((rate) => ({
+      metric: rate.metric,
+      unit_size: String(rate.unit_size),
+      usd_per_unit: String(rate.usd_per_unit),
+    })),
+  };
+}
+
+function parsePositiveNumber(raw: string | number, label: string): number {
+  const trimmed = normalizeField(raw);
+  const parsed = Number(trimmed);
+  if (!trimmed || !Number.isFinite(parsed) || parsed <= 0) {
+    throw new Error(`${label}必须是大于 0 的有限数字。`);
+  }
+  return parsed;
+}
+
+function parseNonNegativeNumber(raw: string | number, label: string): number {
+  const trimmed = normalizeField(raw);
+  const parsed = Number(trimmed);
+  if (!trimmed || !Number.isFinite(parsed) || parsed < 0) {
+    throw new Error(`${label}必须是非负有限数字。`);
+  }
+  return parsed;
+}
+
 const dirty = computed(
   () =>
     Boolean(original.value) &&
     (name.value !== original.value?.name ||
       description.value !== original.value?.description ||
-      (budget.value === '' ? null : Number(budget.value)) !==
+      (normalizeField(budget.value) === '' ? null : Number(budget.value)) !==
         (original.value?.budget_usd ?? null) ||
       JSON.stringify(links.value) !==
         JSON.stringify(original.value?.external_links ?? [])),
 );
-onMounted(async () => {
+const pricingDirty = computed(
+  () =>
+    Boolean(original.value) &&
+    JSON.stringify(normalizePricingRows(pricingRows.value)) !== pricingBaseline.value,
+);
+const anyDirty = computed(() => dirty.value || pricingDirty.value);
+
+let loadSeq = 0;
+
+async function scrollToPricingIfRequested() {
+  if (route.hash === '#pricing') {
+    await nextTick();
+    document.getElementById('pricing')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+
+async function load() {
+  const seq = ++loadSeq;
+  original.value = undefined;
+  error.value = '';
+  saved.value = false;
+  pricingError.value = '';
+  pricingSaved.value = false;
   try {
-    const project = await api<Project>(`/projects/${props.projectId}`);
+    const [project, pricing] = await Promise.all([
+      api<Project>(`/projects/${encodeURIComponent(props.projectId)}`),
+      api<PricingItem[]>(`/projects/${encodeURIComponent(props.projectId)}/pricing`),
+    ]);
+    if (seq !== loadSeq) return;
     original.value = project;
     name.value = project.name;
     description.value = project.description;
     budget.value = project.budget_usd ?? '';
     links.value = (project.external_links ?? []).map((link) => ({ ...link }));
+    pricingRows.value = pricing.map(toPricingDraft);
+    pricingBaseline.value = JSON.stringify(normalizePricingRows(pricingRows.value));
+    await scrollToPricingIfRequested();
   } catch (e: any) {
-    error.value = e.message;
+    if (seq === loadSeq) error.value = e.message;
   }
+}
+
+watch(() => props.projectId, () => {
+  void load();
+}, { immediate: true });
+
+watch(() => route.hash, () => {
+  if (original.value) void scrollToPricingIfRequested();
 });
+
 async function save() {
   if (!canManage.value || busy.value || !original.value) return;
   busy.value = true;
@@ -47,7 +149,11 @@ async function save() {
   saved.value = false;
   try {
     const changes: Record<string, unknown> = {};
-    const budgetValue = budget.value === '' ? null : Number(budget.value);
+    const budgetText = normalizeField(budget.value);
+    const budgetValue = budgetText === '' ? null : Number(budgetText);
+    if (budgetValue !== null && (!Number.isFinite(budgetValue) || budgetValue < 0)) {
+      throw new Error('项目总预算必须是非负有限数字。');
+    }
     if (budgetValue !== (original.value.budget_usd ?? null))
       changes.budget_usd = budgetValue;
     if (name.value !== original.value.name) changes.name = name.value.trim();
@@ -62,7 +168,7 @@ async function save() {
         url: link.url.trim(),
       }));
     const project = await patch<Project>(
-      `/projects/${props.projectId}`,
+      `/projects/${encodeURIComponent(props.projectId)}`,
       changes,
     );
     original.value = project;
@@ -82,18 +188,82 @@ function addLink(label = '') {
   links.value.push({ label, url: '' });
   saved.value = false;
 }
-onBeforeRouteLeave(
-  () =>
-    !busy.value && (!dirty.value || confirm('项目设置尚未保存，是否离开？')),
-);
+function addPricingRow() {
+  pricingRows.value.push({
+    resource: '',
+    rates: [{ metric: '', unit_size: '1', usd_per_unit: '' }],
+  });
+  pricingSaved.value = false;
+}
+function removePricingRow(index: number) {
+  pricingRows.value.splice(index, 1);
+  pricingSaved.value = false;
+}
+function addPricingRate(rowIndex: number) {
+  pricingRows.value[rowIndex]?.rates.push({ metric: '', unit_size: '1', usd_per_unit: '' });
+  pricingSaved.value = false;
+}
+function removePricingRate(rowIndex: number, rateIndex: number) {
+  pricingRows.value[rowIndex]?.rates.splice(rateIndex, 1);
+  pricingSaved.value = false;
+}
+async function savePricing() {
+  if (!canManagePricing.value || pricingBusy.value || !original.value) return;
+  pricingBusy.value = true;
+  pricingError.value = '';
+  pricingSaved.value = false;
+  try {
+    const items: PricingItem[] = pricingRows.value.map((row, idx) => {
+      const resource = normalizeField(row.resource);
+      if (!resource) throw new Error(`第 ${idx + 1} 项缺少资源标识。`);
+      if (!row.rates.length) throw new Error(`资源「${resource}」至少需要配置 1 条计价指标。`);
+      const seen = new Set<string>();
+      const rates = row.rates.map((rate, rIdx) => {
+        const metric = normalizeField(rate.metric);
+        if (!metric) throw new Error(`资源「${resource}」第 ${rIdx + 1} 行缺少指标名。`);
+        if (seen.has(metric)) throw new Error(`资源「${resource}」包含重复计价指标「${metric}」。`);
+        seen.add(metric);
+        return {
+          metric,
+          unit_size: parsePositiveNumber(rate.unit_size, `资源「${resource}」指标「${metric}」计价基数`),
+          usd_per_unit: parseNonNegativeNumber(rate.usd_per_unit, `资源「${resource}」指标「${metric}」单价`),
+        };
+      });
+      return { resource, rates };
+    });
+    const updated = await put<PricingItem[]>(
+      `/projects/${encodeURIComponent(props.projectId)}/pricing`,
+      { items },
+    );
+    pricingRows.value = updated.map(toPricingDraft);
+    pricingBaseline.value = JSON.stringify(normalizePricingRows(pricingRows.value));
+    pricingSaved.value = true;
+  } catch (e: any) {
+    pricingError.value = e.message || '费率表保存失败，请检查输入。';
+  } finally {
+    pricingBusy.value = false;
+  }
+}
+function canLeave() {
+  return (
+    !busy.value &&
+    !pricingBusy.value &&
+    (!anyDirty.value || confirm('项目设置或费率表尚未保存，是否离开？'))
+  );
+}
+onBeforeRouteLeave(canLeave);
+onBeforeRouteUpdate((to, from) => to.params.projectId === from.params.projectId || canLeave());
 function beforeUnload(e: BeforeUnloadEvent) {
-  if (dirty.value) {
+  if (anyDirty.value || busy.value || pricingBusy.value) {
     e.preventDefault();
     e.returnValue = '';
   }
 }
 window.addEventListener('beforeunload', beforeUnload);
-onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
+onBeforeUnmount(() => {
+  loadSeq++;
+  window.removeEventListener('beforeunload', beforeUnload);
+});
 </script>
 <template>
   <section class="page settings-page">
@@ -223,6 +393,140 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
       <p v-else class="help">项目设置由项目管理员修改。</p>
     </form>
     <PageLoading v-else-if="!error" label="正在读取项目设置…" />
+    <section v-if="original" id="pricing" class="settings-pricing" aria-labelledby="pricing-heading">
+      <div class="pricing-header">
+        <div>
+          <h2 id="pricing-heading">资源费率表</h2>
+          <p class="help">
+            按 <code>resource</code>（模型或通用资源标识）匹配运行中 <code>cost_usd</code> 为空的子项，实时折算估算费用而不覆盖原始记录。
+          </p>
+        </div>
+        <button
+          v-if="canManagePricing"
+          type="button"
+          :disabled="pricingBusy || pricingRows.length >= 200"
+          @click="addPricingRow"
+        >
+          <Plus :size="15" />添加费率项
+        </button>
+      </div>
+      <form novalidate @submit.prevent="savePricing">
+        <div v-if="pricingRows.length" class="pricing-cards">
+          <article v-for="(row, index) in pricingRows" :key="index" class="pricing-card">
+            <div class="pricing-card-head">
+              <label v-if="canManagePricing" class="pricing-resource-field">
+                资源标识 (resource)
+                <input
+                  v-model="row.resource"
+                  :aria-label="`资源标识 ${index + 1}`"
+                  required
+                  maxlength="120"
+                  placeholder="如 a100-gpu / gpt-6-luna / search-api"
+                  :disabled="pricingBusy"
+                  @input="pricingSaved = false"
+                />
+              </label>
+              <div v-else class="pricing-resource-field pricing-readonly-field">
+                <span class="field-caption">资源标识 (resource)</span>
+                <strong>{{ row.resource }}</strong>
+              </div>
+              <div v-if="canManagePricing" class="pricing-card-actions">
+                <button
+                  type="button"
+                  class="mini-button"
+                  :disabled="pricingBusy || row.rates.length >= 30"
+                  @click="addPricingRate(index)"
+                >
+                  <Plus :size="13" />添加计价指标
+                </button>
+                <button
+                  type="button"
+                  class="icon-button"
+                  :aria-label="`移除费率项 ${index + 1}`"
+                  :disabled="pricingBusy"
+                  @click="removePricingRow(index)"
+                >
+                  <Trash2 :size="16" />
+                </button>
+              </div>
+            </div>
+            <div class="pricing-rates-grid">
+              <div v-for="(rate, rIndex) in row.rates" :key="rIndex" class="pricing-rate-row">
+                <template v-if="canManagePricing">
+                  <label>
+                    指标名 (metric)
+                    <input
+                      v-model="rate.metric"
+                      :aria-label="`资源 ${index + 1} 指标名 ${rIndex + 1}`"
+                      maxlength="120"
+                      placeholder="如 gpu_hour / calls / output_tokens"
+                      :disabled="pricingBusy"
+                      @input="pricingSaved = false"
+                    />
+                  </label>
+                  <label>
+                    计价基数（每 N 个）
+                    <input
+                      v-model="rate.unit_size"
+                      :aria-label="`资源 ${index + 1} 计价基数 ${rIndex + 1}`"
+                      type="text"
+                      inputmode="decimal"
+                      placeholder="1 或 1000000"
+                      :disabled="pricingBusy"
+                      @input="pricingSaved = false"
+                    />
+                  </label>
+                  <label>
+                    单价（USD）
+                    <input
+                      v-model="rate.usd_per_unit"
+                      :aria-label="`资源 ${index + 1} 单价 ${rIndex + 1}`"
+                      type="text"
+                      inputmode="decimal"
+                      placeholder="如 2.4 或 0.10"
+                      :disabled="pricingBusy"
+                      @input="pricingSaved = false"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    class="icon-button rate-remove-btn"
+                    :aria-label="`移除资源 ${index + 1} 指标 ${rIndex + 1}`"
+                    :disabled="pricingBusy || row.rates.length <= 1"
+                    @click="removePricingRate(index, rIndex)"
+                  >
+                    <Trash2 :size="15" />
+                  </button>
+                </template>
+                <template v-else>
+                  <div class="pricing-readonly-field">
+                    <span class="field-caption">指标名 (metric)</span>
+                    <span><code>{{ rate.metric }}</code></span>
+                  </div>
+                  <div class="pricing-readonly-field">
+                    <span class="field-caption">计价基数（每 N 个）</span>
+                    <span>{{ rate.unit_size }}</span>
+                  </div>
+                  <div class="pricing-readonly-field">
+                    <span class="field-caption">单价（USD）</span>
+                    <span>${{ rate.usd_per_unit }}</span>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </article>
+        </div>
+        <p v-else class="muted pricing-empty">尚未配置项目资源费率。运行中未报 <code>cost_usd</code> 的子项将标记为「无费率待补充」。</p>
+        <p v-if="pricingError" class="error" role="alert">{{ pricingError }}</p>
+        <div v-if="canManagePricing" class="actions pricing-actions">
+          <button class="primary" type="submit" :disabled="pricingBusy || !pricingDirty">
+            {{ pricingBusy ? '正在保存…' : '保存费率表' }}
+          </button>
+          <span v-if="pricingSaved && !pricingDirty" class="settings-saved" role="status">费率表已保存</span>
+        </div>
+        <p v-else class="help">项目管理员或研究协作者可维护资源费率表。</p>
+      </form>
+    </section>
     <div v-if="original" class="settings-identifiers">
       <h2>项目标识</h2>
       <code>{{ projectId }}</code>
@@ -288,6 +592,107 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
   align-items: center;
   margin: 10px 0;
   overflow-wrap: anywhere;
+}
+.settings-pricing {
+  margin-top: var(--section-gap);
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--border);
+  max-width: 1040px;
+}
+.pricing-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-4);
+}
+.pricing-header h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+.pricing-header p {
+  margin: 0;
+}
+.pricing-cards {
+  display: grid;
+  gap: 12px;
+  margin-bottom: var(--space-4);
+}
+.pricing-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px;
+  background: var(--surface);
+  display: grid;
+  gap: 12px;
+}
+.pricing-card-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.pricing-resource-field {
+  flex: 1 1 260px;
+  font-size: 12px;
+}
+.pricing-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mini-button {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.pricing-rates-grid {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+.pricing-rate-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) 32px;
+  gap: 8px;
+  align-items: end;
+}
+.pricing-rate-row label {
+  font-size: 12px;
+}
+.pricing-readonly-field {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+.field-caption {
+  font-size: 12px;
+  color: var(--muted);
+}
+.pricing-rate-row input,
+.pricing-resource-field input {
+  min-height: 34px;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+.rate-remove-btn {
+  margin-bottom: 2px;
+}
+@media (max-width: 640px) {
+  .pricing-rate-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+.pricing-empty {
+  margin: 0 0 var(--space-4);
+}
+.pricing-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 @media (max-width: 600px) {
   .settings-link-row {

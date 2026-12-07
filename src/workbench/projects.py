@@ -1,3 +1,4 @@
+from math import fsum
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
@@ -5,9 +6,20 @@ from sqlalchemy import select
 
 from . import db
 from .access import Principal, authorize, project_role, scope
-from .schemas import ProjectCreate, ProjectPatch, TaskCreate, TaskPatch, TaskClaimPatch, TaskTransfer
+from .costs import load_project_pricing
+from .schemas import (
+    PricingItemList, PricingPut, ProjectCreate, ProjectPatch,
+    TaskClaimPatch, TaskCreate, TaskPatch, TaskTransfer,
+)
 from .planning import validate_task_milestone
 from .notifications import notify_assignment
+
+
+def sum_budget_breakdown(items):
+    if not items:
+        return None
+    amounts = [item["budget_usd"] for item in items if item.get("budget_usd") is not None]
+    return fsum(amounts) if amounts else None
 
 
 CLAIM_FIELDS = {"claimed_by_user_id": None, "claimed_by_token_id": None, "claimed_at": None}
@@ -104,6 +116,34 @@ def router(engine):
             role = authorize(conn, actor, project_id, "project:manage")
             return {**db.update(conn, projects, project_id, payload.values(patch=True)), "role": role}
 
+    @api.get("/projects/{project_id}/pricing")
+    def get_project_pricing(project_id: UUID, actor: Principal):
+        with engine.connect() as conn:
+            authorize(conn, actor, project_id)
+            db.get(conn, projects, project_id)
+            return list(load_project_pricing(conn, project_id).values())
+
+    @api.put("/projects/{project_id}/pricing")
+    def put_project_pricing(project_id: UUID, payload: PricingPut | PricingItemList, actor: Principal):
+        items = payload.items if isinstance(payload, PricingPut) else payload
+        seen = set()
+        for item in items:
+            if item.resource in seen:
+                raise HTTPException(422, f"Duplicate pricing resource: {item.resource}")
+            seen.add(item.resource)
+        project_key = str(project_id)
+        with db.write_transaction(engine) as conn:
+            authorize(conn, actor, project_id, "tasks:write")
+            db.get(conn, projects, project_id)
+            conn.execute(db.project_pricing.delete().where(db.project_pricing.c.project_id == project_key))
+            if items:
+                timestamp = db.now()
+                conn.execute(
+                    db.project_pricing.insert(),
+                    [{"project_id": project_key, "updated_at": timestamp, **item.values()} for item in items],
+                )
+            return list(load_project_pricing(conn, project_id).values())
+
     @api.get("/tasks")
     def list_tasks(actor: Principal, project_id: UUID | None = None):
         query = select(tasks).where(tasks.c.deleted_at.is_(None)).order_by(tasks.c.created_at.desc())
@@ -134,8 +174,13 @@ def router(engine):
             validate_task_milestone(conn, payload.project_id, payload.milestone_id)
             validate_assignee(conn, payload.project_id, payload.assignee_user_id)
             timestamp = db.now()
+            values = payload.values()
+            if values.get("budget_usd") is None and values.get("budget_breakdown"):
+                summed = sum_budget_breakdown(values["budget_breakdown"])
+                if summed is not None:
+                    values["budget_usd"] = summed
             task = db.create(conn, tasks, id=db.new_id(), created_at=timestamp,
-                             updated_at=timestamp, **payload.values())
+                             updated_at=timestamp, **values)
             notify_assignment(conn, task, actor, f"assignment:{task['id']}:{db.new_id()}")
             return with_task_people(conn, [task])[0]
 
@@ -147,6 +192,14 @@ def router(engine):
             task_version(task, payload.version)
             changes = payload.values(patch=True)
             changes.pop("version")
+            if "budget_breakdown" in changes and "budget_usd" not in payload.model_fields_set:
+                prior_sum = sum_budget_breakdown(task["budget_breakdown"])
+                has_explicit_override = (
+                    task["budget_usd"] is not None
+                    and (prior_sum is None or abs(task["budget_usd"] - prior_sum) > 1e-9)
+                )
+                if not has_explicit_override:
+                    changes["budget_usd"] = sum_budget_breakdown(changes["budget_breakdown"])
             changes = {key: value for key, value in changes.items() if value != task[key]}
             new_project = changes.get("project_id", task["project_id"])
             if new_project != task["project_id"]:

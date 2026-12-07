@@ -12,6 +12,47 @@ export interface Project {
   created_at: string;
   role?: string;
 }
+export interface BudgetItem {
+  component: string;
+  resource: string;
+  limits: Record<string, number>;
+  budget_usd: number | null;
+}
+export interface UsageItem {
+  component: string;
+  resource: string;
+  metrics: Record<string, number>;
+  cost_usd: number | null;
+  cost_source: 'reported' | 'estimated' | null;
+  estimated_cost_usd?: number | null;
+  effective_cost_usd?: number | null;
+  resolved_cost_source?: 'reported' | 'estimated' | 'unpriced';
+  billed_metrics?: string[];
+}
+export interface PricingRate {
+  metric: string;
+  unit_size: number;
+  usd_per_unit: number;
+}
+export interface PricingItem {
+  resource: string;
+  rates: PricingRate[];
+}
+export interface BudgetBreakdownRow {
+  key: string;
+  component?: string;
+  resource?: string;
+  budget_usd: number | null;
+  limits: Record<string, number>;
+  metrics: Record<string, number>;
+  reported_cost_usd: number;
+  estimated_cost_usd: number;
+  total_cost_usd: number;
+  unpriced_items: number;
+  resources?: string[];
+  components?: string[];
+  has_pricing?: boolean;
+}
 export interface Task {
   version: number;
   assignee_user_id: string | null;
@@ -25,10 +66,12 @@ export interface Task {
   project_id: string;
   title: string;
   description: string;
+  agent_instructions?: string;
   status: 'todo' | 'queued' | 'running' | 'done' | 'failed';
   priority: 'p0' | 'p1' | 'p2';
   due_at: string | null;
   budget_usd: number | null;
+  budget_breakdown?: BudgetItem[] | null;
   milestone_id?: string | null;
   created_at: string;
   updated_at: string;
@@ -49,6 +92,10 @@ export interface Run {
   cny_usd_rate: number | null;
   input_tokens: number;
   output_tokens: number;
+  usage_breakdown?: UsageItem[] | null;
+  reported_cost_usd?: number;
+  estimated_cost_usd?: number;
+  unpriced_usage_items?: number;
   config: Record<string, unknown>;
   error: string | null;
   created_at: string;
@@ -88,15 +135,22 @@ export interface BudgetSummary {
   budget_usd: number | null;
   allocated_usd: number;
   unallocated_usd: number | null;
+  reported_run_cost_usd?: number;
+  reported_cost_usd?: number;
+  estimated_cost_usd?: number;
   run_cost_usd: number;
   expense_cost_usd: number;
   spent_usd: number;
   remaining_usd: number | null;
   unreported_runs: number;
+  unpriced_runs?: number;
+  unpriced_usage_items?: number;
   unconverted_items: number;
   native_costs: { USD: number; CNY: number };
   task_budgets_set: number;
   task_count: number;
+  component_breakdown?: BudgetBreakdownRow[];
+  resource_breakdown?: BudgetBreakdownRow[];
 }
 export type OverviewTask = Pick<Task, 'id' | 'title' | 'status' | 'due_at'>;
 export interface OverviewReference {
@@ -118,6 +172,9 @@ export type OverviewRun = Pick<
   | 'cost_cny'
   | 'heartbeat_at'
   | 'is_stale'
+  | 'reported_cost_usd'
+  | 'estimated_cost_usd'
+  | 'unpriced_usage_items'
 >;
 export interface ProjectOverview {
   project: Project;

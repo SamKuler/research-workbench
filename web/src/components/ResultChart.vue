@@ -84,10 +84,10 @@ onBeforeUnmount(() => { observer?.disconnect(); chart?.dispose(); });
 .x-title { text-align: center; margin-top: var(--space-2); }
 .chart-data { margin-top: var(--space-3); font-size: 12px; }
 .chart-data summary { cursor: pointer; color: var(--muted); padding-block: var(--space-2); }
-.chart-data-scroll { max-height: 360px; overflow: auto; }
-.chart-data table { border-collapse: collapse; width: 100%; }
+.chart-data-scroll { max-height: 360px; overflow: auto; overscroll-behavior: contain; }
+.chart-data table { border-collapse: separate; border-spacing: 0; width: 100%; }
 .chart-data th, .chart-data td { padding: var(--space-2); border-bottom: 1px solid var(--border); text-align: left; overflow-wrap: anywhere; }
-.chart-data th { position: sticky; top: 0; background: var(--canvas); font-weight: 500; }
+.chart-data th { position: sticky; top: 0; z-index: 2; background: var(--canvas); background-clip: padding-box; box-shadow: 0 -2px 0 var(--canvas); font-weight: 500; }
 .chart-data .numeric { text-align: right; font-variant-numeric: tabular-nums; }
 .chart-legend button:hover, .chart-tools button:hover { background: var(--canvas); }
 </style>

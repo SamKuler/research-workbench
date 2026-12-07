@@ -8,6 +8,7 @@ import {
 import { Plus, X } from 'lucide-vue-next';
 import AppSelect from '../components/ui/AppSelect.vue';
 import PageLoading from '../components/PageLoading.vue';
+import BudgetBreakdownSection from '../components/BudgetBreakdownSection.vue';
 import { api, ApiError, money, post, put } from '../lib/api';
 import { canEditProject, projectRoleKey } from '../lib/access';
 import type { BudgetSummary } from '../lib/types';
@@ -221,7 +222,10 @@ async function remove() {
   <main class="page budget-page">
     <header class="page-heading">
       <div><h1>预算与费用</h1></div>
-      <RouterLink v-if="role === 'owner'" :to="`/projects/${projectId}/settings`" class="button">设置总预算</RouterLink>
+      <div class="budget-header-actions">
+        <RouterLink v-if="canEdit" :to="`/projects/${projectId}/settings#pricing`" class="button">资源费率表</RouterLink>
+        <RouterLink v-if="role === 'owner'" :to="`/projects/${projectId}/settings`" class="button">设置总预算</RouterLink>
+      </div>
     </header>
     <div v-if="error" class="budget-error" role="alert">
       <p class="error">{{ error }}{{ budget ? ' 当前显示上次读取的数据。' : '' }}</p>
@@ -233,17 +237,36 @@ async function remove() {
       <dl class="budget-summary">
         <div><dt>总预算（USD）</dt><dd>{{ money(budget.budget_usd) }}</dd><p v-if="budget.budget_usd === null">项目管理员可在设置中填写</p></div>
         <div><dt>已分配任务预算</dt><dd>{{ money(budget.allocated_usd) }}</dd><p>{{ budget.task_budgets_set }} / {{ budget.task_count }} 个任务已设预算</p></div>
-        <div><dt>已折算支出（USD）</dt><dd>{{ money(budget.spent_usd) }}</dd><p>运行 {{ money(budget.run_cost_usd) }} · 手工 {{ money(budget.expense_cost_usd) }}</p></div>
-        <div><dt>剩余额度<span v-if="budget.unreported_runs">（暂计）</span></dt><dd :class="{ exceeded: budget.remaining_usd !== null && budget.remaining_usd < 0 }">{{ budget.budget_usd !== null && budget.unconverted_items ? '待折算' : money(budget.remaining_usd) }}</dd><p v-if="budget.unallocated_usd !== null">任务待分配 {{ money(budget.unallocated_usd) }}</p></div>
+        <div>
+          <dt>已折算支出（USD）</dt>
+          <dd>{{ money(budget.spent_usd) }}</dd>
+          <p v-if="budget.estimated_cost_usd">
+            实报 {{ money(budget.reported_cost_usd ?? 0) }} · 估算 {{ money(budget.estimated_cost_usd) }}
+          </p>
+          <p v-else>运行 {{ money(budget.run_cost_usd) }} · 手工 {{ money(budget.expense_cost_usd) }}</p>
+        </div>
+        <div><dt>剩余额度<span v-if="budget.unreported_runs || budget.unpriced_usage_items">（暂计）</span></dt><dd :class="{ exceeded: budget.remaining_usd !== null && budget.remaining_usd < 0 }">{{ budget.budget_usd !== null && budget.unconverted_items ? '待折算' : money(budget.remaining_usd) }}</dd><p v-if="budget.unallocated_usd !== null">任务待分配 {{ money(budget.unallocated_usd) }}</p></div>
       </dl>
       <p class="native-totals">原币支出 <span>{{ nativeMoney(budget.native_costs.USD, 'USD') }}</span><span>{{ nativeMoney(budget.native_costs.CNY, 'CNY') }}</span></p>
       <div class="budget-alerts" aria-live="polite">
         <p v-if="budget.budget_usd !== null && budget.spent_usd > budget.budget_usd" class="exceeded">已折算支出超过总预算 {{ money(budget.spent_usd - budget.budget_usd) }}。</p>
         <p v-if="budget.unallocated_usd !== null && budget.unallocated_usd < 0" class="exceeded">任务预算分配超过总预算 {{ money(-budget.unallocated_usd) }}。</p>
-        <p v-if="overTasks.length" class="exceeded">{{ overTasks.length }} 个任务的已上报费用超过任务预算，详见下表。</p>
+        <p v-if="overTasks.length" class="exceeded">{{ overTasks.length }} 个任务的已折算费用超过任务预算，详见下表。</p>
+        <p v-if="budget.estimated_cost_usd" class="help">包含 {{ money(budget.estimated_cost_usd) }} 按项目资源费率表动态估算的费用（不覆盖原始 null 上报记录）。</p>
+        <p v-if="budget.unpriced_usage_items" class="help">
+          {{ budget.unpriced_usage_items }} 项分项用量无匹配费率待补充，暂未计入金额。<RouterLink v-if="canEdit" :to="`/projects/${projectId}/settings#pricing`">前往配置费率表</RouterLink>
+        </p>
         <p v-if="budget.unconverted_items" class="help">{{ budget.unconverted_items }} 项费用待补充汇率，USD 汇总仅包含已折算部分，剩余额度待折算后计算。</p>
         <p v-if="budget.unreported_runs" class="help">{{ budget.unreported_runs }} 次运行尚未上报费用，实际总支出待补全。</p>
       </div>
+      <section v-if="budget.component_breakdown?.length || budget.resource_breakdown?.length" class="budget-section" aria-label="分维度预算消耗">
+        <BudgetBreakdownSection
+          :project-id="projectId"
+          :components="budget.component_breakdown"
+          :resources="budget.resource_breakdown"
+          :can-edit-pricing="canEdit"
+        />
+      </section>
       <section class="budget-section" aria-labelledby="task-budgets-heading">
         <header class="section-heading"><div><h2 id="task-budgets-heading">任务预算</h2><p class="help">支出包含关联任务的全部运行及重跑。</p></div></header>
         <div v-if="budget.tasks.length" class="table-scroll" tabindex="0" role="region" aria-label="任务预算明细">
@@ -252,7 +275,7 @@ async function remove() {
               <td><RouterLink :to="`/projects/${projectId}/tasks/${task.task_id}`">{{ task.title }}</RouterLink><span class="cell-detail">{{ task.run_count }} 次运行</span></td>
               <td class="amount">{{ money(task.budget_usd) }}</td><td class="amount">{{ nativeMoney(task.native_costs.USD, 'USD') }}<span class="cell-detail">{{ nativeMoney(task.native_costs.CNY, 'CNY') }}</span></td><td class="amount">{{ money(task.spent_usd) }}</td>
               <td class="amount" :class="{ exceeded: !task.unconverted_items && task.budget_usd !== null && task.spent_usd > task.budget_usd }">{{ task.budget_usd === null ? '—' : task.unconverted_items ? '待折算' : money(task.budget_usd - task.spent_usd) }}</td>
-              <td><span v-if="task.unreported_runs">{{ task.unreported_runs }} 次待上报</span><span v-else class="muted">{{ task.run_count ? '已上报' : '尚无运行' }}</span><span v-if="task.unconverted_items" class="cell-detail">{{ task.unconverted_items }} 项待折算</span></td>
+              <td><span v-if="task.unreported_runs">{{ task.unreported_runs }} 次待补费用</span><span v-else class="muted">{{ task.run_count ? '已上报' : '尚无运行' }}</span><span v-if="task.unconverted_items" class="cell-detail">{{ task.unconverted_items }} 项待折算</span></td>
             </tr></tbody>
           </table>
         </div>
@@ -294,6 +317,7 @@ async function remove() {
 </template>
 
 <style scoped>
+.budget-header-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .budget-error { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
 .budget-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-6); margin: 0; padding: var(--space-6) 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .budget-summary dt { color: var(--muted); font-size: 13px; }

@@ -88,8 +88,10 @@ milestones = table(
 tasks = table(
     "tasks", identifier(), text_field("deleted_at", nullable=True), reference("project_id", "projects"),
     reference("milestone_id", "milestones", nullable=True), text_field("title"),
-    text_field("description"), text_field("status"), text_field("priority"),
+    text_field("description"), Column("agent_instructions", Text, nullable=False, server_default=""),
+    text_field("status"), text_field("priority"),
     text_field("due_at", nullable=True), Column("budget_usd", Float),
+    Column("budget_breakdown", JSON),
     text_field("created_at"), text_field("updated_at"),
     Column("version", Integer, nullable=False, server_default="1"),
     reference("assignee_user_id", "users", nullable=True),
@@ -106,6 +108,7 @@ runs = table(
     Column("cost_reported", Boolean, nullable=False, server_default="0"),
     Column("cost_cny", Float, nullable=False, server_default="0"), Column("cny_usd_rate", Float),
     Column("input_tokens", Integer, nullable=False), Column("output_tokens", Integer, nullable=False),
+    Column("usage_breakdown", JSON),
     Column("config", JSON, nullable=False), text_field("error", nullable=True),
     text_field("created_at"), text_field("heartbeat_at"), text_field("finished_at", nullable=True),
     text_field("result_id"),
@@ -193,6 +196,12 @@ artifacts = table(
     reference("run_id", "runs", nullable=True), text_field("name"), text_field("mime"),
     Column("size", Integer, nullable=False),
 )
+project_pricing = table(
+    "project_pricing", reference("project_id", "projects", primary_key=True),
+    Column("resource", String, primary_key=True),
+    Column("rates", JSON, nullable=False, server_default="[]"),
+    text_field("updated_at"),
+)
 
 
 TRASH_TABLES = (tasks, documents, references, expenses, milestones)
@@ -225,6 +234,8 @@ def open_database(data_dir: Path):
             ("claimed_by_user_id", "TEXT REFERENCES users(id)"),
             ("claimed_by_token_id", "TEXT REFERENCES api_tokens(id)"),
             ("claimed_at", "TEXT"),
+            ("budget_breakdown", "JSON"),
+            ("agent_instructions", "TEXT NOT NULL DEFAULT ''"),
         ):
             if name not in task_columns:
                 conn.exec_driver_sql(f'ALTER TABLE tasks ADD COLUMN "{name}" {definition}')
@@ -293,6 +304,12 @@ def open_database(data_dir: Path):
         if "parent_run_id" not in run_columns:
             conn.exec_driver_sql("ALTER TABLE runs ADD COLUMN parent_run_id TEXT REFERENCES runs(id)")
             conn.exec_driver_sql("CREATE INDEX ix_runs_parent_run_id ON runs (parent_run_id)")
+        if "usage_breakdown" not in run_columns:
+            conn.exec_driver_sql("ALTER TABLE runs ADD COLUMN usage_breakdown JSON")
+        pricing_columns = {column["name"] for column in inspect(conn).get_columns("project_pricing")}
+        if "rates" not in pricing_columns:
+            conn.exec_driver_sql("DROP TABLE project_pricing")
+            project_pricing.create(conn)
         expense_columns = {column["name"] for column in inspect(conn).get_columns("expenses")}
         if "amount" not in expense_columns:
             conn.exec_driver_sql("ALTER TABLE expenses ADD COLUMN amount FLOAT NOT NULL DEFAULT 0")

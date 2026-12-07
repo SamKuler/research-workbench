@@ -55,9 +55,11 @@ const docs = ref<DocumentSummary[]>([]),
   creating = ref(false),
   loading = ref(false),
   error = ref(""),
+  titleError = ref(""),
   message = ref(""),
   listLoading = ref(true),
   activePicker = ref<"reference" | "result">();
+const titleBlank = computed(() => !title.value.trim());
 const account = inject(accountKey);
 const role = inject(projectRoleKey),
   canCreate = computed(() => canEditProject(role?.value)),
@@ -87,7 +89,7 @@ async function openComments() {
   const quote = destination && selected && !selected.empty
     ? destination.state.doc.textBetween(selected.from, selected.to, '\n') : '';
   const saved = await ensureSaved();
-  if (!saved) { error.value ||= '请先保存文档，再添加评论。'; return; }
+  if (!saved) { if (!titleError.value) error.value ||= '请先保存文档，再添加评论。'; return; }
   if (!commentsPanel.value?.hasDraft) commentSelection.value = quote.trim() ? { kind: 'text', quote } : undefined;
   commentsOpen.value = true;
 }
@@ -156,7 +158,25 @@ function markChanged() {
   dirty.value = true;
   editCounter++;
   persistDraft();
-  autosave?.changed();
+  if (titleBlank.value) {
+    autosave?.cancel();
+    autosave = undefined;
+  } else {
+    titleError.value = "";
+    if (!autosave && !saveConflict.value && !saveFailed.value) startAutosave();
+    autosave?.changed();
+  }
+}
+function commitTitle(event: KeyboardEvent) {
+  if (event.isComposing) return;
+  event.preventDefault();
+  if (!canEdit.value || restoring.value) return;
+  if (titleBlank.value) {
+    titleError.value = "标题不能为空，请输入标题后再保存。";
+    return;
+  }
+  titleInput.value?.blur();
+  if (dirty.value) void save();
 }
 const editor = shallowRef<Editor>();
 const titleInput = ref<HTMLInputElement>();
@@ -229,6 +249,7 @@ async function loadDoc() {
   insertionSelection = undefined;
   message.value = "";
   error.value = "";
+  titleError.value = "";
   loading.value = Boolean(id);
   if (!id) {
     editor.value?.destroy();
@@ -273,7 +294,8 @@ async function loadDoc() {
   if (
     pendingTitleFocus &&
     pendingTitleFocus === id &&
-    current.value?.id === id
+    current.value?.id === id &&
+    canEdit.value
   ) {
     await nextTick();
     if (session === documentSession && pendingTitleFocus === id) {
@@ -342,10 +364,16 @@ async function createDoc() {
 async function ensureSaved(): Promise<Document | undefined> {
   const session = documentSession;
   if (!current.value || loading.value || restoring.value || saveConflict.value) return;
+  if (titleBlank.value) {
+    titleError.value = "标题不能为空，请输入标题后再保存。";
+    titleInput.value?.focus();
+    return;
+  }
   if (!dirty.value) return current.value;
-  if (!canEdit.value || !autosave) return;
+  if (!canEdit.value) return;
+  if (!autosave) startAutosave();
   do {
-    if (!await autosave.flush(true) || disposed || session !== documentSession) return;
+    if (!await autosave!.flush(true) || disposed || session !== documentSession) return;
   } while (dirty.value);
   return current.value;
 }
@@ -364,16 +392,22 @@ async function saveSnapshot(): Promise<boolean> {
     saveConflict.value
   )
     return false;
+  const trimmedTitle = title.value.trim();
+  if (!trimmedTitle) {
+    titleError.value = "标题不能为空，请输入标题后再保存。";
+    return false;
+  }
   const session = documentSession;
   const savedCounter = editCounter;
   const savedDraft = captureDraft();
   const recovered = recoveredDraft;
   saving.value = true;
   error.value = "";
+  titleError.value = "";
   message.value = "";
   try {
     const doc = await put<Document>(`/documents/${current.value.id}`, {
-      title: title.value,
+      title: trimmedTitle,
       content: editor.value.getJSON(),
       version: current.value.version,
     });
@@ -385,6 +419,7 @@ async function saveSnapshot(): Promise<boolean> {
       saveConflict.value = false;
       saveFailed.value = false;
       dirty.value = editCounter !== savedCounter;
+      if (!dirty.value) title.value = doc.title;
       message.value = "已保存";
       if (dirty.value) persistDraft();
       else if (savedDraft) void draftOperation(() => deleteDocumentDraft(savedDraft));
@@ -441,6 +476,7 @@ async function restoreVersion(sourceVersion: number) {
     recoveredDraft = undefined;
     savedCopyId.value = undefined;
     error.value = "";
+    titleError.value = "";
     message.value = `已恢复为 v${restored.version}`;
     historyOpen.value = false;
   } catch (reason) {
@@ -499,9 +535,10 @@ async function saveConflictCopy(draft?: DocumentDraft) {
   const edit = editCounter;
   const copiedDraft = draft || captureDraft();
   const recovered = draft || recoveredDraft;
+  const baseTitle = Array.from((draft ? draft.title : title.value).trim() || current.value.title).slice(0, 296).join("");
   const snapshot = {
     project_id: current.value.project_id,
-    title: `${draft?.title || title.value || current.value.title}（副本）`,
+    title: `${baseTitle}（副本）`,
     kind: "doc",
     content: draft?.content || editor.value.getJSON(),
   };
@@ -702,10 +739,10 @@ onBeforeRouteLeave(canLeave);
 <template>
   <section class="editor-workspace documents-workspace" :class="{ 'with-comments': commentsOpen }">
     <div class="document-main">
-      <p v-if="error" class="error" role="alert">
-        {{ error }}
+      <p v-if="titleError || error" class="error" role="alert">
+        {{ titleError || error }}
         <button
-          v-if="itemId && !current && !loading"
+          v-if="!titleError && error && itemId && !current && !loading"
           type="button"
           @click="loadDoc"
         >
@@ -745,20 +782,26 @@ onBeforeRouteLeave(canLeave);
               v-model="title"
               class="document-title-input"
               aria-label="文档标题"
+              placeholder="输入文档标题"
+              maxlength="300"
+              :title="canEdit ? '点击修改标题' : undefined"
               @input="markChanged"
+              @keydown.enter="commitTitle"
               :readonly="!canEdit || restoring"
             /><span class="save-state" aria-live="polite">{{
               saving
                 ? "保存中…"
                 : saveConflict
                   ? "版本冲突"
-                  : saveFailed
-                    ? "自动保存已暂停"
                   : !canEdit
                     ? "只读"
-                    : dirty
-                      ? "有未保存修改"
-                      : message || "已保存"
+                    : titleBlank
+                      ? "标题不能为空"
+                      : saveFailed
+                        ? "自动保存已暂停"
+                        : dirty
+                          ? "有未保存修改"
+                          : message || "已保存"
             }}</span
             ><button
               v-if="canEdit"
@@ -766,7 +809,7 @@ onBeforeRouteLeave(canLeave);
               @click="save"
               title="保存（Ctrl / ⌘ S）"
               aria-keyshortcuts="Control+S Meta+S"
-              :disabled="saving || restoring || !dirty || saveConflict"
+              :disabled="saving || restoring || !dirty || saveConflict || titleBlank"
             >
               <Save :size="16" />{{ saving ? "保存中…" : saveFailed ? "重试保存" : "保存" }}
             </button>
@@ -783,7 +826,7 @@ onBeforeRouteLeave(canLeave);
           <p v-if="draftError" class="draft-warning" role="alert">{{ draftError }}</p>
           <div v-if="recoveryDrafts.length" class="draft-recovery" aria-label="本地草稿">
             <div v-for="draft in recoveryDrafts" :key="draft.sessionId" class="draft-row">
-              <span>{{ draft.title }} · v{{ draft.baseVersion }} · {{ new Date(draft.updatedAt).toLocaleString() }}</span>
+              <span>{{ draft.title.trim() || current?.title || '未命名' }} · v{{ draft.baseVersion }} · {{ new Date(draft.updatedAt).toLocaleString() }}</span>
               <button v-if="canEdit" :disabled="saving || restoring || creating" @click="recoverDraft(draft)">恢复草稿</button>
               <button v-if="canCreate" :disabled="saving || restoring || creating" @click="saveConflictCopy(draft)">另存副本</button>
               <button :disabled="saving || restoring || creating" @click="discardDraft(draft)">删除草稿</button>

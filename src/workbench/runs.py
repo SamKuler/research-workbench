@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from json import dumps
+from math import fsum
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -9,6 +10,10 @@ from sqlalchemy.dialects.sqlite import insert
 
 from . import db
 from .access import Principal, authorize, authorize_run, scope
+from .costs import (
+    load_pricing_by_projects, load_project_pricing,
+    normalize_usage_item, summarize_run_costs,
+)
 from .results import finalize_results, publish, publish_metrics
 from .notifications import run_changed
 from .projects import authorize_task_run
@@ -23,6 +28,55 @@ def with_staleness(run):
                 - datetime.fromisoformat(run["heartbeat_at"]) > STALE_AFTER)
     visible = {key: value for key, value in run.items() if key not in {"actor_user_id", "actor_token_id"}}
     return {**visible, "is_stale": is_stale}
+
+
+def merge_usage_item(existing, incoming):
+    new = normalize_usage_item(incoming)
+    if existing is None:
+        return new
+    old = normalize_usage_item(existing)
+    merged_metrics = dict(old["metrics"])
+    for metric, value in new["metrics"].items():
+        merged_metrics[metric] = max(merged_metrics.get(metric, 0.0), value)
+    if len(merged_metrics) > 30:
+        raise HTTPException(422, "Usage item cannot exceed 30 distinct metrics across heartbeats")
+    merged = {
+        "component": new["component"],
+        "resource": new["resource"],
+        "metrics": merged_metrics,
+        "cost_usd": new["cost_usd"],
+        "cost_source": new["cost_source"],
+    }
+
+    old_reported = old["cost_usd"] is not None and old["cost_source"] != "estimated"
+    new_reported = new["cost_usd"] is not None and new["cost_source"] != "estimated"
+    old_estimated = old["cost_usd"] is not None and old["cost_source"] == "estimated"
+    new_estimated = new["cost_usd"] is not None and new["cost_source"] == "estimated"
+    if old_reported and new_reported:
+        merged["cost_usd"] = max(old["cost_usd"], new["cost_usd"])
+        merged["cost_source"] = "reported"
+    elif old_reported and not new_reported:
+        merged["cost_usd"] = old["cost_usd"]
+        merged["cost_source"] = "reported"
+    elif new_reported:
+        merged["cost_usd"] = new["cost_usd"]
+        merged["cost_source"] = "reported"
+    elif old_estimated and new_estimated:
+        merged["cost_usd"] = max(old["cost_usd"], new["cost_usd"])
+        merged["cost_source"] = "estimated"
+    elif old_estimated and not new_estimated:
+        merged["cost_usd"] = old["cost_usd"]
+        merged["cost_source"] = "estimated"
+    return merged
+
+
+def public_run(run, pricing_map=None):
+    return {**with_staleness(run), **summarize_run_costs(run, pricing_map or {})}
+
+
+def public_runs(conn, rows):
+    pricing = load_pricing_by_projects(conn, (row["project_id"] for row in rows))
+    return [public_run(row, pricing.get(row["project_id"], {})) for row in rows]
 
 
 def active_run(conn, run_id, actor):
@@ -76,7 +130,7 @@ def router(engine):
             query = query.where(runs.c.task_id == str(task_id))
         with engine.connect() as conn:
             visible = scope(conn, actor, query, runs.c.project_id, project_id)
-            return [with_staleness(run) for run in db.fetch(conn, visible.limit(limit).offset(offset))]
+            return public_runs(conn, db.fetch(conn, visible.limit(limit).offset(offset)))
 
     @api.post("/runs")
     def create_run(payload: RunCreate, actor: Principal):
@@ -102,19 +156,20 @@ def router(engine):
                 db.update(conn, tasks, values["task_id"], {"status": "running", "updated_at": timestamp})
             run = db.create(
                 conn, runs, id=db.new_id(), status="running", completed=0, cost_usd=0,
-                input_tokens=0, output_tokens=0, created_at=timestamp, heartbeat_at=timestamp,
+                input_tokens=0, output_tokens=0, usage_breakdown=None,
+                created_at=timestamp, heartbeat_at=timestamp,
                 result_id=db.new_id(), **actor.run_owner_fields(), **values,
             )
             publish(conn, run)
             run_changed(conn, run)
-            return with_staleness(run)
+            return public_run(run, load_project_pricing(conn, run["project_id"]))
 
     @api.get("/runs/{run_id}")
     def read_run(run_id: UUID, actor: Principal):
         with engine.connect() as conn:
             run = db.get(conn, runs, run_id)
             authorize_run(conn, actor, run)
-            return with_staleness(run)
+            return public_run(run, load_project_pricing(conn, run["project_id"]))
 
     @api.get("/runs/{run_id}/related")
     def related_runs(run_id: UUID, actor: Principal,
@@ -137,27 +192,60 @@ def router(engine):
                 family = select(runs.c.id).where(runs.c.id.in_(root)).cte("family", recursive=True)
                 family = family.union_all(select(runs.c.id).join(family, runs.c.parent_run_id == family.c.id))
                 query = query.where(runs.c.id.in_(select(family.c.id)))
-            return [with_staleness(row) for row in db.fetch(conn, query.order_by(
+            return public_runs(conn, db.fetch(conn, query.order_by(
                 runs.c.created_at.desc(), runs.c.id.desc(),
-            ).limit(limit).offset(offset))]
+            ).limit(limit).offset(offset)))
 
     def apply_run_update(run_id, payload, actor, *, allow_terminal_rate=False):
         with db.write_transaction(engine) as conn:
             old = db.get(conn, runs, run_id)
             authorize_run(conn, actor, old, "runs:write")
             changes = payload.values(patch=True)
+            explicit_fields = payload.model_fields_set
             if old["status"] != "running":
                 if not allow_terminal_rate or set(changes) != {"cny_usd_rate"}:
                     raise HTTPException(409, "The run has already ended")
+                pricing = load_project_pricing(conn, old["project_id"])
                 if changes["cny_usd_rate"] == old["cny_usd_rate"]:
-                    return with_staleness(old)
+                    return public_run(old, pricing)
                 run = db.update(conn, runs, run_id, changes)
                 publish(conn, run)
                 run_changed(conn, run)
-                return with_staleness(run)
+                return public_run(run, pricing)
             timestamp = db.now()
             changes["heartbeat_at"] = timestamp
-            if "cost_usd" in changes or "cost_cny" in changes:
+            if "usage_breakdown" in changes:
+                incoming_items = changes.pop("usage_breakdown")
+                if incoming_items is not None:
+                    merged = {
+                        (item["component"], item["resource"]): normalize_usage_item(item)
+                        for item in (old["usage_breakdown"] or ())
+                    }
+                    for item in incoming_items:
+                        key = (item["component"], item["resource"])
+                        merged[key] = merge_usage_item(merged.get(key), item)
+                    if len(merged) > 200:
+                        raise HTTPException(422, "Run usage_breakdown cannot exceed 200 distinct items across heartbeats")
+                    merged_list = list(merged.values())
+                    changes["usage_breakdown"] = merged_list
+                    if merged_list:
+                        if "cost_usd" not in explicit_fields:
+                            all_reported = all(
+                                item["cost_usd"] is not None and item["cost_source"] != "estimated"
+                                for item in merged_list
+                            )
+                            items_reported = fsum(
+                                item["cost_usd"]
+                                for item in merged_list
+                                if item["cost_usd"] is not None and item["cost_source"] != "estimated"
+                            )
+                            changes["cost_usd"] = items_reported
+                            if all_reported:
+                                changes["cost_reported"] = True
+                            elif "cost_cny" not in explicit_fields and old["cost_cny"] == 0:
+                                if old["cost_usd"] <= items_reported + 1e-9:
+                                    changes["cost_reported"] = False
+            if "cost_usd" in explicit_fields or "cost_cny" in explicit_fields:
                 changes["cost_reported"] = True
             for field in ("completed", "cost_usd", "cost_cny", "input_tokens", "output_tokens"):
                 if field in changes:
@@ -182,7 +270,7 @@ def router(engine):
             if terminal or any(old[field] != run[field] for field in ("total", "cost_usd", "cost_cny", "cny_usd_rate", "cost_reported")):
                 publish(conn, run)
             run_changed(conn, run)
-            return with_staleness(run)
+            return public_run(run, load_project_pricing(conn, run["project_id"]))
 
     @api.patch("/runs/{run_id}")
     def edit_run(run_id: UUID, payload: RunPatch, actor: Principal):
@@ -210,7 +298,7 @@ def router(engine):
             if changes:
                 publish(conn, run)
             run_changed(conn, run)
-            return with_staleness(run)
+            return public_run(run, load_project_pricing(conn, run["project_id"]))
 
     @api.get("/runs/{run_id}/records")
     def list_records(run_id: UUID, actor: Principal):

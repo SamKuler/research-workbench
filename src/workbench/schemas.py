@@ -3,14 +3,16 @@ from json import dumps
 from typing import Annotated, ClassVar, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat, JsonValue
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, FiniteFloat, JsonValue
 from pydantic import HttpUrl, StrictBool, StringConstraints, field_validator, model_validator
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
+Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 Text = Annotated[str, Field(max_length=100000)]
 Count = Annotated[int, Field(strict=True, ge=0, le=2**63 - 1)]
-Money = Annotated[FiniteFloat, Field(ge=0)]
-ExchangeRate = Annotated[FiniteFloat, Field(gt=0)]
+Money = Annotated[FiniteFloat, Field(ge=0, le=1e15)]
+ExchangeRate = Annotated[FiniteFloat, Field(gt=0, le=1e15)]
+UnitSize = Annotated[FiniteFloat, Field(ge=1e-12, le=1e15)]
 Probability = Annotated[FiniteFloat, Field(ge=0, le=1)]
 Bit = StrictBool | Annotated[int, Field(strict=True, ge=0, le=1)]
 TaskStatus = Literal["todo", "queued", "running", "done", "failed"]
@@ -150,17 +152,96 @@ class MilestonePatch(MilestoneFields):
     version: Annotated[int, Field(strict=True, ge=1)]
 
 
+def _reject_duplicate_trimmed_keys(value):
+    if isinstance(value, dict):
+        seen = set()
+        for key in value:
+            if isinstance(key, str):
+                trimmed = key.strip()
+                if trimmed in seen:
+                    raise ValueError(f"Duplicate metric key: {trimmed}")
+                seen.add(trimmed)
+    return value
+
+
+MetricMap = Annotated[dict[Label, Money], BeforeValidator(_reject_duplicate_trimmed_keys), Field(max_length=30)]
+
+
+class BudgetItem(Input):
+    component: Label
+    resource: Label
+    limits: MetricMap = Field(default_factory=dict)
+    budget_usd: Money | None = None
+
+
+class UsageItem(Input):
+    component: Label
+    resource: Label
+    metrics: MetricMap = Field(default_factory=dict)
+    cost_usd: Money | None = None
+    cost_source: Literal["reported", "estimated"] | None = None
+
+
+class PricingRate(Input):
+    metric: Label
+    unit_size: UnitSize = 1.0
+    usd_per_unit: Money
+
+
+class PricingItem(Input):
+    resource: Label
+    rates: Annotated[list[PricingRate], Field(min_length=1, max_length=30)]
+
+    @model_validator(mode="after")
+    def unique_metrics(self):
+        seen = set()
+        for rate in self.rates:
+            if rate.metric in seen:
+                raise ValueError(f"Duplicate pricing metric: {rate.metric}")
+            seen.add(rate.metric)
+        return self
+
+
+PricingItemList = Annotated[list[PricingItem], Field(max_length=200)]
+
+
+class PricingPut(Input):
+    items: PricingItemList
+
+    @model_validator(mode="after")
+    def unique_resources(self):
+        seen = set()
+        for item in self.items:
+            if item.resource in seen:
+                raise ValueError(f"Duplicate pricing resource: {item.resource}")
+            seen.add(item.resource)
+        return self
+
+
 class TaskFields(Input):
-    nonnull = ("project_id", "title", "description", "status", "priority")
+    nonnull = ("project_id", "title", "description", "agent_instructions", "status", "priority")
     project_id: UUID | None = None
     milestone_id: UUID | None = None
     assignee_user_id: UUID | None = None
     title: Name | None = None
     description: Text | None = None
+    agent_instructions: Text | None = None
     status: TaskStatus | None = None
     priority: Priority | None = None
     due_at: AwareDatetime | None = None
     budget_usd: Money | None = None
+    budget_breakdown: Annotated[list[BudgetItem], Field(max_length=200)] | None = None
+
+    @model_validator(mode="after")
+    def unique_budget_items(self):
+        if self.budget_breakdown is not None:
+            seen = set()
+            for item in self.budget_breakdown:
+                key = (item.component, item.resource)
+                if key in seen:
+                    raise ValueError(f"Duplicate budget breakdown item: {item.component}/{item.resource}")
+                seen.add(key)
+        return self
 
     def values(self, *, patch=False):
         values = super().values(patch=patch)
@@ -185,6 +266,7 @@ class TaskCreate(TaskFields):
     project_id: UUID
     title: Name
     description: Text = ""
+    agent_instructions: Text = ""
     status: TaskStatus = "todo"
     priority: Priority = "p1"
 
@@ -208,6 +290,18 @@ class Heartbeat(Input):
     cny_usd_rate: ExchangeRate | None = None
     input_tokens: Count | None = None
     output_tokens: Count | None = None
+    usage_breakdown: Annotated[list[UsageItem], Field(max_length=200)] | None = None
+
+    @model_validator(mode="after")
+    def unique_usage_items(self):
+        if self.usage_breakdown is not None:
+            seen = set()
+            for item in self.usage_breakdown:
+                key = (item.component, item.resource)
+                if key in seen:
+                    raise ValueError(f"Duplicate usage breakdown item: {item.component}/{item.resource}")
+                seen.add(key)
+        return self
 
 
 class RunPatch(Heartbeat):
@@ -251,6 +345,11 @@ class DocumentPut(Input):
     nonnull = ("title",)
     title: Name | None = None
     content: JsonValue
+    version: Count
+
+
+class DocumentPatch(Input):
+    title: Name
     version: Count
 
 

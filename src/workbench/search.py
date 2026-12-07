@@ -30,7 +30,7 @@ def search_query(project_id, query, kind=None):
             db.references.c.notes, db.references.c.url,
         )),
         "result": (db.results, db.results.c.title, joined_text(db.results.c.key, db.results.c.kind, db.results.c.status)),
-        "task": (db.tasks, db.tasks.c.title, db.tasks.c.description),
+        "task": (db.tasks, db.tasks.c.title, joined_text(db.tasks.c.description, db.tasks.c.agent_instructions)),
         "milestone": (db.milestones, db.milestones.c.title, joined_text(db.milestones.c.description, db.milestones.c.deliverable)),
         "run": (db.runs, db.runs.c.name, joined_text(db.runs.c.stage, db.runs.c.status)),
     }

@@ -8,7 +8,7 @@ from sqlalchemy import select
 from . import db
 from .citations import bibliography, citations
 from .access import Principal, authorize, scope
-from .schemas import DocumentArchive, DocumentCreate, DocumentPut, DocumentRestore, Kind
+from .schemas import DocumentArchive, DocumentCreate, DocumentPatch, DocumentPut, DocumentRestore, Kind
 
 DEFAULT_CONTENT = {
     "doc": {"type": "doc", "content": [{"type": "paragraph"}]},
@@ -140,6 +140,24 @@ def router(engine):
                 return document
             saved = db.update(conn, documents, document_id, {
                 "title": title, "content": payload.content, "version": document["version"] + 1,
+                "updated_at": db.now(),
+            })
+            snapshot(conn, saved, actor)
+            return saved
+
+    @api.patch("/documents/{document_id}")
+    def rename_document(document_id: UUID, payload: DocumentPatch, actor: Principal):
+        with db.write_transaction(engine) as conn:
+            document = db.get(conn, documents, document_id)
+            authorize(conn, actor, document["project_id"], "documents:write")
+            if document["version"] != payload.version:
+                raise HTTPException(409, "Document version has changed")
+            if document["archived_at"] is not None:
+                raise HTTPException(409, "Unarchive the document before renaming")
+            if payload.title == document["title"]:
+                return document
+            saved = db.update(conn, documents, document_id, {
+                "title": payload.title, "version": document["version"] + 1,
                 "updated_at": db.now(),
             })
             snapshot(conn, saved, actor)
