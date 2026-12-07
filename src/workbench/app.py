@@ -9,11 +9,13 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES
 
-from . import accounts, artifacts, auth, budget, comments, db, documents, notifications, pins, planning, projects, references, results, runs, search, team, trash
+from . import accounts, artifacts, auth, budget, comments, db, documents, notifications, overview, pins, planning, projects, references, results, runs, search, team, trash
 from .access import current_actor
 from .settings import data_directory, secure_cookie
 
@@ -67,6 +69,12 @@ def create_app(data_dir: Path | str | None = None, token: str | None = None) -> 
 
     application = FastAPI(title="Research Workbench", lifespan=lifespan,
                           docs_url=None, redoc_url=None, openapi_url=None)
+    application.add_middleware(
+        GZipMiddleware,
+        minimum_size=1000,
+        compresslevel=6,
+        exclude_content_types=(*DEFAULT_EXCLUDED_CONTENT_TYPES, "application/octet-stream"),
+    )
 
     application.state.authenticate = authenticate
 
@@ -91,6 +99,7 @@ def create_app(data_dir: Path | str | None = None, token: str | None = None) -> 
     protected_api.include_router(accounts.router(engine))
     protected_api.include_router(team.router(engine))
     protected_api.include_router(projects.router(engine))
+    protected_api.include_router(overview.router(engine))
     protected_api.include_router(trash.router(engine))
     protected_api.include_router(planning.router(engine))
     protected_api.include_router(pins.router(engine))

@@ -206,6 +206,7 @@ def open_database(data_dir: Path):
         connection.execute("PRAGMA foreign_keys=ON")
         connection.execute("PRAGMA busy_timeout=5000")
         connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("PRAGMA synchronous=NORMAL")
 
     with engine.begin() as conn:
         conn.exec_driver_sql("BEGIN IMMEDIATE")
@@ -312,6 +313,18 @@ def open_database(data_dir: Path):
             ["document_id", "version", "title", "content", "created_at", "actor_name"],
             current_snapshots,
         ))
+        conn.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_documents_project_updated "
+            "ON documents (project_id, updated_at DESC, id DESC)"
+        )
+        conn.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_runs_project_status_created "
+            "ON runs (project_id, status, created_at DESC, id DESC)"
+        )
+        conn.exec_driver_sql(
+            'CREATE INDEX IF NOT EXISTS ix_references_project_updated '
+            'ON "references" (project_id, updated_at DESC, id)'
+        )
     return engine
 
 

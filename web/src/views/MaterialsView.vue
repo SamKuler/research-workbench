@@ -27,7 +27,7 @@ import {
 import { api, ApiError, date, patch, post } from '../lib/api';
 import { projectRoleKey, canEditProject } from '../lib/access';
 import { materialPath, materialKindLabel } from '../lib/materials';
-import type { Document } from '../lib/types';
+import type { Document, DocumentSummary } from '../lib/types';
 import AppSelect from '../components/ui/AppSelect.vue';
 import PageLoading from '../components/PageLoading.vue';
 import HistoryPanel from '../components/HistoryPanel.vue';
@@ -38,7 +38,7 @@ const props = defineProps<{ projectId: string }>(),
 const pins = useProjectPins(() => props.projectId);
 const role = inject(projectRoleKey),
   canEdit = computed(() => canEditProject(role?.value));
-const documents = ref<Document[]>([]),
+const documents = ref<DocumentSummary[]>([]),
   loaded = ref(false),
   loading = ref(false),
   error = ref(''),
@@ -46,9 +46,9 @@ const documents = ref<Document[]>([]),
   busy = ref(false);
 const search = ref(''),
   sort = ref('updated'),
-  history = ref<Document>(),
+  history = ref<DocumentSummary>(),
   restoreError = ref(''),
-  conversion = ref<Document>();
+  conversion = ref<DocumentSummary>();
 const kind = ref('all'), archived = ref(false);
 const listState = useListState('materials', () => props.projectId, () => loaded.value);
 const selected = ref(new Set<string>());
@@ -81,8 +81,8 @@ async function load() {
   const seq = ++request;
   loading.value = true;
   try {
-    const list = await api<Document[]>(
-      `/documents?project_id=${props.projectId}&include_archived=true`,
+    const list = await api<DocumentSummary[]>(
+      `/documents?project_id=${props.projectId}&include_archived=true&include_content=false`,
     );
     if (seq !== request) return;
     documents.value = list;
@@ -163,7 +163,7 @@ async function create(kind: Document['kind']) {
     if (!disposed && props.projectId === projectId) busy.value = false;
   }
 }
-function open(doc: Document) {
+function open(doc: DocumentSummary) {
   return router.push(materialPath(props.projectId, doc.id, doc.kind));
 }
 const selectedDocuments = computed(() => documents.value.filter(doc => selected.value.has(doc.id)));
@@ -179,7 +179,7 @@ function toggleVisible() {
   else filtered.value.forEach(doc => selected.value.add(doc.id));
 }
 function clearSelection() { selected.value = new Set(); batchFailures.value = []; }
-async function runBatch(action: BatchAction, items: Document[], refresh = false) {
+async function runBatch(action: BatchAction, items: DocumentSummary[], refresh = false) {
   if (!canEdit.value || busy.value || !items.length) return;
   const targets = items.map(doc => ({ ...doc }));
   const verb = action === 'trash' ? '移入回收站' : action === 'archive' ? '归档' : '恢复归档';
@@ -234,8 +234,8 @@ function retryBatch() {
   const ids = new Set(batchFailures.value.map(item => item.id));
   return runBatch(batchAction.value, documents.value.filter(doc => ids.has(doc.id)), true);
 }
-function archive(doc: Document) { return runBatch(doc.archived_at ? 'restore' : 'archive', [doc]); }
-function remove(doc: Document) { return runBatch('trash', [doc]); }
+function archive(doc: DocumentSummary) { return runBatch(doc.archived_at ? 'restore' : 'archive', [doc]); }
+function remove(doc: DocumentSummary) { return runBatch('trash', [doc]); }
 async function restore(version: number) {
   const doc = history.value;
   if (!doc || !canEdit.value || doc.archived_at || busy.value) return;
@@ -266,7 +266,7 @@ async function restore(version: number) {
     busy.value = false;
   }
 }
-function openHistory(doc: Document) {
+function openHistory(doc: DocumentSummary) {
   restoreError.value = '';
   history.value = doc;
 }

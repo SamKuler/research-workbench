@@ -14,6 +14,7 @@ DEFAULT_CONTENT = {
     "doc": {"type": "doc", "content": [{"type": "paragraph"}]},
     "deck": {},
 }
+SUMMARY_COLUMNS = tuple(column for column in db.documents.columns if column.name != "content")
 
 
 def snapshot(conn, document, actor, restored_from=None):
@@ -42,15 +43,21 @@ def router(engine):
     @api.get("/documents")
     def list_documents(
         actor: Principal, project_id: UUID | None = None, kind: Kind | None = None,
-        include_archived: bool = False,
+        include_archived: bool = False, include_content: bool = True,
+        limit: Annotated[int | None, Query(ge=1, le=1000)] = None,
+        offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0,
     ):
-        query = select(documents).where(documents.c.deleted_at.is_(None)).order_by(documents.c.updated_at.desc())
+        columns = tuple(documents.columns) if include_content else SUMMARY_COLUMNS
+        query = select(*columns).where(documents.c.deleted_at.is_(None)).order_by(
+            documents.c.updated_at.desc(), documents.c.id.desc(),
+        )
         if not include_archived:
             query = query.where(documents.c.archived_at.is_(None))
         if kind is not None:
             query = query.where(documents.c.kind == kind)
         with engine.connect() as conn:
-            return db.fetch(conn, scope(conn, actor, query, documents.c.project_id, project_id))
+            visible = scope(conn, actor, query, documents.c.project_id, project_id)
+            return db.fetch(conn, visible.limit(limit).offset(offset))
 
     @api.post("/documents")
     def create_document(payload: DocumentCreate, actor: Principal):

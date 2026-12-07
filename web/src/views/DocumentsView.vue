@@ -36,7 +36,7 @@ import ReferencePicker, {
 import { api, post, put, ApiError } from "../lib/api";
 import { accountKey, projectRoleKey, canEditProject } from "../lib/access";
 import { materialPath, materialKindLabel } from "../lib/materials";
-import type { Document, Artifact } from "../lib/types";
+import type { Document, DocumentSummary, Artifact } from "../lib/types";
 import { createAutosaveQueue } from "../lib/autosaveQueue";
 import {
   readDocumentDrafts, writeDocumentDraft, deleteDocumentDraft,
@@ -45,7 +45,7 @@ import {
 const props = defineProps<{ projectId: string; itemId?: string }>(),
   router = useRouter(),
   route = useRoute();
-const docs = ref<Document[]>([]),
+const docs = ref<DocumentSummary[]>([]),
   current = ref<Document>(),
   title = ref(""),
   dirty = ref(false),
@@ -195,8 +195,8 @@ async function loadList() {
   listLoading.value = true;
   docs.value = [];
   try {
-    const list = await api<Document[]>(
-      `/documents?project_id=${projectId}`,
+    const list = await api<DocumentSummary[]>(
+      `/documents?project_id=${projectId}&include_content=false`,
     );
     if (!disposed && request === listRequest) docs.value = list;
   } catch (reason: any) {

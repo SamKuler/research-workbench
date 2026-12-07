@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch, onUnmounted, computed } from 'vue';
+import { ref, watch, onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   ArrowUpRight,
@@ -12,89 +12,126 @@ import {
 import { materialPath } from '../lib/materials';
 import PageLoading from '../components/PageLoading.vue';
 import OverviewPins from '../components/OverviewPins.vue';
-import { api, money, date, statusNames } from '../lib/api';
-import type { Project, Task, Run, Document } from '../lib/types';
+import { ApiError, api, money, date, statusNames } from '../lib/api';
+import type { ProjectOverview } from '../lib/types';
+
+const ACTIVE_POLL_MS = 5000;
+const IDLE_POLL_MS = 30000;
+
 const props = defineProps<{ projectId?: string }>(),
   router = useRouter();
-const budget = ref<{
-  budget_usd: number | null;
-  allocated_usd: number;
-  spent_usd: number;
-  remaining_usd: number | null;
-  unreported_runs: number;
-  unconverted_items: number;
-  native_costs: { USD: number; CNY: number };
-}>();
-const project = ref<Project>(),
-  tasks = ref<Task[]>([]),
-  runs = ref<Run[]>([]),
-  docs = ref<Document[]>([]),
-  references = ref<
-    Array<{ id: string; title: string; authors: string; year: number | null }>
-  >([]),
+const overview = ref<ProjectOverview>(),
   error = ref(''),
-  loading = ref(true);
-async function load() {
-  if (!props.projectId) return;
-  if (!project.value) loading.value = true;
-  try {
-    const [p, t, r, d, literature, budgetData] = await Promise.all([
-      api<Project>(`/projects/${props.projectId}`),
-      api<Task[]>(`/tasks?project_id=${props.projectId}`),
-      api<Run[]>(`/runs?project_id=${props.projectId}`),
-      api<Document[]>(`/documents?project_id=${props.projectId}`),
-      api<
-        Array<{
-          id: string;
-          title: string;
-          authors: string;
-          year: number | null;
-        }>
-      >(`/references?project_id=${props.projectId}`),
-      api<NonNullable<typeof budget.value>>(
-        `/budget?project_id=${props.projectId}`,
-      ),
-    ]);
-    project.value = p;
-    tasks.value = t;
-    runs.value = r;
-    docs.value = d;
-    references.value = literature;
-    budget.value = budgetData;
-    error.value = '';
-  } catch (e: any) {
-    error.value = e.message;
-  } finally {
-    loading.value = false;
+  loading = ref(true),
+  refreshing = ref(false);
+
+let request = 0;
+let disposed = false;
+let controller: AbortController | undefined;
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+function clearRefreshTimer() {
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    timer = undefined;
   }
 }
-watch(() => props.projectId, load, { immediate: true });
-const timer = setInterval(() => {
-  if (!document.hidden) void load();
-}, 5000);
-onUnmounted(() => clearInterval(timer));
-const running = computed(() =>
-  runs.value.filter((r) => r.status === 'running'),
+
+function scheduleRefresh() {
+  clearRefreshTimer();
+  if (disposed || !props.projectId || document.hidden || error.value) return;
+  const delay = overview.value?.running_runs.length ? ACTIVE_POLL_MS : IDLE_POLL_MS;
+  timer = setTimeout(() => {
+    timer = undefined;
+    if (!disposed && !document.hidden && !refreshing.value && !error.value) {
+      void load();
+    }
+  }, delay);
+}
+
+async function load(manual = false) {
+  const projectId = props.projectId;
+  if (!projectId) {
+    loading.value = false;
+    return;
+  }
+  if (refreshing.value && !manual) return;
+  clearRefreshTimer();
+  const seq = ++request;
+  controller?.abort();
+  controller = new AbortController();
+  if (!overview.value) loading.value = true;
+  refreshing.value = true;
+  try {
+    const data = await api<ProjectOverview>(
+      `/projects/${encodeURIComponent(projectId)}/overview`,
+      { signal: controller.signal },
+    );
+    if (disposed || seq !== request) return;
+    overview.value = data;
+    error.value = '';
+  } catch (e: any) {
+    if (disposed || seq !== request) return;
+    error.value = e?.message || '请求失败，请重试。';
+    if (e instanceof ApiError && [401, 403, 404].includes(e.status)) {
+      overview.value = undefined;
+    }
+  } finally {
+    if (!disposed && seq === request) {
+      loading.value = false;
+      refreshing.value = false;
+      scheduleRefresh();
+    }
+  }
+}
+
+function handleVisibilityChange() {
+  if (document.hidden) {
+    clearRefreshTimer();
+  } else if (props.projectId && !refreshing.value && !error.value) {
+    void load();
+  }
+}
+
+watch(
+  () => props.projectId,
+  () => {
+    request++;
+    clearRefreshTimer();
+    controller?.abort();
+    controller = undefined;
+    overview.value = undefined;
+    error.value = '';
+    refreshing.value = false;
+    loading.value = Boolean(props.projectId);
+    void load(true);
+  },
+  { immediate: true },
 );
-const upcoming = computed(() =>
-  tasks.value
-    .filter((t) => t.status !== 'done')
-    .sort((a, b) => (a.due_at ?? '9999').localeCompare(b.due_at ?? '9999'))
-    .slice(0, 6),
-);
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+});
+onUnmounted(() => {
+  disposed = true;
+  request++;
+  clearRefreshTimer();
+  controller?.abort();
+  document.removeEventListener('visibilitychange', handleVisibilityChange);
+});
 </script>
 <template>
   <section class="page">
     <header class="page-heading">
       <div>
-        <h1>{{ project?.name || '项目概览' }}</h1>
-        <p v-if="project?.description">{{ project.description }}</p>
+        <h1>{{ overview?.project.name || '项目概览' }}</h1>
+        <p v-if="overview?.project.description">{{ overview.project.description }}</p>
         <div
-          v-if="project?.external_links?.length"
+          v-if="overview?.project.external_links?.length"
           class="project-external-links"
         >
           <a
-            v-for="(link, index) in project.external_links"
+            v-for="(link, index) in overview.project.external_links"
             :key="index"
             :href="link.url"
             target="_blank"
@@ -108,12 +145,12 @@ const upcoming = computed(() =>
       </button>
     </header>
     <p v-if="error" class="error" role="alert">
-      {{ project ? '更新失败，当前显示上次读取的数据。' : '无法读取项目。' }}
-      {{ error }} <button @click="load">重试</button>
+      {{ overview ? '更新失败，当前显示上次读取的数据。' : '无法读取项目。' }}
+      {{ error }} <button :disabled="refreshing" @click="load(true)">重试</button>
     </p>
     <OverviewPins v-if="projectId" :key="projectId" :project-id="projectId" />
     <PageLoading v-if="loading" label="正在读取项目…" />
-    <div v-else-if="project" class="overview-layout">
+    <div v-else-if="overview" class="overview-layout">
       <section class="research-shelf">
         <div class="section-heading">
           <h2>研究材料</h2>
@@ -121,7 +158,7 @@ const upcoming = computed(() =>
             >全部材料</RouterLink
           >
         </div>
-        <div v-if="!docs.length" class="empty compact">
+        <div v-if="!overview.documents.length" class="empty compact">
           <FileText :size="28" />
           <h3>暂无研究材料</h3>
           <RouterLink
@@ -131,7 +168,7 @@ const upcoming = computed(() =>
           >
         </div>
         <RouterLink
-          v-for="d in docs.slice(0, 5)"
+          v-for="d in overview.documents"
           :key="d.id"
           class="document-row"
           :to="materialPath(projectId!, d.id, d.kind)"
@@ -150,15 +187,15 @@ const upcoming = computed(() =>
         <div class="section-heading second">
           <h2>近期任务</h2>
           <span class="muted"
-            >{{ tasks.filter((t) => t.status === 'done').length }} /
-            {{ tasks.length }} 项完成</span
+            >{{ overview.task_counts.done }} /
+            {{ overview.task_counts.total }} 项完成</span
           >
         </div>
-        <div v-if="!upcoming.length" class="empty compact">
+        <div v-if="!overview.upcoming_tasks.length" class="empty compact">
           <p>当前没有待办任务。</p>
         </div>
         <RouterLink
-          v-for="t in upcoming"
+          v-for="t in overview.upcoming_tasks"
           :key="t.id"
           class="task-row"
           :to="`/projects/${projectId}/tasks/${t.id}`"
@@ -181,7 +218,7 @@ const upcoming = computed(() =>
             >
           </div>
           <RouterLink
-            v-for="entry in references.slice(0, 3)"
+            v-for="entry in overview.references"
             :key="entry.id"
             class="overview-reference"
             :to="`/projects/${projectId}/references/${entry.id}`"
@@ -193,14 +230,14 @@ const upcoming = computed(() =>
               }}</small>
             </div></RouterLink
           >
-          <p v-if="!references.length" class="muted">
+          <p v-if="!overview.references.length" class="muted">
             尚未添加文献。<RouterLink
               :to="`/projects/${projectId}/references/new`"
               >添加论文</RouterLink
             >
           </p>
         </section>
-        <section class="budget-block" v-if="budget">
+        <section class="budget-block">
           <div class="section-heading">
             <h2>预算与费用</h2>
             <RouterLink :to="`/projects/${projectId}/budget`"
@@ -210,31 +247,32 @@ const upcoming = computed(() =>
           <dl>
             <div>
               <dt>项目总预算</dt>
-              <dd>{{ money(budget.budget_usd) }}</dd>
+              <dd>{{ money(overview.budget.budget_usd) }}</dd>
             </div>
             <div>
               <dt>已折算支出（USD）</dt>
-              <dd>{{ money(budget.spent_usd) }}</dd>
+              <dd>{{ money(overview.budget.spent_usd) }}</dd>
             </div>
             <div>
               <dt>剩余额度</dt>
-              <dd>{{ money(budget.remaining_usd) }}</dd>
+              <dd>{{ money(overview.budget.remaining_usd) }}</dd>
             </div>
           </dl>
-          <p v-if="budget.native_costs.CNY > 0" class="help">
-            原币：{{ money(budget.native_costs.USD) }} + CNY
-            {{ budget.native_costs.CNY.toFixed(2) }}
+          <p v-if="overview.budget.native_costs.CNY > 0" class="help">
+            原币：{{ money(overview.budget.native_costs.USD) }} + CNY
+            {{ overview.budget.native_costs.CNY.toFixed(2) }}
           </p>
-          <p v-if="budget.unconverted_items" class="help">
-            {{ budget.unconverted_items }} 笔 CNY
+          <p v-if="overview.budget.unconverted_items" class="help">
+            {{ overview.budget.unconverted_items }} 笔 CNY
             费用待填写汇率，汇总与余额待补齐。
           </p>
-          <p v-if="budget.unreported_runs" class="help">
-            {{ budget.unreported_runs }} 次运行尚未上报费用，支出总额待补齐。
+          <p v-if="overview.budget.unreported_runs" class="help">
+            {{ overview.budget.unreported_runs }} 次运行尚未上报费用，支出总额待补齐。
           </p>
           <p
             v-if="
-              budget.budget_usd !== null && budget.spent_usd > budget.budget_usd
+              overview.budget.budget_usd !== null &&
+              overview.budget.spent_usd > overview.budget.budget_usd
             "
             class="error"
           >
@@ -246,11 +284,12 @@ const upcoming = computed(() =>
             <h2>进行中的实验</h2>
             <Activity :size="18" />
           </div>
-          <p v-if="!running.length" class="muted">
+          <p v-if="!overview.running_runs.length" class="muted">
             暂无运行中的实验。
           </p>
           <RouterLink
-            v-for="run in running"
+            v-for="run in overview.running_runs"
+            :key="run.id"
             :to="`/projects/${projectId}/runs/${run.id}`"
             class="live-run"
             ><strong>{{ run.name }}</strong

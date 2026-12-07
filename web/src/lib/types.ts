@@ -72,15 +72,61 @@ export interface Result {
   counts: Record<string, number>;
   source_config: Record<string, unknown>;
 }
-export interface Document {
+export interface DocumentSummary {
   id: string;
   project_id: string;
   title: string;
   kind: 'doc' | 'deck';
   archived_at: string | null;
-  content: Record<string, any>;
   version: number;
   updated_at: string;
+}
+export interface Document extends DocumentSummary {
+  content: Record<string, any>;
+}
+export interface BudgetSummary {
+  budget_usd: number | null;
+  allocated_usd: number;
+  unallocated_usd: number | null;
+  run_cost_usd: number;
+  expense_cost_usd: number;
+  spent_usd: number;
+  remaining_usd: number | null;
+  unreported_runs: number;
+  unconverted_items: number;
+  native_costs: { USD: number; CNY: number };
+  task_budgets_set: number;
+  task_count: number;
+}
+export type OverviewTask = Pick<Task, 'id' | 'title' | 'status' | 'due_at'>;
+export interface OverviewReference {
+  id: string;
+  title: string;
+  authors: string;
+  year: number | null;
+}
+export type OverviewRun = Pick<
+  Run,
+  | 'id'
+  | 'name'
+  | 'status'
+  | 'stage'
+  | 'total'
+  | 'completed'
+  | 'cost_usd'
+  | 'cost_reported'
+  | 'cost_cny'
+  | 'heartbeat_at'
+  | 'is_stale'
+>;
+export interface ProjectOverview {
+  project: Project;
+  documents: DocumentSummary[];
+  task_counts: { total: number; done: number };
+  upcoming_tasks: OverviewTask[];
+  references: OverviewReference[];
+  budget: BudgetSummary;
+  running_runs: OverviewRun[];
 }
 export interface Artifact {
   download_url?: string;

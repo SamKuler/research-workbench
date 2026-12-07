@@ -184,7 +184,7 @@ watch(
   (projectId, previousId) => {
     if (typeof projectId === 'string') lastProjectId.value = projectId;
     else if (typeof previousId === 'string') lastProjectId.value = previousId;
-    if (projectId && account.value) void refreshProjects();
+    if (projectId && account.value && ready.value) void refreshProjects();
   },
 );
 

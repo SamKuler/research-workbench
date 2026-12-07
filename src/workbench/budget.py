@@ -40,6 +40,30 @@ def native_run_costs(runs):
             "CNY": fsum(run["cost_cny"] for run in runs)}
 
 
+def summarize_budget(project, project_tasks, project_runs, project_expenses):
+    task_budgets = [task["budget_usd"] for task in project_tasks if task["budget_usd"] is not None]
+    allocated = fsum(task_budgets)
+    run_cost = fsum(reported_run_usd(run) for run in project_runs)
+    expense_cost = fsum(expense["amount_usd"] or 0 for expense in project_expenses)
+    spent = fsum((run_cost, expense_cost))
+    budget = project["budget_usd"]
+    unconverted = sum(run_total_usd(run) is None for run in project_runs) + sum(
+        expense["amount_usd"] is None for expense in project_expenses)
+    native_costs = native_run_costs(project_runs)
+    for currency in native_costs:
+        native_costs[currency] = fsum((native_costs[currency], *(expense["amount"]
+            for expense in project_expenses if expense["currency"] == currency)))
+    return {
+        "budget_usd": budget, "allocated_usd": allocated,
+        "unallocated_usd": None if budget is None else budget - allocated,
+        "run_cost_usd": run_cost, "expense_cost_usd": expense_cost, "spent_usd": spent,
+        "remaining_usd": None if budget is None or unconverted else budget - spent,
+        "native_costs": native_costs, "unconverted_items": unconverted,
+        "unreported_runs": sum(not run["cost_reported"] for run in project_runs),
+        "task_budgets_set": len(task_budgets), "task_count": len(project_tasks),
+    }
+
+
 def router(engine):
     api = APIRouter()
     expenses, runs, tasks = db.expenses, db.runs, db.tasks
@@ -70,26 +94,10 @@ def router(engine):
             daily_runs[day].append(reported_run_usd(run))
         for expense in project_expenses:
             daily_expenses[expense["date"]].append(expense["amount_usd"] or 0)
-        task_budgets = [task["budget_usd"] for task in project_tasks if task["budget_usd"] is not None]
-        allocated = fsum(task_budgets)
-        run_cost = fsum(reported_run_usd(run) for run in project_runs)
-        expense_cost = fsum(expense["amount_usd"] or 0 for expense in project_expenses)
-        spent = fsum((run_cost, expense_cost))
-        budget = project["budget_usd"]
-        unconverted = sum(run_total_usd(run) is None for run in project_runs) + sum(
-            expense["amount_usd"] is None for expense in project_expenses)
-        native_costs = native_run_costs(project_runs)
-        for currency in native_costs:
-            native_costs[currency] = fsum((native_costs[currency], *(expense["amount"]
-                for expense in project_expenses if expense["currency"] == currency)))
+        summary = summarize_budget(project, project_tasks, project_runs, project_expenses)
         return {
-            "project_id": project_key, "budget_usd": budget, "allocated_usd": allocated,
-            "unallocated_usd": None if budget is None else budget - allocated,
-            "run_cost_usd": run_cost, "expense_cost_usd": expense_cost, "spent_usd": spent,
-            "remaining_usd": None if budget is None or unconverted else budget - spent,
-            "native_costs": native_costs, "unconverted_items": unconverted,
-            "unreported_runs": sum(not run["cost_reported"] for run in project_runs),
-            "task_budgets_set": len(task_budgets), "task_count": len(project_tasks),
+            "project_id": project_key,
+            **summary,
             "tasks": [{
                 "task_id": task["id"], "title": task["title"], "budget_usd": task["budget_usd"],
                 "spent_usd": fsum(reported_run_usd(run) for run in task_runs[task["id"]]),

@@ -10,6 +10,7 @@ import AppSelect from '../components/ui/AppSelect.vue';
 import PageLoading from '../components/PageLoading.vue';
 import { api, ApiError, money, post, put } from '../lib/api';
 import { canEditProject, projectRoleKey } from '../lib/access';
+import type { BudgetSummary } from '../lib/types';
 
 type Category = 'compute' | 'api' | 'storage' | 'other';
 type Currency = 'USD' | 'CNY';
@@ -39,20 +40,8 @@ interface TaskBudget {
   native_costs: NativeCosts;
   unconverted_items: number;
 }
-interface Budget {
+interface Budget extends BudgetSummary {
   project_id: string;
-  budget_usd: number | null;
-  allocated_usd: number;
-  unallocated_usd: number | null;
-  run_cost_usd: number;
-  expense_cost_usd: number;
-  spent_usd: number;
-  remaining_usd: number | null;
-  unreported_runs: number;
-  task_budgets_set: number;
-  task_count: number;
-  native_costs: NativeCosts;
-  unconverted_items: number;
   tasks: TaskBudget[];
   expenses: Expense[];
 }

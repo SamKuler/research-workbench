@@ -31,6 +31,21 @@ beforeEach(async () => {
     else if (url.pathname === '/api/admin/users') {
       if (!account.is_admin) return route.fulfill({ status: 403, json: { detail: 'Permission denied' } });
       result = [{ ...account, disabled_at: null, project_count: listedProjects.length }, { ...account, id: 'ordinary-account', username: 'ordinary', display_name: '普通用户', is_admin: false, disabled_at: null, project_count: 0 }];
+    } else if (/^\/api\/projects\/[^/]+\/overview$/.test(url.pathname)) {
+      const project = listedProjects.find(item => item.id === url.pathname.split('/')[3]);
+      result = {
+        project,
+        documents: [],
+        task_counts: { total: 0, done: 0 },
+        upcoming_tasks: [],
+        references: [],
+        budget: {
+          budget_usd: null, allocated_usd: 0, unallocated_usd: null, run_cost_usd: 0, expense_cost_usd: 0,
+          spent_usd: 0, remaining_usd: null, unreported_runs: 0, unconverted_items: 0,
+          native_costs: { USD: 0, CNY: 0 }, task_budgets_set: 0, task_count: 0,
+        },
+        running_runs: [],
+      };
     } else if (url.pathname.startsWith('/api/projects/')) result = listedProjects.find(project => project.id === url.pathname.split('/')[3]);
     else if (url.pathname === '/api/budget') result = { budget_usd: null, allocated_usd: 0, spent_usd: 0, remaining_usd: null, unreported_runs: 0, unconverted_items: 0, native_costs: { USD: 0, CNY: 0 } };
     else result = [];

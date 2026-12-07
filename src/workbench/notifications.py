@@ -111,13 +111,22 @@ def run_changed(conn, run):
 
 
 def sweep_stale_runs(engine):
+    unresolved = select(db.notifications.c.target_id).where(
+        db.notifications.c.kind == "run_stale", db.notifications.c.resolved_at.is_(None),
+    )
+    candidate_filter = or_(db.runs.c.status == "running", db.runs.c.id.in_(unresolved))
+    with engine.connect() as conn:
+        has_unresolved = conn.scalar(unresolved.limit(1)) is not None
+        active_heartbeats = [] if has_unresolved else conn.scalars(
+            select(db.runs.c.heartbeat_at).where(db.runs.c.status == "running"),
+        ).all()
+    cutoff = datetime.now(timezone.utc) - STALE_AFTER
+    if not has_unresolved and not any(
+        datetime.fromisoformat(heartbeat) < cutoff for heartbeat in active_heartbeats
+    ):
+        return
     with db.write_transaction(engine) as conn:
-        unresolved = select(db.notifications.c.target_id).where(
-            db.notifications.c.kind == "run_stale", db.notifications.c.resolved_at.is_(None),
-        )
-        for run in db.fetch(conn, select(db.runs).where(
-            or_(db.runs.c.status == "running", db.runs.c.id.in_(unresolved)),
-        )):
+        for run in db.fetch(conn, select(db.runs).where(candidate_filter)):
             run_changed(conn, run)
 
 

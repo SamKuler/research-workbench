@@ -31,7 +31,7 @@ import MaterialComments, { type CommentAnchor } from "./MaterialComments.vue";
 import ReferencePicker, { type CitationSnapshot } from "./ReferencePicker.vue";
 import { api, ApiError, post, put } from "../lib/api";
 import { materialPath, materialKindLabel } from "../lib/materials";
-import type { Document, Project, Result } from "../lib/types";
+import type { Document, DocumentSummary, Project, Result } from "../lib/types";
 
 interface ResultReference {
   result_id: string;
@@ -53,7 +53,7 @@ interface DeckDraft {
 
 const props = defineProps<{ projectId: string; itemId?: string }>();
 const router = useRouter();
-const documents = shallowRef<Document[]>([]);
+const documents = shallowRef<DocumentSummary[]>([]);
 const current = shallowRef<Document>();
 const draft = shallowRef<DeckDraft>();
 const sourceDocument = computed(() => (draft.value?.content ?? current.value?.content as DeckContent | undefined)?.source_document);
@@ -157,7 +157,7 @@ async function load() {
   try {
     const [project, materials, deck] = await Promise.all([
       api<Project>(`/projects/${projectId}`),
-      api<Document[]>(`/documents?project_id=${projectId}`),
+      api<DocumentSummary[]>(`/documents?project_id=${projectId}&include_content=false`),
       itemId ? api<Document>(`/documents/${itemId}`) : undefined,
     ]);
     if (viewGeneration !== generation) return;
