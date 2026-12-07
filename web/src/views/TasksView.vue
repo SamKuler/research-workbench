@@ -17,7 +17,6 @@ import {
   List,
   Columns3,
   Trash2,
-  Bot,
   Copy,
 } from 'lucide-vue-next';
 import { api, ApiError, post, patch, money, date, statusNames } from '../lib/api';
@@ -709,7 +708,7 @@ const taskRuns = computed(() =>
               <td>
                 <div class="task-title-actions"><PinControl kind="task" :resource-id="task.id" :title="task.title" /><button class="task-name" @click="open(task)">
                   {{ task.title }}
-                </button><span v-if="task.agent_instructions?.trim()" class="agent-pill" title="已填写 Agent 执行指令"><Bot :size="12" />Agent</span></div>
+                </button><span v-if="task.agent_instructions?.trim()" class="agent-pill" title="已填写 Agent 执行指令">Agent</span></div>
                 <p v-if="task.milestone_id" class="task-milestone"><RouterLink v-if="milestoneNames.has(task.milestone_id)" :to="`/projects/${projectId}/roadmap/${task.milestone_id}`">{{ milestoneNames.get(task.milestone_id) }}</RouterLink><span v-else>里程碑暂不可用</span></p>
                 <p v-if="task.description" class="task-summary">
                   {{ task.description }}
@@ -826,15 +825,12 @@ const taskRuns = computed(() =>
             </fieldset>
             <div class="agent-instructions-block">
               <div class="agent-instructions-header">
-                <label for="task-agent-instructions" class="agent-instructions-label">
-                  <Bot :size="15" />Agent 执行指令
-                  <span class="agent-pill">给 Agent</span>
-                </label>
+                <label for="task-agent-instructions" class="agent-instructions-label">Agent 执行指令</label>
                 <div class="agent-instructions-actions">
                   <button
                     v-if="canEdit && !form.agent_instructions.trim()"
                     type="button"
-                    class="mini-button"
+                    class="text-button"
                     :disabled="busy"
                     @click="insertAgentTemplate"
                   >
@@ -843,7 +839,7 @@ const taskRuns = computed(() =>
                   <button
                     v-if="editing"
                     type="button"
-                    class="mini-button"
+                    class="text-button"
                     @click="copyAgentBrief"
                   >
                     <Copy :size="13" />复制给 Agent
@@ -888,7 +884,7 @@ const taskRuns = computed(() =>
               <section class="budget-breakdown-editor" aria-label="子项预算拆分">
                 <div class="breakdown-editor-head">
                   <div>
-                    <strong>子项预算拆分</strong>
+                    <h3>子项预算拆分</h3>
                     <p class="help">按自由标签 <code>component</code> × <code>resource</code> 拆分预算与用量上限。</p>
                   </div>
                   <button
@@ -901,19 +897,19 @@ const taskRuns = computed(() =>
                     <Plus :size="14" />添加预算子项
                   </button>
                 </div>
-                <div v-if="breakdownUsdSum !== null" class="breakdown-sum-bar">
+                <p v-if="breakdownUsdSum !== null" class="breakdown-sum-bar">
                   <span>子项美元预算合计：<strong>{{ money(breakdownUsdSum) }}</strong></span>
-                  <span v-if="normalizeDraftScalar(form.budget_usd) === ''" class="help">保存时将自动汇总为任务总预算</span>
+                  <span v-if="normalizeDraftScalar(form.budget_usd) === ''" class="muted">保存时将自动汇总为任务总预算</span>
                   <button
                     v-else-if="canEdit && Math.abs(Number(normalizeDraftScalar(form.budget_usd)) - breakdownUsdSum) > 1e-6"
                     type="button"
-                    class="mini-button"
+                    class="text-button"
                     :disabled="busy"
                     @click="syncBreakdownTotal"
                   >
                     同步为总预算
                   </button>
-                </div>
+                </p>
                 <div v-if="form.budget_breakdown.length" class="breakdown-rows">
                   <div v-for="(row, index) in form.budget_breakdown" :key="index" class="breakdown-row-card">
                     <div class="breakdown-row-title">
@@ -931,7 +927,7 @@ const taskRuns = computed(() =>
                     </div>
                     <div class="breakdown-grid-3">
                       <label>
-                        阶段 / 组件 (component)
+                        阶段 / 组件
                         <input
                           v-model="row.component"
                           :aria-label="`子项 ${index + 1} 组件`"
@@ -941,7 +937,7 @@ const taskRuns = computed(() =>
                         />
                       </label>
                       <label>
-                        资源 (resource)
+                        资源
                         <input
                           v-model="row.resource"
                           :aria-label="`子项 ${index + 1} 资源`"
@@ -951,7 +947,7 @@ const taskRuns = computed(() =>
                         />
                       </label>
                       <label>
-                        美元预算 (USD)
+                        预算 (USD)
                         <input
                           v-model="row.budget_usd"
                           :aria-label="`子项 ${index + 1} 美元预算`"
@@ -963,11 +959,11 @@ const taskRuns = computed(() =>
                     </div>
                     <div class="limit-list">
                       <div class="limit-list-head">
-                        <span>计量上限（可选，自由指标名）</span>
+                        <span>计量上限（可选）</span>
                         <button
                           v-if="canEdit"
                           type="button"
-                          class="mini-button"
+                          class="text-button"
                           :disabled="busy || row.limits.length >= 30"
                           @click="addBudgetLimit(index)"
                         >
@@ -979,7 +975,7 @@ const taskRuns = computed(() =>
                           v-model="limit.metric"
                           :aria-label="`子项 ${index + 1} 指标名 ${lIndex + 1}`"
                           maxlength="120"
-                          placeholder="指标名（如 gpu_hour / calls / tokens）"
+                          placeholder="指标名（如 gpu_hour / calls）"
                         />
                         <input
                           v-model="limit.value"
@@ -1096,32 +1092,35 @@ const taskRuns = computed(() =>
 .delete-task:hover:not(:disabled) { background: #fdf1f2; border-color: transparent; }
 .task-delete-area .help { margin-bottom: 0; }
 .task-filter-summary { display: flex; align-items: center; gap: 12px; margin: -4px 0 12px; color: var(--muted); font-size: 12px; }
-.task-drawer { width: min(560px, 100%); }
-.agent-pill { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 500; padding: 1px 6px; border-radius: 999px; background: #e6f2f5; color: #12566d; white-space: nowrap; flex-shrink: 0; }
+.task-drawer { width: min(500px, 100%); }
+.agent-pill { display: inline-flex; align-items: center; font-size: 11px; font-weight: 400; padding: 1px 6px; border-radius: 4px; background: #e9edf2; color: #536575; white-space: nowrap; flex-shrink: 0; margin-top: 2px; }
 .budget-subcount { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); }
-.agent-instructions-block { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: #f8fafb; }
-.agent-instructions-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.agent-instructions-label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--ink); margin: 0; }
-.agent-instructions-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.agent-instructions-input { font-family: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace; font-size: 13px; line-height: 1.5; background: #fff; }
-.agent-instructions-help { margin: 0; }
-.mini-button { min-height: 28px; padding: 4px 10px; font-size: 12px; }
-.budget-breakdown-editor { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--canvas); }
-.breakdown-editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.breakdown-editor-head strong { font-size: 13px; }
-.breakdown-editor-head .help { margin: 2px 0 0; }
-.breakdown-sum-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; font-size: 12px; padding: 8px 10px; border-radius: 6px; background: #fff; border: 1px solid var(--border); }
-.breakdown-sum-bar .help { margin: 0; }
-.breakdown-rows { display: grid; gap: 10px; }
-.breakdown-row-card { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
-.breakdown-row-title { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; color: var(--muted); }
+.agent-instructions-block { display: grid; gap: 6px; }
+.agent-instructions-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.agent-instructions-label { display: inline; font-size: 13px; font-weight: 500; color: #37414c; margin: 0; }
+.agent-instructions-actions { display: flex; align-items: center; gap: 12px; }
+.agent-instructions-actions .text-button { font-size: 12px; gap: 4px; }
+.agent-instructions-input { font-family: 'SFMono-Regular', Consolas, monospace; font-size: 13px; line-height: 1.55; }
+.agent-instructions-help { margin: 2px 0 0; }
+.mini-button { min-height: 32px; padding: 5px 10px; font-size: 12px; }
+.budget-breakdown-editor { display: grid; gap: var(--space-3); padding-top: var(--space-5); border-top: 1px solid var(--border); }
+.breakdown-editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.breakdown-editor-head h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--ink); }
+.breakdown-editor-head .help { margin: 4px 0 0; }
+.breakdown-sum-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin: 0; font-size: 12px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.breakdown-sum-bar .text-button { font-size: 12px; }
+.breakdown-rows { display: grid; border-top: 1px solid var(--border); }
+.breakdown-row-card { display: grid; gap: var(--space-3); padding: var(--space-4) 0; border-bottom: 1px solid var(--border); }
+.breakdown-row-title { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 500; color: var(--muted); }
+.breakdown-row-title .icon-button, .limit-row .icon-button { color: var(--muted); }
 .breakdown-row-card label { font-size: 12px; }
-.breakdown-row-card input { min-height: 34px; padding: 4px 8px; font-size: 13px; }
-.breakdown-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.breakdown-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.limit-list { display: grid; gap: 6px; padding-top: 6px; border-top: 1px dashed var(--border); }
+.breakdown-row-card input { min-height: 36px; padding: 6px 10px; font-size: 13px; }
+.breakdown-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+.breakdown-grid-3 { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.2fr) minmax(0, 0.85fr); gap: var(--space-2); }
+.limit-list { display: grid; gap: 6px; }
 .limit-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
-.limit-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 30px; gap: 6px; align-items: center; }
+.limit-list-head .text-button { font-size: 12px; gap: 4px; }
+.limit-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 32px; gap: var(--space-2); align-items: center; }
 .breakdown-empty { margin: 0; }
 @media (max-width: 560px) {
   .breakdown-grid-2, .breakdown-grid-3 { grid-template-columns: 1fr; }

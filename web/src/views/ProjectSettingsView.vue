@@ -401,21 +401,13 @@ onBeforeUnmount(() => {
             按 <code>resource</code>（模型或通用资源标识）匹配运行中 <code>cost_usd</code> 为空的子项，实时折算估算费用而不覆盖原始记录。
           </p>
         </div>
-        <button
-          v-if="canManagePricing"
-          type="button"
-          :disabled="pricingBusy || pricingRows.length >= 200"
-          @click="addPricingRow"
-        >
-          <Plus :size="15" />添加费率项
-        </button>
       </div>
       <form novalidate @submit.prevent="savePricing">
         <div v-if="pricingRows.length" class="pricing-cards">
           <article v-for="(row, index) in pricingRows" :key="index" class="pricing-card">
             <div class="pricing-card-head">
               <label v-if="canManagePricing" class="pricing-resource-field">
-                资源标识 (resource)
+                资源标识
                 <input
                   v-model="row.resource"
                   :aria-label="`资源标识 ${index + 1}`"
@@ -427,45 +419,42 @@ onBeforeUnmount(() => {
                 />
               </label>
               <div v-else class="pricing-resource-field pricing-readonly-field">
-                <span class="field-caption">资源标识 (resource)</span>
+                <span class="field-caption">资源标识</span>
                 <strong>{{ row.resource }}</strong>
               </div>
-              <div v-if="canManagePricing" class="pricing-card-actions">
-                <button
-                  type="button"
-                  class="mini-button"
-                  :disabled="pricingBusy || row.rates.length >= 30"
-                  @click="addPricingRate(index)"
-                >
-                  <Plus :size="13" />添加计价指标
-                </button>
-                <button
-                  type="button"
-                  class="icon-button"
-                  :aria-label="`移除费率项 ${index + 1}`"
-                  :disabled="pricingBusy"
-                  @click="removePricingRow(index)"
-                >
-                  <Trash2 :size="16" />
-                </button>
-              </div>
+              <button
+                v-if="canManagePricing"
+                type="button"
+                class="icon-button pricing-row-remove"
+                :aria-label="`移除费率项 ${index + 1}`"
+                :disabled="pricingBusy"
+                @click="removePricingRow(index)"
+              >
+                <Trash2 :size="17" />
+              </button>
             </div>
             <div class="pricing-rates-grid">
+              <div class="pricing-rate-head" aria-hidden="true">
+                <span>指标名</span>
+                <span>计价基数（每 N 个）</span>
+                <span>单价（USD）</span>
+                <span v-if="canManagePricing" />
+              </div>
               <div v-for="(rate, rIndex) in row.rates" :key="rIndex" class="pricing-rate-row">
                 <template v-if="canManagePricing">
-                  <label>
-                    指标名 (metric)
+                  <div class="pricing-input-cell pricing-metric-cell">
+                    <span class="field-caption pricing-mobile-caption" aria-hidden="true">指标名</span>
                     <input
                       v-model="rate.metric"
                       :aria-label="`资源 ${index + 1} 指标名 ${rIndex + 1}`"
                       maxlength="120"
-                      placeholder="如 gpu_hour / calls / output_tokens"
+                      placeholder="如 gpu_hour / calls"
                       :disabled="pricingBusy"
                       @input="pricingSaved = false"
                     />
-                  </label>
-                  <label>
-                    计价基数（每 N 个）
+                  </div>
+                  <div class="pricing-input-cell">
+                    <span class="field-caption pricing-mobile-caption" aria-hidden="true">计价基数</span>
                     <input
                       v-model="rate.unit_size"
                       :aria-label="`资源 ${index + 1} 计价基数 ${rIndex + 1}`"
@@ -475,9 +464,9 @@ onBeforeUnmount(() => {
                       :disabled="pricingBusy"
                       @input="pricingSaved = false"
                     />
-                  </label>
-                  <label>
-                    单价（USD）
+                  </div>
+                  <div class="pricing-input-cell">
+                    <span class="field-caption pricing-mobile-caption" aria-hidden="true">单价（USD）</span>
                     <input
                       v-model="rate.usd_per_unit"
                       :aria-label="`资源 ${index + 1} 单价 ${rIndex + 1}`"
@@ -487,36 +476,55 @@ onBeforeUnmount(() => {
                       :disabled="pricingBusy"
                       @input="pricingSaved = false"
                     />
-                  </label>
+                  </div>
                   <button
                     type="button"
-                    class="icon-button rate-remove-btn"
+                    class="icon-button pricing-rate-remove"
                     :aria-label="`移除资源 ${index + 1} 指标 ${rIndex + 1}`"
                     :disabled="pricingBusy || row.rates.length <= 1"
                     @click="removePricingRate(index, rIndex)"
                   >
-                    <Trash2 :size="15" />
+                    <Trash2 :size="16" />
                   </button>
                 </template>
                 <template v-else>
                   <div class="pricing-readonly-field">
-                    <span class="field-caption">指标名 (metric)</span>
+                    <span class="field-caption pricing-mobile-caption">指标名</span>
                     <span><code>{{ rate.metric }}</code></span>
                   </div>
                   <div class="pricing-readonly-field">
-                    <span class="field-caption">计价基数（每 N 个）</span>
+                    <span class="field-caption pricing-mobile-caption">计价基数</span>
                     <span>{{ rate.unit_size }}</span>
                   </div>
                   <div class="pricing-readonly-field">
-                    <span class="field-caption">单价（USD）</span>
+                    <span class="field-caption pricing-mobile-caption">单价（USD）</span>
                     <span>${{ rate.usd_per_unit }}</span>
                   </div>
                 </template>
+              </div>
+              <div v-if="canManagePricing" class="pricing-rate-add">
+                <button
+                  type="button"
+                  class="text-button"
+                  :disabled="pricingBusy || row.rates.length >= 30"
+                  @click="addPricingRate(index)"
+                >
+                  <Plus :size="13" />添加计价指标
+                </button>
               </div>
             </div>
           </article>
         </div>
         <p v-else class="muted pricing-empty">尚未配置项目资源费率。运行中未报 <code>cost_usd</code> 的子项将标记为「无费率待补充」。</p>
+        <div v-if="canManagePricing" class="settings-link-add pricing-add-row">
+          <button
+            type="button"
+            :disabled="pricingBusy || pricingRows.length >= 200"
+            @click="addPricingRow"
+          >
+            <Plus :size="14" />添加费率项
+          </button>
+        </div>
         <p v-if="pricingError" class="error" role="alert">{{ pricingError }}</p>
         <div v-if="canManagePricing" class="actions pricing-actions">
           <button class="primary" type="submit" :disabled="pricingBusy || !pricingDirty">
@@ -545,6 +553,7 @@ onBeforeUnmount(() => {
   gap: var(--form-gap);
 }
 .settings-identifiers {
+  max-width: 680px;
   margin-top: var(--section-gap);
   padding-top: var(--space-6);
   border-top: 1px solid var(--border);
@@ -597,14 +606,9 @@ onBeforeUnmount(() => {
   margin-top: var(--section-gap);
   padding-top: var(--space-6);
   border-top: 1px solid var(--border);
-  max-width: 1040px;
+  max-width: 680px;
 }
 .pricing-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-4);
-  flex-wrap: wrap;
   margin-bottom: var(--space-4);
 }
 .pricing-header h2 {
@@ -616,74 +620,91 @@ onBeforeUnmount(() => {
 }
 .pricing-cards {
   display: grid;
-  gap: 12px;
-  margin-bottom: var(--space-4);
+  border-top: 1px solid var(--border);
 }
 .pricing-card {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 14px;
-  background: var(--surface);
+  padding: var(--space-5) 0;
+  border-bottom: 1px solid var(--border);
   display: grid;
-  gap: 12px;
+  gap: var(--space-3);
 }
 .pricing-card-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32px;
+  gap: var(--control-gap);
+  align-items: end;
 }
 .pricing-resource-field {
-  flex: 1 1 260px;
-  font-size: 12px;
+  min-width: 0;
 }
-.pricing-card-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.mini-button {
-  min-height: 30px;
-  padding: 4px 10px;
-  font-size: 12px;
+.pricing-row-remove {
+  margin-bottom: 4px;
+  color: var(--muted);
 }
 .pricing-rates-grid {
   display: grid;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--border);
+  gap: var(--space-2);
 }
+.pricing-rate-head,
 .pricing-rate-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) 32px;
-  gap: 8px;
-  align-items: end;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 0.9fr) 32px;
+  gap: var(--control-gap);
+  align-items: center;
 }
-.pricing-rate-row label {
+.pricing-rate-head {
   font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.pricing-rate-row .icon-button {
+  color: var(--muted);
+}
+.pricing-rate-add {
+  margin-top: 2px;
+}
+.pricing-rate-add button {
+  font-size: 12px;
+  gap: 4px;
+}
+.pricing-input-cell {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
 }
 .pricing-readonly-field {
   display: grid;
-  gap: 4px;
+  gap: 2px;
   font-size: 13px;
 }
 .field-caption {
   font-size: 12px;
   color: var(--muted);
 }
-.pricing-rate-row input,
-.pricing-resource-field input {
-  min-height: 34px;
-  padding: 4px 8px;
-  font-size: 13px;
+.pricing-mobile-caption {
+  display: none;
 }
-.rate-remove-btn {
-  margin-bottom: 2px;
+.pricing-add-row {
+  margin: var(--space-4) 0;
 }
 @media (max-width: 640px) {
+  .pricing-rate-head {
+    display: none;
+  }
   .pricing-rate-row {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px;
+    align-items: end;
+    padding: var(--space-3) 0 var(--space-2);
+    border-top: 1px solid #eceef1;
+  }
+  .pricing-metric-cell {
+    grid-column: 1 / -1;
+  }
+  .pricing-rate-remove {
+    margin-bottom: 4px;
+  }
+  .pricing-mobile-caption {
+    display: block;
   }
 }
 .pricing-empty {
@@ -693,6 +714,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 12px;
+  margin-top: var(--space-5);
 }
 @media (max-width: 600px) {
   .settings-link-row {

@@ -558,17 +558,17 @@ h1, .run-origin, .run-config .help { overflow-wrap: anywhere; }
 .rerun-panel > p { max-width: 72ch; }
 .cost-split-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .usage-breakdown-section { margin: var(--section-gap) 0; }
-.usage-breakdown-section .section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; margin-bottom: var(--space-3); }
+.usage-breakdown-section .section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; margin-bottom: var(--space-4); }
 .usage-breakdown-section .section-heading h2 { margin: 0 0 4px; font-size: 16px; }
 .usage-breakdown-section .section-heading p { margin: 0; }
-.usage-table { width: 100%; min-width: 760px; border-collapse: collapse; }
-.usage-table th, .usage-table td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
-.usage-table th { font-size: 12px; color: var(--muted); font-weight: 500; white-space: nowrap; }
+.usage-table { width: 100%; min-width: 720px; }
+.usage-table th { white-space: nowrap; }
+.usage-table td:nth-child(2) code { white-space: nowrap; }
 .usage-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.usage-table tfoot th, .usage-table tfoot td { border-top: 2px solid var(--border); border-bottom: 0; background: var(--canvas); font-weight: 500; }
+.usage-table tfoot th, .usage-table tfoot td { border-top: 1px solid var(--border); border-bottom: 0; background: #f9fbfc; font-weight: 500; }
 .cost-cell { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 6px; }
-.cost-badge { display: inline-flex; align-items: center; font-size: 11px; line-height: 1.4; padding: 1px 6px; border-radius: 4px; font-weight: 500; }
-.cost-badge.reported { background: #e6f2f5; color: #12566d; }
-.cost-badge.estimated { background: #fef3e2; color: #9a5b13; }
-.cost-badge.unpriced { background: #fdf2e9; color: #8a4b08; border: 1px solid #f0cfa9; }
+.cost-badge { display: inline-flex; align-items: center; font-size: 11px; line-height: 1.4; padding: 2px 6px; border-radius: 4px; font-weight: 400; }
+.cost-badge.reported { background: #def2f2; color: #006d75; }
+.cost-badge.estimated { background: #f5efd8; color: #655a21; }
+.cost-badge.unpriced { background: #e9edf2; color: #536575; }
 </style>

@@ -102,7 +102,7 @@ const resourceEntries = computed(() =>
       <span><i class="swatch estimated" />按费率表估算</span>
       <span><i class="swatch unpriced" />无费率待补充</span>
       <RouterLink
-        v-if="canEditPricing"
+        v-if="canEditPricing && !compact"
         class="legend-link"
         :to="`/projects/${projectId}/settings#pricing`"
         >配置项目费率表</RouterLink
@@ -314,13 +314,13 @@ const resourceEntries = computed(() =>
   margin-top: var(--space-4);
   padding-top: var(--space-4);
   border-top: 1px solid var(--border);
-  gap: var(--space-4);
+  gap: var(--space-5);
 }
 .breakdown-legend {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 16px;
+  gap: 6px 14px;
   font-size: 12px;
   color: var(--muted);
 }
@@ -335,22 +335,21 @@ const resourceEntries = computed(() =>
 }
 .swatch {
   display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
 }
 .swatch.reported {
   background: var(--accent);
 }
 .swatch.estimated {
-  background: #c77c1f;
+  background: #c7a744;
 }
 .swatch.unpriced {
-  background: #d9d0c1;
-  border: 1px dashed #8a6d3b;
+  background: #9aacb8;
 }
 .group-heading {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-3);
 }
 .group-heading h2 {
   margin: 0 0 4px;
@@ -360,31 +359,25 @@ const resourceEntries = computed(() =>
   margin: 0;
 }
 .breakdown-group h3 {
-  margin: 0 0 8px;
+  margin: 0 0 var(--space-2);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--muted);
 }
 .breakdown-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: grid;
-  gap: 12px;
-}
-.compact .breakdown-list {
-  gap: 10px;
+  border-top: 1px solid var(--border);
 }
 .breakdown-item {
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
+  padding: 14px 0;
+  border-bottom: 1px solid #eceef1;
   display: grid;
   gap: 8px;
 }
 .compact .breakdown-item {
-  padding: 9px 10px;
+  padding: 10px 0;
   gap: 6px;
 }
 .item-head {
@@ -392,18 +385,23 @@ const resourceEntries = computed(() =>
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 6px 12px;
+  gap: 4px 12px;
 }
 .item-title {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 6px 8px;
+  gap: 4px 8px;
   min-width: 0;
 }
 .item-title strong {
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
   overflow-wrap: anywhere;
+}
+.compact .item-title strong {
+  font-size: 13px;
 }
 .peer-list {
   font-size: 12px;
@@ -413,13 +411,13 @@ const resourceEntries = computed(() =>
 .rate-tag {
   font-size: 11px;
   padding: 1px 6px;
-  border-radius: 999px;
-  background: #edf5f7;
-  color: var(--accent);
+  border-radius: 4px;
+  background: #def2f2;
+  color: #006d75;
 }
 .rate-tag.partial {
-  background: #fdf2e9;
-  color: #8a4b08;
+  background: #f5efd8;
+  color: #655a21;
 }
 .item-amounts {
   display: flex;
@@ -430,7 +428,7 @@ const resourceEntries = computed(() =>
   font-size: 13px;
 }
 .amount-primary {
-  font-weight: 600;
+  font-weight: 500;
   color: var(--ink);
 }
 .amount-budget {
@@ -441,37 +439,33 @@ const resourceEntries = computed(() =>
   align-items: center;
   font-size: 11px;
   line-height: 1.4;
-  padding: 1px 6px;
+  padding: 2px 6px;
   border-radius: 4px;
-  font-weight: 500;
+  font-weight: 400;
 }
 .cost-badge.reported {
-  background: #e6f2f5;
-  color: #12566d;
+  background: #def2f2;
+  color: #006d75;
 }
 .cost-badge.estimated {
-  background: #fef3e2;
-  color: #9a5b13;
+  background: #f5efd8;
+  color: #655a21;
 }
 .cost-badge.mixed {
-  background: #f3f5f8;
-  color: var(--ink);
+  background: #e9edf2;
+  color: #536575;
 }
 .cost-badge.unpriced {
-  background: #fdf2e9;
-  color: #8a4b08;
-  border: 1px solid #f0cfa9;
+  background: #e9edf2;
+  color: #536575;
 }
 .bar-track {
   display: flex;
   width: 100%;
-  height: 8px;
-  border-radius: 999px;
-  background: #edf0f3;
+  height: 5px;
+  border-radius: 4px;
+  background: #dce9ec;
   overflow: hidden;
-}
-.compact .bar-track {
-  height: 6px;
 }
 .bar-fill {
   height: 100%;
@@ -481,19 +475,19 @@ const resourceEntries = computed(() =>
   background: var(--accent);
 }
 .bar-fill.estimated {
-  background: #d08826;
+  background: #c7a744;
 }
 .bar-fill.exceeded.reported {
   background: var(--danger);
 }
 .bar-fill.exceeded.estimated {
-  background: #d9777f;
+  background: #c97b84;
 }
 .item-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 12px;
+  gap: 4px 12px;
   font-size: 12px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
