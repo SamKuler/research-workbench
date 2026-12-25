@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { ListboxRoot, ListboxContent, ListboxItem } from 'reka-ui';
-import { Search } from 'lucide-vue-next';
+import SearchField from './ui/SearchField.vue';
 import { api } from '../lib/api';
 import { kindLabels } from '../lib/resultTypes';
 import type { Result, Run } from '../lib/types';
@@ -43,7 +43,7 @@ onBeforeUnmount(() => { request++; projectRequest++; clearTimeout(debounce); });
 </script>
 <template>
   <div class="result-picker">
-    <div class="picker-search"><Search :size="16" /><input v-model="query" type="search" data-picker-search aria-label="搜索实验结果" placeholder="搜索实验结果" autofocus /></div>
+    <SearchField v-model="query" label="搜索实验结果" data-picker-search autofocus />
     <div class="result-options"><label class="checkbox"><input v-model="pinned" type="checkbox" />固定版本</label><input v-if="pinned" v-model="revision" aria-label="引用版本" type="number" min="1" placeholder="当前版本" /><span v-else>随结果更新</span></div>
     <label v-if="allowNativeChart" class="result-options checkbox"><input v-model="nativeChart" type="checkbox" />可编辑图表（支持的数据保留为原生图表）</label>
     <p v-if="props.error || error" class="error" role="alert">{{ props.error || error }} <button v-if="error" type="button" @click="load">重新读取</button></p>
@@ -57,9 +57,7 @@ onBeforeUnmount(() => { request++; projectRequest++; clearTimeout(debounce); });
   </div>
 </template>
 <style scoped>
-.picker-search { display: flex; align-items: center; gap: var(--space-2); border: 1px solid var(--border); border-radius: 4px; padding-inline: var(--space-2); }
-.picker-search input { min-width: 0; width: 100%; border: 0; background: transparent; }
-.picker-search:focus-within { border-color: var(--accent); }
+.result-picker > .search-field { flex-basis: 100%; }
 .result-options { display: flex; flex-wrap: wrap; align-items: center; gap: var(--control-gap); margin-block: var(--space-3); color: var(--muted); font-size: 12px; }
 .result-options input[type='number'] { width: 112px; min-width: 0; }
 .result-options .checkbox { font-size: 12px; }

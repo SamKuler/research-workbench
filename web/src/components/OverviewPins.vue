@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { FileText, Presentation, Library, ChartNoAxesCombined, ListTodo, Flag, ArrowUpRight, RefreshCw } from 'lucide-vue-next';
+import { FileText, Presentation, Library, ChartNoAxesCombined, ListTodo, Flag, RefreshCw } from 'lucide-vue-next';
 import { useProjectPins, type PinKind, type ProjectPin } from '../lib/projectPins';
 import { materialPath } from '../lib/materials';
 import { statusNames } from '../lib/api';
@@ -41,47 +41,68 @@ function metadata(item: ProjectPin) {
 <template>
   <section class="overview-pins" aria-label="项目置顶">
     <header class="section-heading pin-heading">
-      <h2>已置顶 <span v-if="pins.ready.value" class="pin-count">{{ pins.items.value.length }}</span></h2>
-      <div class="pin-tools"><AppSelect v-if="pins.items.value.length" v-model="filter" :options="options" aria-label="置顶类型" /><button type="button" class="icon-button" aria-label="刷新项目置顶" :disabled="pins.loading.value" @click="pins.refresh"><RefreshCw :size="15" /></button></div>
+      <h2>已置顶 <span v-if="pins.items.value.length" class="pin-count">{{ pins.items.value.length }}</span></h2>
+      <div class="pin-tools">
+        <AppSelect v-if="pins.items.value.length" v-model="filter" :options="options" aria-label="置顶类型" />
+        <button type="button" class="icon-button" aria-label="刷新项目置顶" title="刷新项目置顶"
+          :disabled="pins.loading.value" @click="pins.refresh">
+          <RefreshCw :size="15" />
+        </button>
+      </div>
     </header>
     <PinFeedback />
-    <PageLoading v-if="!pins.ready.value && pins.loading.value" label="正在读取置顶内容…" />
+    <PageLoading v-if="!pins.ready.value && pins.loading.value" compact label="正在读取置顶内容…" />
     <template v-else-if="pins.ready.value">
       <ul v-if="visible.length" class="pin-list">
         <li v-for="item in visible" :key="`${item.kind}:${item.resource_id}`" class="overview-pin-row">
           <RouterLink :to="path(item)" class="overview-pin-link">
             <component :is="icon(item)" :size="18" aria-hidden="true" />
-            <span class="pin-title">{{ item.title }}</span><span class="pin-meta">{{ metadata(item) }}</span><ArrowUpRight :size="15" aria-hidden="true" />
+            <span class="pin-title list-title">{{ item.title }}</span><span class="pin-meta list-meta">{{ metadata(item) }}</span>
           </RouterLink>
           <PinControl v-if="pins.canEdit.value" :kind="item.kind" :resource-id="item.resource_id" :title="item.title || label(item)" />
         </li>
       </ul>
-      <p v-else class="pin-empty">{{ pins.items.value.length ? '此类型暂无置顶内容。' : '在材料、文献、结果、任务或里程碑中点击图钉，即可在这里查看。' }}</p>
+      <p v-else class="pin-empty">{{ pins.items.value.length ? '此类型暂无置顶内容。' : pins.canEdit.value ? '点击图钉置顶常用内容。' : '暂无置顶内容。' }}</p>
       <button v-if="filtered.length > 6" type="button" class="text-button pin-expand" :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? '收起' : `展开全部（${filtered.length}）` }}</button>
     </template>
   </section>
 </template>
 <style scoped>
-.overview-pins { margin-bottom: var(--section-gap); padding-bottom: var(--space-5); border-bottom: 1px solid var(--border); }
-.pin-heading { gap: var(--space-3); }
-.pin-heading h2 { display: flex; align-items: baseline; gap: var(--space-2); }
-.pin-count { color: var(--muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
-.pin-tools { display: flex; align-items: center; gap: var(--space-2); }
-.pin-tools :deep(.app-select-trigger) { min-height: 32px; width: 154px; font-size: 12px; }
-.pin-list { list-style: none; margin: 0; padding: 0; }
-.overview-pin-row { display: flex; align-items: center; border-bottom: 1px solid var(--border); gap: var(--space-2); }
-.overview-pin-row:last-child { border-bottom: 0; }
-.overview-pin-link { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto 15px; align-items: center; gap: var(--space-3); min-width: 0; flex: 1; padding: var(--space-3) 0; color: var(--ink); text-decoration: none; }
-.overview-pin-link > svg { color: var(--muted); }
-.overview-pin-link:hover .pin-title { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
-.pin-title { overflow-wrap: anywhere; font-weight: 500; }
-.pin-meta { color: var(--muted); font-size: 12px; }
-.pin-empty { color: var(--muted); margin: var(--space-3) 0 0; line-height: 1.7; font-size: 13px; }
-.pin-expand { margin-top: var(--space-3); font-size: 12px; }
-@media (max-width: 700px) {
-  .overview-pin-link { grid-template-columns: 18px minmax(0, 1fr) 15px; gap: var(--space-1) var(--space-2); }
-  .pin-meta { grid-column: 2; grid-row: 2; }
-  .overview-pin-link > svg:last-child { grid-column: 3; grid-row: 1 / 3; }
-  .overview-pin-row > :deep(.pin-control) { align-self: center; }
+.pin-heading {
+  gap: 8px;
+  min-height: 36px;
+  padding-bottom: 8px;
+  margin: 0;
+  border-bottom: 1px solid var(--border);
 }
+.pin-heading h2 { display: flex; align-items: baseline; gap: 8px; flex: none; }
+.pin-count { color: var(--muted); font-size: 13px; font-weight: 400; }
+.pin-tools { display: flex; align-items: center; gap: var(--toolbar-gap); min-width: 0; }
+.pin-tools :deep(.app-select-trigger) {
+  width: 126px;
+  padding: 4px 8px;
+  font-size: 13px;
+  color: var(--muted);
+  border-color: transparent;
+  gap: 4px;
+}
+.pin-tools :deep(.app-select-trigger:hover) { background: var(--control-hover); }
+.pin-tools button { color: var(--muted); width: var(--control-height); min-height: var(--control-height); }
+.pin-list { list-style: none; margin: 0; padding: 0; }
+.overview-pin-row { display: flex; align-items: center; gap: 8px; }
+.overview-pin-row + .overview-pin-row { border-top: 1px solid var(--divider); }
+.overview-pin-link {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 3px 10px;
+  min-width: 0;
+  flex: 1;
+  padding: 11px 0;
+  color: var(--ink);
+  text-decoration: none;
+}
+.overview-pin-link > svg { color: var(--muted); margin-top: 2px; }
+.pin-meta { grid-column: 2; }
+.pin-empty { color: var(--muted); margin: 12px 0; line-height: 1.7; font-size: 13px; }
+.pin-expand { margin-top: 8px; font-size: 13px; }
 </style>

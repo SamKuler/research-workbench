@@ -80,7 +80,7 @@ onBeforeUnmount(() => { generation++; controller?.abort(); countController?.abor
     <DialogPortal>
       <DialogOverlay class="notifications-overlay" />
       <DialogContent class="notifications-drawer" :aria-describedby="undefined">
-        <header><DialogTitle as="h2">通知</DialogTitle><DialogClose aria-label="关闭通知"><X :size="20" /></DialogClose></header>
+        <header><DialogTitle class="dialog-title" as="h2">通知</DialogTitle><DialogClose aria-label="关闭通知"><X :size="20" /></DialogClose></header>
         <div class="notifications-toolbar">
           <div class="notification-filters" aria-label="通知筛选">
             <button type="button" :aria-pressed="!unreadOnly" :disabled="busy" @click="unreadOnly = false">全部</button>
@@ -115,7 +115,7 @@ onBeforeUnmount(() => { generation++; controller?.abort(); countController?.abor
 .notifications-drawer header { display: flex; align-items: center; justify-content: space-between; padding: var(--space-4) var(--panel-padding); border-bottom: 1px solid var(--border); }
 .notifications-drawer header button { border-color: transparent; background: transparent; min-width: 34px; min-height: 34px; padding: 6px; }
 .notifications-drawer header button:hover { background: var(--control-hover); border-color: transparent; }
-.notifications-drawer h2 { margin: 0; font-size: 18px; }
+.notifications-drawer h2 { margin: 0; }
 .notifications-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); padding: var(--space-2) var(--panel-padding); border-bottom: 1px solid var(--border); }
 .notification-filters { display: flex; flex: 1; gap: var(--space-1); }
 .notification-filters button { border-radius: var(--menu-item-radius); padding-inline: var(--space-3); border-color: transparent; background: transparent; }

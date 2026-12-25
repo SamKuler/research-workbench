@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeading from './components/PageHeading.vue';
 import { computed, onMounted, onUnmounted, provide, ref, watch } from 'vue';
 import { useRouter, useRoute, isNavigationFailure } from 'vue-router';
 import { Menu, PanelLeftClose, PanelLeftOpen } from 'lucide-vue-next';
@@ -10,6 +11,7 @@ import {
   DialogContent,
   DialogTitle,
 } from 'reka-ui';
+import AppSelect from './components/ui/AppSelect.vue';
 import WorkspaceSidebar from './components/WorkspaceSidebar.vue';
 import NotificationsButton from './components/NotificationsButton.vue';
 import ProjectSearch from './components/ProjectSearch.vue';
@@ -125,6 +127,10 @@ async function refreshProjects(preferredId?: string) {
     if (current === account.value) showError(cause);
     return false;
   }
+}
+
+function syncProjectRole(project: AccessibleProject) {
+  if (active.value?.id === project.id) active.value.role = project.role;
 }
 
 async function signedIn(signedInAccount: Account) {
@@ -256,7 +262,6 @@ onUnmounted(() => {
           :aria-describedby="undefined"
           ><DialogTitle class="visually-hidden">{{ siteManagement ? '站点管理导航' : '项目导航' }}</DialogTitle>
           <WorkspaceSidebar
-            :projects="projects"
             :active-id="navigationProject?.id"
             :route-name="String(route.name || '')"
             :display-name="account.display_name"
@@ -264,7 +269,6 @@ onUnmounted(() => {
             mobile
             @close="menu = false"
             @navigate="navigate"
-            @switch-project="switchProject"
             @new-project="newProject"
             @logout="logout"
           /> </DialogContent
@@ -272,14 +276,12 @@ onUnmounted(() => {
     </DialogRoot>
     <aside v-else id="workspace-sidebar" class="sidebar">
       <WorkspaceSidebar
-        :projects="projects"
         :active-id="navigationProject?.id"
         :route-name="String(route.name || '')"
         :display-name="account.display_name"
-            :username="account.username" :is-admin="account.is_admin"
+        :username="account.username" :is-admin="account.is_admin"
         :compact="compact"
         @navigate="navigate"
-        @switch-project="switchProject"
         @new-project="newProject"
         @logout="logout"
       />
@@ -299,29 +301,29 @@ onUnmounted(() => {
             :size="17"
           />
         </button>
-        <RouterLink
-          v-if="active"
-          class="project-title-link"
-          :to="`/projects/${active.id}/settings`"
-          title="项目设置"
-          >{{ active.name }}</RouterLink
-        ><span v-else>{{ route.name === 'account' ? '账号设置' : siteManagement ? '站点管理' : '项目空间' }}</span>
-        <div class="workspace-utilities"><ProjectSearch v-if="active && !accountRoute" :project-id="active.id" /><NotificationsButton :key="account.id" /></div>
+        <AppSelect
+          v-if="!siteManagement && projects.length"
+          class="project-switcher"
+          :model-value="active?.id"
+          :options="projects.map(project => ({ value: project.id, label: project.name }))"
+          placeholder="选择项目"
+          aria-label="切换项目"
+          :title="active?.name"
+          @update:model-value="switchProject"
+        />
+        <span v-else>{{ siteManagement ? '站点管理' : '项目空间' }}</span>
         <span v-if="siteManagement && account.is_admin" class="quiet-tag">站点管理员</span>
-        <span v-else-if="active" class="quiet-tag">{{
-          roleLabels[active.role]
-        }}</span>
+        <span v-else-if="active" class="quiet-tag">{{ roleLabels[active.role] }}</span>
+        <div class="workspace-utilities">
+          <ProjectSearch v-if="active && !adding" :project-id="active.id" />
+          <NotificationsButton :key="account.id" />
+        </div>
       </header>
       <section
         v-if="!accountRoute && (adding || !projects.length)"
         class="page project-onboarding"
       >
-        <header class="page-heading">
-          <div>
-            <h1>开始一个研究项目</h1>
-            <p>把研究材料、待办和实验记录组织在一起。</p>
-          </div>
-        </header>
+        <PageHeading title="开始一个研究项目" />
         <form class="form-panel" @submit.prevent="createProject">
           <label
             >项目名称<input
@@ -360,12 +362,13 @@ onUnmounted(() => {
           <component
             v-else
             :is="Component"
+            @overview-loaded="syncProjectRole"
             @project-updated="refreshProjects"
             @account-updated="accountUpdated"
           />
         </RouterView>
         <section v-else class="page">
-          <h1>项目不可访问</h1>
+          <PageHeading title="项目不可访问" />
           <p>请从导航选择有权访问的项目。</p>
         </section>
       </div>
@@ -374,16 +377,28 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.account-links {
-  display: grid;
-  gap: 0.25rem;
-  min-width: 0;
-  overflow-wrap: anywhere;
+.workspace-header :deep(.project-switcher) {
+  width: auto;
+  max-width: min(42vw, 420px);
+  min-height: 36px;
+  padding: 5px 8px;
+  background: transparent;
+  border-color: transparent;
+  font-size: 14px;
+  font-weight: 500;
 }
-</style>
-
-<style scoped>
-.workspace-utilities { display: flex; align-items: center; gap: var(--space-2); margin-left: auto; }
-.workspace-header .quiet-tag { margin-left: var(--space-2); }
-@media (max-width: 700px) { .workspace-utilities { gap: var(--space-1); } }
+.workspace-header :deep(.project-switcher):is(:hover, [data-state="open"]) {
+  background: var(--control-hover);
+  border-color: transparent;
+}
+.workspace-utilities {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-left: auto;
+}
+@media (max-width: 850px) {
+  .workspace-header :deep(.project-switcher) { min-height: 44px; padding-inline: 4px; }
+  .workspace-utilities { gap: var(--space-1); }
+}
 </style>

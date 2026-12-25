@@ -119,7 +119,7 @@ const resultLabels: Record<string, string> = { created: '已新增', updated: '�
 
 <style scoped>
 .import-panel { border: 1px solid var(--border); padding: var(--space-5); margin-bottom: var(--space-4); max-height: 65dvh; overflow: auto; }
-h2 { margin: 0 0 12px; font-size: 17px; } h3 { font-size: 14px; }
+h2 { margin: 0 0 12px; } h3 { font-size: 14px; }
 p { font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
 fieldset { border: 0; padding: 0; display: grid; gap: 12px; min-width: 0; }
 .import-controls { display: flex; gap: 16px; flex-wrap: wrap; }

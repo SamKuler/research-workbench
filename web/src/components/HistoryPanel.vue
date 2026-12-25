@@ -142,7 +142,7 @@ onBeforeUnmount(() => {
       <DialogContent class="history-dialog" @escape-key-down="busy && $event.preventDefault()" @interact-outside="busy && $event.preventDefault()">
         <header class="history-heading">
           <div>
-            <DialogTitle class="history-title">版本历史</DialogTitle>
+            <DialogTitle class="dialog-title history-title">版本历史</DialogTitle>
             <DialogDescription class="history-description">查看、比较已保存版本；恢复后生成新版本。</DialogDescription>
           </div>
           <DialogClose class="icon-button" aria-label="关闭版本历史" :disabled="busy"><X :size="18" /></DialogClose>
@@ -204,7 +204,7 @@ onBeforeUnmount(() => {
 .history-overlay { position: fixed; inset: 0; z-index: 120; background: rgb(20 28 36 / 32%); }
 .history-dialog { position: fixed; inset: 4vh 4vw; z-index: 121; display: flex; flex-direction: column; min-height: 0; background: var(--surface, #fff); border-radius: 10px; box-shadow: 0 16px 48px rgb(0 0 0 / 16%); }
 .history-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-4); padding: var(--panel-padding); border-bottom: 1px solid var(--border); }
-.history-title { margin: 0; font-size: 19px; }
+.history-title { margin: 0; }
 .history-description { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
 .history-modes { display: flex; gap: var(--control-gap); padding: var(--space-3) var(--panel-padding); border-bottom: 1px solid var(--border); }
 .history-modes button[aria-pressed="true"] { color: var(--accent); background: #edf4f7; border-color: var(--accent); }

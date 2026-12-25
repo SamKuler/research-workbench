@@ -63,25 +63,32 @@ async function save() {
 </script>
 <template>
   <DialogRoot :open="open" @update:open="close"><DialogPortal><DialogOverlay class="experiment-overlay" /><DialogContent class="experiment-dialog">
-    <header><div><DialogTitle>{{ title }}</DialogTitle><DialogDescription>{{ parent ? `所属实验：${parent.title}` : '实验目标、执行安排与配置' }}</DialogDescription></div><DialogClose class="icon-button" aria-label="关闭实验编辑" :disabled="saving"><X :size="18" /></DialogClose></header>
-    <form @submit.prevent="save"><fieldset :disabled="saving" class="experiment-fields">
-      <label>名称<input v-model="form.title" required maxlength="300" autofocus /></label>
-      <label>说明<textarea v-model="form.description" rows="3" /></label>
-      <div class="experiment-form-grid"><label>关联任务<AppSelect v-model="form.task_id" :options="taskOptions" :disabled="optionsLoading" aria-label="实验关联任务" /></label><label>里程碑<AppSelect v-model="form.milestone_id" :options="milestoneOptions" :disabled="optionsLoading" aria-label="实验里程碑" /></label></div>
-      <p v-if="optionsError" class="error" role="alert">{{ optionsError }} <button type="button" :disabled="optionsLoading" @click="loadOptions">重试选项</button></p>
-      <div class="experiment-form-grid"><label>预算（USD）<input v-model="form.budget_usd" type="number" min="0" step="any" placeholder="未设定" /></label><label>预算（CNY）<input v-model="form.budget_cny" type="number" min="0" step="any" placeholder="未设定" /></label><label v-if="isChild">目标成功运行数<input v-model="form.target_runs" type="number" min="1" max="1000000" step="1" required /></label><label>截止时间<input v-model="form.due_at" type="datetime-local" /></label></div>
-      <details><summary>实验配置</summary><label class="config-label">JSON 配置<textarea v-model="form.config" class="config-input" rows="7" spellcheck="false" /></label><p class="help">用于记录实验条件；运行保留独立配置。</p></details>
+    <header><div><DialogTitle class="dialog-title">{{ title }}</DialogTitle><DialogDescription>{{ parent ? `所属实验：${parent.title}` : '实验目标、执行安排与配置' }}</DialogDescription></div><DialogClose class="icon-button" aria-label="关闭实验编辑" :disabled="saving"><X :size="18" /></DialogClose></header>
+    <form @submit.prevent="save">
+      <div class="experiment-form-body">
+        <fieldset :disabled="saving" class="experiment-fields">
+          <label>名称<input v-model="form.title" required maxlength="300" autofocus /></label>
+          <label>说明<textarea v-model="form.description" rows="3" /></label>
+          <div class="experiment-form-grid"><label>关联任务<AppSelect v-model="form.task_id" :options="taskOptions" :disabled="optionsLoading" aria-label="实验关联任务" /></label><label>里程碑<AppSelect v-model="form.milestone_id" :options="milestoneOptions" :disabled="optionsLoading" aria-label="实验里程碑" /></label></div>
+          <p v-if="optionsError" class="error" role="alert">{{ optionsError }} <button type="button" :disabled="optionsLoading" @click="loadOptions">重试选项</button></p>
+          <div class="experiment-form-grid"><label>预算（USD）<input v-model="form.budget_usd" type="number" min="0" step="any" placeholder="未设定" /></label><label>预算（CNY）<input v-model="form.budget_cny" type="number" min="0" step="any" placeholder="未设定" /></label><label v-if="isChild">目标成功运行数<input v-model="form.target_runs" type="number" min="1" max="1000000" step="1" required /></label><label>截止时间<input v-model="form.due_at" type="datetime-local" /></label></div>
+          <details><summary>实验配置</summary><label class="config-label">JSON 配置<textarea v-model="form.config" class="config-input" rows="7" spellcheck="false" /></label><p class="help">用于记录实验条件；运行保留独立配置。</p></details>
+        </fieldset>
+      </div>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
-    </fieldset><footer><button type="button" :disabled="saving" @click="close(false)">取消</button><button class="primary" type="submit" :disabled="saving || !form.title.trim()">{{ saving ? '保存中…' : '保存' }}</button></footer></form>
+      <footer><button type="button" :disabled="saving" @click="close(false)">取消</button><button class="primary" type="submit" :disabled="saving || !form.title.trim()">{{ saving ? '保存中…' : '保存' }}</button></footer></form>
   </DialogContent></DialogPortal></DialogRoot>
 </template>
 <style scoped>
 .experiment-overlay { position: fixed; inset: 0; z-index: 120; background: rgb(20 28 36 / 32%); }
 .experiment-dialog { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 121; width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; background: var(--surface); border-radius: 10px; box-shadow: 0 16px 48px rgb(0 0 0 / 16%); }
 .experiment-dialog header { display: flex; align-items: start; justify-content: space-between; gap: var(--space-4); padding: var(--panel-padding); border-bottom: 1px solid var(--border); }
-.experiment-dialog header h2 { margin: 0 0 var(--space-2); font-size: 19px; }.experiment-dialog header p { margin: 0; color: var(--muted); font-size: 13px; }
-.experiment-dialog form { display: flex; flex-direction: column; min-height: 0; }.experiment-fields { border: 0; margin: 0; padding: var(--panel-padding); display: grid; gap: var(--space-4); overflow: auto; min-width: 0; }
+.experiment-dialog header h2 { margin: 0 0 var(--space-2); }.experiment-dialog header p { overflow-wrap: anywhere; margin: 0; color: var(--muted); font-size: 13px; }
+.experiment-dialog form { display: flex; flex-direction: column; min-height: 0; }
+.experiment-form-body { overflow: auto; overscroll-behavior: contain; padding: var(--panel-padding); }
+.experiment-fields { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
+.experiment-dialog form > .error { margin: 0 var(--panel-padding) 8px; }
 .experiment-form-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--space-4); }.experiment-fields label { min-width: 0; }.experiment-fields input,.experiment-fields textarea { width: 100%; }.experiment-fields details { min-width: 0; }.experiment-fields summary { cursor: pointer; }.config-label { margin-top: var(--space-3); }.config-input { font-family: ui-monospace,monospace; font-size: 12px; }
-.experiment-dialog footer { padding: var(--space-4) var(--panel-padding); border-top: 1px solid var(--border); display: flex; gap: var(--control-gap); justify-content: end; }.help { margin-bottom: 0; }
-@media(max-width: 600px) { .experiment-form-grid { grid-template-columns: 1fr; } }
+.experiment-dialog footer { flex-shrink: 0; padding: var(--space-4) var(--panel-padding); border-top: 1px solid var(--border); display: flex; gap: var(--control-gap); justify-content: end; }.help { margin-bottom: 0; }
+@media(max-width: 600px) { .experiment-form-grid { grid-template-columns: minmax(0, 1fr); } }
 </style>

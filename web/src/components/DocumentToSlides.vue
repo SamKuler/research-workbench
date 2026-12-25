@@ -78,7 +78,7 @@ onBeforeUnmount(() => generation++);
       <DialogContent :aria-describedby="undefined" class="conversion-dialog" @escape-key-down="creating && $event.preventDefault()" @interact-outside="creating && $event.preventDefault()">
         <header class="conversion-heading">
           <div>
-            <DialogTitle class="conversion-title">从文档生成演示稿</DialogTitle>
+            <DialogTitle class="dialog-title conversion-title">从文档生成演示稿</DialogTitle>
           </div>
           <DialogClose class="icon-button" :disabled="creating" aria-label="关闭演示稿生成窗口"><X :size="18" /></DialogClose>
         </header>
@@ -119,7 +119,7 @@ onBeforeUnmount(() => generation++);
 .conversion-overlay { position: fixed; inset: 0; z-index: 120; background: rgb(20 28 36 / 32%); }
 .conversion-dialog { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 121; width: min(620px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); display: flex; flex-direction: column; background: var(--surface); border-radius: 10px; box-shadow: 0 16px 48px rgb(0 0 0 / 16%); }
 .conversion-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-4); padding: var(--panel-padding); border-bottom: 1px solid var(--border); }
-.conversion-title { margin: 0; font-size: 19px; }
+.conversion-title { margin: 0; }
 .conversion-description { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
 .conversion-form { display: flex; flex-direction: column; min-height: 0; }
 .conversion-body { padding: var(--panel-padding); overflow-y: auto; }

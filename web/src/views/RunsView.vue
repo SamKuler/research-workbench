@@ -1,10 +1,14 @@
 <script setup lang="ts">
+import ListToolbar from '../components/ListToolbar.vue';
+import PageHeading from '../components/PageHeading.vue';
 import { ref, watch, onUnmounted, computed, inject } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
-import { Activity, Code, ArrowLeft, RotateCcw, Copy, RefreshCw, Search } from 'lucide-vue-next';
+import { Activity, Code, ArrowLeft, RotateCcw, RefreshCw, ChevronLeft, ChevronRight, ChartNoAxesCombined, FolderOpen, ListTodo, X } from 'lucide-vue-next';
 import { api, ApiError, patch, date, money, statusNames } from '../lib/api';
 import { projectRoleKey, canRun, canEditProject } from '../lib/access';
 import type { Run, Task } from '../lib/types';
+import CopyButton from '../components/ui/CopyButton.vue';
+import RunProgress from '../components/RunProgress.vue';
 import RunComparison from '../components/RunComparison.vue';
 import RunResults from '../components/RunResults.vue';
 import RunExperimentLink from '../components/RunExperimentLink.vue';
@@ -15,7 +19,10 @@ const props = defineProps<{ projectId: string; itemId?: string }>();
 const router = useRouter(), route = useRoute();
 const runs = ref<Run[]>([]), current = ref<Run>(), relatedRows = ref<Run[]>([]), parent = ref<Run>();
 const error = ref(''), loading = ref(true), refreshing = ref(false), loaded = ref(false), hasMore = ref(false);
-const showCode = ref(false), showRerun = ref(false), copyStatus = ref('');
+const panel = ref<'' | 'connect' | 'rerun'>('');
+function togglePanel(value: 'connect' | 'rerun') {
+  panel.value = panel.value === value ? '' : value;
+}
 const role = inject(projectRoleKey);
 const canRecordRate = computed(() => canRun(role?.value));
 const canEditPricing = computed(() => canEditProject(role?.value));
@@ -33,7 +40,15 @@ const taskOptions = computed(() => [
   ...tasks.value.map(task => ({ value: task.id, label: task.title })),
   ...(taskId.value && !tasks.value.some(task => task.id === taskId.value) ? [{ value: taskId.value, label: taskId.value }] : []),
 ]);
-const filtered = computed(() => Boolean(queryText('search') || status.value || taskId.value));
+const experimentId = computed(() => queryText('experiment_id'));
+const unassigned = computed(() => queryText('unassigned') === 'true');
+const filtered = computed(() => Boolean(queryText('search') || status.value || taskId.value || unassigned.value));
+function resultPath(run: Run, scope?: string) {
+  return {
+    path: `/projects/${props.projectId}/results`,
+    query: { run: run.id, experiment_id: scope || undefined },
+  };
+}
 const listQuery = computed(() => ({ ...route.query }));
 const listState = useListState('runs', () => props.projectId, () => loaded.value && !props.itemId);
 let request = 0, rateRequest = 0, relatedRequest = 0, tasksRequest = 0;
@@ -119,6 +134,7 @@ async function load() {
     if (seq === request) {
       error.value = reason instanceof Error ? reason.message : '运行读取失败';
       if (unavailable(reason)) {
+        if (panel.value === 'rerun') panel.value = '';
         runs.value = []; current.value = undefined; relatedRows.value = []; parent.value = undefined;
         loaded.value = false; hasMore.value = false; relatedRequest++; tasksRequest++; tasks.value = [];
       }
@@ -131,12 +147,21 @@ async function refresh() {
   if (projectId !== props.projectId || itemId !== props.itemId) return;
   if (current.value && !error.value) { comparisonRefresh.value++; void loadRelated(); }
 }
-function changeFilters(changes: Record<string, string | undefined>) {
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
+function changeFilters(changes: Record<string, string | undefined>, replace = false) {
+  clearTimeout(searchTimer);
   listState.resetScroll();
-  const query = { ...route.query, page: undefined, ...changes };
-  void router.push({ path: `/projects/${props.projectId}/runs`, query });
+  const query = { ...route.query, search: search.value.trim() || undefined, page: undefined, ...changes };
+  void router.push({ path: `/projects/${props.projectId}/runs`, query, replace });
 }
-function submitSearch() { changeFilters({ search: search.value.trim() || undefined }); }
+function clearFilters() {
+  search.value = '';
+  changeFilters({ status: undefined, task_id: undefined, unassigned: undefined });
+}
+watch(search, value => {
+  clearTimeout(searchTimer);
+  if (value !== queryText('search')) searchTimer = setTimeout(() => changeFilters({}, true), 300);
+});
 function changePage(value: number) { listState.resetScroll(); void router.push({ query: { ...route.query, page: value > 1 ? String(value) : undefined } }); }
 watch(() => props.projectId, () => { tasks.value = []; tasksError.value = ''; if (!props.itemId) void loadTasks(); }, { immediate: true });
 watch(() => [props.projectId, props.itemId, queryText('search'), status.value, taskId.value, page.value, queryText('experiment_id'), queryText('unassigned')], () => {
@@ -147,6 +172,7 @@ watch(() => [props.projectId, props.itemId, queryText('search'), status.value, t
       if (saved.search?.trim()) query.search = saved.search.trim();
       if (saved.status && statuses.includes(saved.status)) query.status = saved.status;
       if (saved.task_id) query.task_id = saved.task_id;
+      if (saved.unassigned === 'true') query.unassigned = 'true';
       const savedPage = Number(saved.page);
       if (Number.isSafeInteger(savedPage) && savedPage > 1) query.page = String(savedPage);
       if (Object.keys(query).length) {
@@ -159,13 +185,16 @@ watch(() => [props.projectId, props.itemId, queryText('search'), status.value, t
   runs.value = []; current.value = undefined; relatedRows.value = []; parent.value = undefined;
   loaded.value = false; loading.value = true; error.value = ''; hasMore.value = false;
   if (!props.itemId) {
-    const filters = { search: queryText('search'), status: status.value, task_id: taskId.value, page: String(page.value) };
+    const filters = { search: queryText('search'), status: status.value, task_id: taskId.value,
+      unassigned: unassigned.value && !experimentId.value ? 'true' : '', page: String(page.value) };
     if (Object.entries(filters).some(([key, value]) => listState.filters.value[key] !== value)) listState.resetScroll();
     listState.setFilters(filters);
   }
   relatedError.value = ''; relatedMore.value = false; relatedLoading.value = false;
   editingRate.value = false; rateBusy.value = false; rateError.value = '';
-  showRerun.value = false; copyStatus.value = ''; search.value = queryText('search');
+  clearTimeout(searchTimer);
+  if (props.itemId || panel.value === 'rerun') panel.value = '';
+  search.value = queryText('search');
   void load();
 }, { immediate: true });
 watch(() => props.itemId, (value, old) => { if (!value && old && !tasks.value.length && !tasksError.value) void loadTasks(); });
@@ -173,7 +202,7 @@ const timer = setInterval(() => {
   if (document.hidden || refreshing.value || error.value) return;
   if (props.itemId ? active(current.value) : (status.value === 'running' || runs.value.some(active))) void load();
 }, 4000);
-onUnmounted(() => { request++; rateRequest++; relatedRequest++; tasksRequest++; controller?.abort(); clearInterval(timer); });
+onUnmounted(() => { request++; rateRequest++; relatedRequest++; tasksRequest++; controller?.abort(); clearTimeout(searchTimer); clearInterval(timer); });
 function editRate() {
   rateValue.value = current.value?.cny_usd_rate ?? '';
   rateError.value = '';
@@ -213,10 +242,6 @@ ${run.task_id ? `        task_id=${JSON.stringify(run.task_id)},\n` : ''}       
     ) as run:
         execute_experiment(run=run, config=config)`;
 });
-async function copyRerun() {
-  try { await navigator.clipboard.writeText(rerunSnippet.value); copyStatus.value = '已复制'; }
-  catch { copyStatus.value = '复制失败，请选中下方代码手动复制。'; }
-}
 const cny = (value: number) => new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY', maximumFractionDigits: 4 }).format(value);
 const runCost = (run: Run) => {
   const reported = run.reported_cost_usd ?? run.cost_usd;
@@ -274,51 +299,52 @@ const snippet = computed(
 );
 </script>
 <template>
-  <section class="page">
-    <header class="page-heading">
-      <div>
-        <button
-          v-if="itemId"
-          class="text-button back"
-          @click="router.push({ path: `/projects/${projectId}/runs`, query: listQuery })"
-        >
-          <ArrowLeft :size="16" />全部运行
+  <main class="page lab-page">
+    <PageHeading :title="current?.name || '实验运行'" :class="{ 'run-detail-heading': itemId }">
+      <template v-if="itemId" #back>
+        <button class="icon-button" aria-label="全部运行" title="返回运行列表" @click="router.push({ path: `/projects/${projectId}/runs`, query: listQuery })">
+          <ArrowLeft :size="18" />
         </button>
-        <h1>{{ current?.name || '实验运行' }}</h1>
-      </div>
-      <div class="run-actions">
-        <button :disabled="refreshing" aria-label="刷新运行" @click="refresh"><RefreshCw :size="17" />{{ refreshing ? '读取中…' : '刷新' }}</button>
-        <button v-if="current" :aria-expanded="showRerun" @click="showRerun = !showRerun"><RotateCcw :size="17" />准备重跑</button>
-        <button @click="showCode = !showCode"><Code :size="17" />Python 接入</button>
-      </div>
-    </header>
+      </template>
+      <button class="icon-button" :disabled="refreshing" aria-label="刷新运行" title="刷新运行" @click="refresh"><RefreshCw :size="17" /></button>
+      <button v-if="current" aria-label="准备重跑" title="准备重跑" :aria-expanded="panel === 'rerun'" @click="togglePanel('rerun')"><RotateCcw :size="16" /><span>准备重跑</span></button>
+      <button :class="{ primary: !itemId }" aria-label="Python 接入" title="Python 接入" :aria-expanded="panel === 'connect'" @click="togglePanel('connect')"><Code :size="16" /><span>Python 接入</span></button>
+      <RouterLink v-if="current" class="button primary" :to="resultPath(current)"><ChartNoAxesCombined :size="16" />查看结果</RouterLink>
+    </PageHeading>
+    <nav v-if="!itemId && experimentId" class="lab-context" aria-label="运行导航">
+      <RouterLink :to="`/projects/${projectId}/experiments/${experimentId}`"><ArrowLeft :size="15" />返回所属实验</RouterLink>
+      <button class="text-button" @click="changeFilters({ experiment_id: undefined })">查看全部运行</button>
+    </nav>
     <p v-if="error" class="error" role="alert">
       {{ loaded ? '更新失败，当前显示上次读取的运行。' : '无法读取运行。' }}
       {{ error }} <button @click="refresh">重试</button>
     </p>
-    <section v-if="showCode" class="integration-panel">
-      <h2>连接实验脚本</h2>
-      <p>
-        安装项目中的 Python SDK，并设置 <code>WORKBENCH_URL</code> 和
-        <code>WORKBENCH_TOKEN</code>。
-      </p>
-      <pre><code>{{snippet}}</code></pre>
-      <p class="help">示例使用合成数据，请替换为实验产物。</p>
+    <section v-if="panel" class="integration-panel" :class="{ 'rerun-panel': panel === 'rerun' }">
+      <div class="section-heading">
+        <h2>{{ panel === 'rerun' ? '准备重跑' : '连接实验脚本' }}</h2>
+        <div class="lab-actions">
+          <CopyButton :text="panel === 'rerun' ? rerunSnippet : snippet" label="复制 SDK 片段" />
+          <button class="icon-button" aria-label="关闭代码示例" title="关闭" @click="panel = ''"><X :size="16" /></button>
+        </div>
+      </div>
+      <p v-if="panel === 'rerun'">沿用当前任务与配置。执行下方代码会新建运行，保留原有结果和引用。</p>
+      <p v-else>安装项目中的 Python SDK，并设置 <code>WORKBENCH_URL</code> 和 <code>WORKBENCH_TOKEN</code>。</p>
+      <pre><code>{{ panel === 'rerun' ? rerunSnippet : snippet }}</code></pre>
+      <p class="help">{{ panel === 'rerun' ? '在实验机器上执行，并设置超时、预算与上报逻辑。' : '示例使用合成数据，请替换为实验产物。' }}</p>
     </section>
-    <section v-if="showRerun && current" class="integration-panel rerun-panel">
-      <div class="section-heading"><h2>准备重跑</h2><button @click="copyRerun"><Copy :size="15" />复制 SDK 片段</button></div>
-      <p>沿用当前任务与配置。执行下方代码会新建运行，保留原有结果和引用。</p>
-      <pre><code>{{ rerunSnippet }}</code></pre>
-      <p class="help">在实验机器上执行，并设置超时、预算与上报逻辑。</p>
-      <p v-if="copyStatus" role="status">{{ copyStatus }}</p>
-    </section>
-    <p v-if="!itemId && (queryText('experiment_id') || queryText('unassigned') === 'true')" class="help">{{ queryText('experiment_id') ? '当前实验的运行' : '未归属运行' }} <button class="text-button" @click="changeFilters({experiment_id: undefined, unassigned: undefined})">查看全部运行</button></p>
-    <form v-if="!itemId" class="run-filters" role="search" @submit.prevent="submitSearch">
-      <label class="run-search">搜索运行<div><input v-model="search" type="search" aria-label="搜索运行" placeholder="按运行名称搜索" /><button type="submit" aria-label="应用运行搜索"><Search :size="16" /></button></div></label>
-      <label>运行状态<AppSelect :model-value="status" :options="statusOptions" aria-label="运行状态" @update:model-value="changeFilters({ status: $event || undefined })" /></label>
-      <label>关联任务<AppSelect :model-value="taskId" :options="taskOptions" aria-label="关联任务" @update:model-value="changeFilters({ task_id: $event || undefined })" /></label>
-      <button v-if="filtered" type="button" @click="changeFilters({ search: undefined, status: undefined, task_id: undefined })">清除筛选</button>
-    </form>
+    <ListToolbar v-if="!itemId" v-model="search" label="搜索运行" placeholder="搜索运行名称"
+      submit-label="应用运行搜索" :active="filtered" @submit="changeFilters({})" @clear="clearFilters">
+      <AppSelect :model-value="status" :options="statusOptions" aria-label="运行状态" :class="{ 'is-filtered': status }"
+        @update:model-value="changeFilters({ status: $event || undefined })" />
+      <AppSelect :model-value="taskId" :options="taskOptions" aria-label="关联任务" :class="{ 'is-filtered': taskId }"
+        @update:model-value="changeFilters({ task_id: $event || undefined })" />
+      <template v-if="!experimentId" #actions>
+        <button type="button" class="filter-toggle" aria-label="未归属运行" :aria-pressed="unassigned"
+          @click="changeFilters({ unassigned: unassigned ? undefined : 'true' })">
+          <FolderOpen :size="16" /><span>未归属<span class="compact-label">运行</span></span>
+        </button>
+      </template>
+    </ListToolbar>
     <p v-if="!itemId && tasksError" class="error" role="alert">任务选项读取失败：{{ tasksError }} <button @click="loadTasks">重试任务选项</button></p>
     <PageLoading v-if="loading" label="正在读取运行…" />
     <p v-else-if="loaded && itemId && !current" class="error" role="alert">
@@ -326,13 +352,17 @@ const snippet = computed(
     </p>
     <template v-else-if="current"
       ><div v-if="current.config.demo" class="notice">
-        合成样例运行，用于验证上报和结果引用流程。
+        合成演示数据
       </div>
       <RunExperimentLink :run="current" @changed="refresh" />
       <p v-if="current.parent_run_id" class="run-origin">基于运行
         <RouterLink :to="{ path: `/projects/${projectId}/runs/${current.parent_run_id}`, query: listQuery }">{{ parent?.name || current.parent_run_id }}</RouterLink>
       </p>
-      <p v-if="current.task_id" class="help">关联任务：<RouterLink :to="`/projects/${projectId}/tasks/${current.task_id}`">{{ current.task_id }}</RouterLink></p>
+      <div v-if="current.task_id" class="lab-context">
+        <RouterLink :to="`/projects/${projectId}/tasks/${current.task_id}`">
+          <ListTodo :size="15" />{{ tasks.find(task => task.id === current?.task_id)?.title || '查看关联任务' }}
+        </RouterLink>
+      </div>
       <div class="run-detail">
         <section class="run-state">
           <div class="section-heading">
@@ -345,13 +375,7 @@ const snippet = computed(
             >
           </div>
           <p>{{ current.stage || '阶段信息尚未上报' }}</p>
-          <progress
-            :value="current.completed"
-            :max="Math.max(current.total ?? 0, current.completed, 1)"
-          />
-          <div class="progress-caption">
-            {{ current.completed }} / {{ current.total || '—' }} 题
-          </div>
+          <RunProgress :run="current" />
           <dl class="detail-list">
             <div>
               <dt>实际费用</dt>
@@ -392,30 +416,32 @@ const snippet = computed(
           </dl>
           <form v-if="editingRate && canRecordRate" class="rate-form" @submit.prevent="saveRate">
             <label>汇率（1 CNY = USD）<input v-model="rateValue" type="number" min="0" step="any" inputmode="decimal" :disabled="rateBusy" placeholder="留空为待折算" /></label>
-            <p class="help">按结算记录填写；保存生成新的结果版本，固定的历史版本继续保留。</p>
+            <p class="help">保存汇率会生成新版本，已固定的版本保持原值。</p>
             <div class="run-actions"><button type="submit" :disabled="rateBusy">{{ rateBusy ? '保存中…' : '保存汇率' }}</button><button type="button" :disabled="rateBusy" @click="editingRate = false">取消</button></div>
             <p v-if="rateError" class="error" role="alert">{{ rateError }}</p>
           </form>
           <p v-if="current.is_stale" class="notice" role="status">
-            超过两分钟没有收到心跳，请检查执行端进程和网络。
+            心跳中断超过 2 分钟，请检查执行进程和网络。
           </p>
           <p v-if="current.error" class="error" role="alert">{{ current.error }}</p>
         </section>
         <section class="run-config">
-          <h2>运行配置</h2>
-          <pre><code>{{JSON.stringify(current.config,null,2)}}</code></pre>
-          <p class="help">运行 ID：{{ current.id }}</p>
+          <div class="section-heading">
+            <h2>运行配置</h2>
+            <CopyButton :text="JSON.stringify(current.config, null, 2)" label="复制配置" icon-only />
+          </div>
+          <pre><code>{{ JSON.stringify(current.config, null, 2) }}</code></pre>
+          <div class="run-id help">运行 ID <code>{{ current.id }}</code>
+            <CopyButton :text="current.id" label="复制运行 ID" icon-only />
+          </div>
         </section>
       </div>
       <section v-if="current.usage_breakdown?.length" class="usage-breakdown-section" aria-labelledby="usage-breakdown-heading">
         <div class="section-heading">
-          <div>
-            <h2 id="usage-breakdown-heading">分项用量明细</h2>
-            <p class="help">按 <code>component × resource</code> 与实际出现的自由计量指标动态展示累计用量及实报/估算费用。</p>
-          </div>
+          <h2 id="usage-breakdown-heading">分项用量明细</h2>
           <RouterLink v-if="canEditPricing" :to="`/projects/${projectId}/settings#pricing`" class="button">管理项目费率表</RouterLink>
         </div>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="分项用量明细表">
+        <div class="table-scroll list-table" tabindex="0" role="region" aria-label="分项用量明细表">
           <table class="usage-table">
             <thead>
               <tr>
@@ -474,10 +500,9 @@ const snippet = computed(
       ><div v-if="!runs.length" class="empty">
         <Activity :size="34" />
         <h2>{{ filtered ? '没有匹配的运行' : page > 1 ? '本页暂无运行' : '暂无实验运行' }}</h2>
-        <p>{{ filtered ? '调整搜索或筛选条件后重试。' : page > 1 ? '可以返回上一页查看。' : '通过 Python SDK 上报实验进度与结果。' }}</p>
-        <button v-if="!filtered && page === 1" class="primary" @click="showCode = true">查看接入示例</button>
+        <p v-if="!filtered && page === 1">通过 Python SDK 上报实验进度与结果。</p>
       </div>
-      <div v-else class="table-scroll run-table">
+      <div v-else class="table-scroll list-table run-table">
         <table>
           <thead>
             <tr>
@@ -486,21 +511,27 @@ const snippet = computed(
               <th class="run-progress-col">进度</th>
               <th class="run-cost-col">费用</th>
               <th class="run-updated-col">最近更新</th>
+              <th class="row-controls">操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="run in runs" :key="run.id">
               <td>
                 <RouterLink
-                  class="run-title"
+                  class="run-title list-title"
                   :title="run.name"
                   :to="{ path: `/projects/${projectId}/runs/${run.id}`, query: listQuery }"
                   @click="listState.captureScroll()"
                   >{{ run.name }}</RouterLink
-                ><small
+                ><small class="list-meta"
                   >{{ run.stage || '—'
                   }}<span v-if="run.config.demo"> / 合成样例</span></small
-                ><small class="run-mobile-meta">{{ run.completed }} / {{ run.total || '—' }} · {{ runCost(run) }} · {{ date(run.heartbeat_at) }}</small>
+                >
+                <small class="run-inline-time list-meta">{{ date(run.heartbeat_at) }}</small>
+                <div class="run-mobile-meta">
+                  <RunProgress :run="run" />
+                  <small>{{ runCost(run) }} · {{ date(run.heartbeat_at) }}</small>
+                </div>
               </td>
               <td class="run-status-col">
                 <span
@@ -510,53 +541,80 @@ const snippet = computed(
                   }}</span
                 >
               </td>
-              <td class="run-progress-col">
-                <progress
-                  :value="run.completed"
-                  :max="Math.max(run.total ?? 0, run.completed, 1)"
-                  :aria-label="`${run.name} 进度 ${run.completed} / ${run.total || '未知'}`"
-                /><small>{{ run.completed }} / {{ run.total || '—' }}</small>
-              </td>
+              <td class="run-progress-col"><RunProgress :run="run" /></td>
               <td class="run-cost-col">{{ runCost(run) }}</td>
-              <td class="run-updated-col">{{ date(run.heartbeat_at) }}</td>
+              <td class="run-updated-col list-meta">{{ date(run.heartbeat_at) }}</td>
+              <td class="row-controls">
+                <div class="lab-actions">
+                  <RouterLink class="button icon-button" :to="resultPath(run, experimentId)" title="查看运行结果"
+                    :aria-label="`查看${run.name}的结果`"><ChartNoAxesCombined :size="17" /></RouterLink>
+                  <CopyButton :text="run.id" :label="`复制运行 ID：${run.name}`" icon-only />
+                </div>
+              </td>
             </tr>
           </tbody>
         </table>
       </div>
-      <nav v-if="runs.length || page > 1" class="run-pages" aria-label="运行分页">
+      <nav v-if="hasMore || page > 1" class="lab-pages" aria-label="运行分页">
         <span>第 {{ page }} 页 · 本页 {{ runs.length }} 条</span>
-        <button :disabled="refreshing || page === 1" @click="changePage(page - 1)">上一页</button>
-        <button :disabled="refreshing || !hasMore" @click="changePage(page + 1)">下一页</button>
+        <button class="icon-button" aria-label="上一页" title="上一页" :disabled="refreshing || page === 1" @click="changePage(page - 1)"><ChevronLeft :size="16" /></button>
+        <button class="icon-button" aria-label="下一页" title="下一页" :disabled="refreshing || !hasMore" @click="changePage(page + 1)"><ChevronRight :size="16" /></button>
       </nav>
     </template>
-  </section>
+  </main>
 </template>
 
 <style scoped>
-.page-heading > div:first-child { min-width: 0; }
-h1, .run-origin, .run-config .help { overflow-wrap: anywhere; }
-.run-filters { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-end; margin-bottom: var(--space-5); }
-.run-filters > label { display: grid; gap: var(--space-2); flex: 1 1 160px; min-width: 0; font-size: 12px; color: var(--muted); }
-.run-filters > .run-search { flex: 2 1 240px; }
-.run-search > div { display: flex; gap: var(--space-2); }
-.run-search input { min-width: 0; width: 100%; }
-.run-pages { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-4); font-size: 12px; }
-.run-table table { table-layout: fixed; min-width: 680px; }
-.run-table th:first-child { width: 36%; }
-.run-table .run-title, .run-table td:first-child small { white-space: normal; overflow-wrap: anywhere; }
-.run-table .run-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.run-table progress { max-width: 100%; }
-.run-mobile-meta { display: none; }
-@media (max-width: 700px) {
-  .run-table table { min-width: 0; }
-  .run-table th:first-child { width: auto; }
-  .run-table th.run-status-col { width: 92px; }
-  .run-progress-col, .run-cost-col, .run-updated-col { display: none; }
-  .run-mobile-meta { display: block; margin-top: 4px; font-variant-numeric: tabular-nums; }
+@container lab (max-width: 410px) {
+  .run-detail-heading button { min-width: 44px; }
+  .run-detail-heading button span { display: none; }
 }
-@media (max-width: 640px) { .page-heading { align-items: flex-start; flex-wrap: wrap; } .run-actions { width: 100%; } .run-filters > label { flex-basis: 140px; } .run-filters > .run-search { flex-basis: 100%; } }
-
-.run-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.run-origin, .run-config .help { overflow-wrap: anywhere; }
+.integration-panel .section-heading { flex-wrap: wrap; }
+.integration-panel pre { padding: 14px; }
+.run-config pre { margin-top: 0; }
+.run-config .section-heading { margin-bottom: 6px; }
+.run-id { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.run-id code { font-size: 12px; }
+.run-table { container: runs / inline-size; }
+.run-table table { table-layout: fixed; }
+.run-table th:first-child { width: 30%; }
+.run-table th.run-cost-col { width: 21%; }
+.run-table th.run-status-col { width: 118px; }
+.run-table th.run-updated-col { width: 142px; }
+.run-table .row-controls { width: 104px; text-align: center; }
+.row-controls .lab-actions { flex-wrap: nowrap; justify-content: center; gap: 0; }
+.run-table td { overflow-wrap: anywhere; padding-block: 12px; }
+.run-table .run-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.run-table td:first-child small { margin-top: 4px; }
+.run-state .run-progress { text-align: right; margin-bottom: 22px; }
+.run-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.run-mobile-meta, .run-inline-time { display: none; }
+@container runs (700px < width <= 980px) {
+  .run-table th.run-status-col { width: 96px; }
+  .run-table th.run-cost-col { width: 28%; }
+  .run-inline-time { display: block; }
+  .run-updated-col { display: none; }
+  .run-table th:not(.row-controls), .run-table td:not(.row-controls) { padding-inline: 8px; }
+}
+@container runs (max-width: 700px) {
+  .run-table th:first-child { width: auto; }
+  .run-table th.run-status-col { width: 100px; }
+  .run-progress-col, .run-cost-col, .run-updated-col { display: none; }
+  .run-mobile-meta { display: block; margin-top: 8px; }
+  .run-mobile-meta .run-progress { flex-direction: row; align-items: center; gap: 10px; }
+  .run-mobile-meta :deep(progress) { flex: 1; }
+  .run-table td.run-status-col { vertical-align: top; }
+}
+@container runs (max-width: 520px) {
+  .run-table :is(th, td) { padding-inline: 8px; }
+  .run-table th.run-status-col { width: 80px; }
+  .run-table .row-controls { width: 48px; text-align: center; padding-inline: 0; }
+  .row-controls .lab-actions { flex-direction: column; }
+}
+@media (max-width: 850px) {
+  .run-table .row-controls { padding-inline: 0; }
+}
 .rate-form { margin: 16px 0; }
 .rate-form input { max-width: 180px; }
 .run-origin { margin: 18px 0; }

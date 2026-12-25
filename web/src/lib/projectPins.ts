@@ -10,7 +10,7 @@ export interface ProjectPin {
 }
 export const projectPinsKey: InjectionKey<ReturnType<typeof useProjectPins>> = Symbol('projectPins');
 
-export function useProjectPins(projectId: () => string, options: { onChange?: () => void; includeDetails?: boolean } = {}) {
+export function useProjectPins(projectId: () => string, options: { onChange?: (pin: ProjectPin) => void; includeDetails?: boolean } = {}) {
   const role = inject(projectRoleKey);
   const canEdit = computed(() => canEditProject(role?.value));
   const items = ref<ProjectPin[]>([]), pending = ref(new Set<string>());
@@ -48,7 +48,7 @@ export function useProjectPins(projectId: () => string, options: { onChange?: ()
       items.value = items.value.filter(row => key(row.kind, row.resource_id) !== itemKey);
       if (saved.pinned_at) items.value.push({ ...previous, ...saved });
       announcement.value = `${title}${saved.pinned_at ? '已置顶' : '已取消置顶'}`;
-      options.onChange?.();
+      options.onChange?.(saved);
     } catch (cause) {
       if (session !== generation) return;
       error.value = cause instanceof ApiError && cause.status === 403 ? '当前账号无权调整项目置顶。'

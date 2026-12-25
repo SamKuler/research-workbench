@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import SearchField from './ui/SearchField.vue';
 import { computed, ref, watch } from 'vue';
 import MarkdownIt from 'markdown-it';
-import { ArrowDown, ArrowUp, Download, Search } from 'lucide-vue-next';
+import { ArrowDown, ArrowUp, ArrowUpDown, Download, Search } from 'lucide-vue-next';
 import type { Result } from '../lib/types';
 import { metricNames } from '../lib/api';
 import { directionLabels, formatValue, resultMetrics, type TablePayload, type ChartPayload, type TextPayload, type AttachmentPayload, type ResultMetric } from '../lib/resultTypes';
@@ -26,6 +27,8 @@ const hasClassificationChart = computed(() => (props.result.counts.labeled ?? 0)
 const showClassificationChart = ref(false);
 const sampleTotal = computed(() => props.result.counts.total ?? props.result.counts.records ?? 0);
 const expanded = ref(false), searchOpen = ref(false), rawJson = ref(false);
+const searchInput = ref<InstanceType<typeof SearchField>>();
+watch(searchOpen, open => { if (open) searchInput.value?.focus(); }, { flush: 'post' });
 const query = ref(''), sortKey = ref(''), descending = ref(false), page = ref(0);
 const pageSize = computed(() => props.embedded && !expanded.value ? 8 : 50);
 const filtered = computed(() => {
@@ -81,9 +84,13 @@ const imageAllowed = computed(() => ['image/png', 'image/jpeg'].includes(attachm
       </template>
     </template>
     <template v-else-if="kind === 'table'">
-      <div class="table-tools"><span>{{ query ? `${filtered.length} / ` : '' }}{{ table.rows.length }} 行 · {{ table.columns.length }} 列</span><button v-if="!searchOpen && table.rows.length <= 50" type="button" class="quiet-button" @click="searchOpen = true"><Search :size="14" />搜索</button><input v-if="searchOpen || table.rows.length > 50" v-model="query" type="search" aria-label="搜索表格内容" placeholder="搜索表格内容" /></div>
+      <div class="table-tools">
+        <SearchField v-if="searchOpen || table.rows.length > 50" ref="searchInput" v-model="query" label="搜索表格内容" />
+        <button v-else type="button" class="quiet-button" @click="searchOpen = true"><Search :size="16" />搜索</button>
+        <span>{{ query ? `${filtered.length} / ` : '' }}{{ table.rows.length }} 行 · {{ table.columns.length }} 列</span>
+      </div>
       <div class="table-scroll" tabindex="0" aria-label="结果数据表，可横向滚动">
-        <table class="data-table"><thead><tr><th v-for="column in table.columns" :key="column.key" scope="col" :class="{ numeric: column.type === 'number' }" :aria-sort="sortKey === column.key ? descending ? 'descending' : 'ascending' : 'none'"><button type="button" :aria-label="`${column.label || column.key}，点击${sortKey === column.key && !descending ? '降序' : '升序'}排列`" @click="sort(column.key)"><span>{{ column.label || column.key }}</span><ArrowDown v-if="sortKey === column.key && descending" :size="13" /><ArrowUp v-else-if="sortKey === column.key" :size="13" /></button></th></tr></thead>
+        <table class="data-table"><thead><tr><th v-for="column in table.columns" :key="column.key" scope="col" :class="{ numeric: column.type === 'number' }" :aria-sort="sortKey === column.key ? descending ? 'descending' : 'ascending' : 'none'"><button type="button" :aria-label="`${column.label || column.key}，点击${sortKey === column.key && !descending ? '降序' : '升序'}排列`" @click="sort(column.key)"><span>{{ column.label || column.key }}</span><ArrowDown v-if="sortKey === column.key && descending" :size="13" /><ArrowUp v-else-if="sortKey === column.key" :size="13" /><ArrowUpDown v-else class="sort-hint" :size="13" /></button></th></tr></thead>
           <tbody><tr v-for="(row, index) in visibleRows" :key="index"><td v-for="column in table.columns" :key="column.key" :class="{ numeric: column.type === 'number' }" :aria-label="row[column.key] === null ? '空值' : undefined">{{ displayResultValue(row[column.key]) }}</td></tr></tbody>
         </table>
       </div>
@@ -135,7 +142,8 @@ thead th { color: var(--muted); font-size: 12px; }
 .result-costs { border-top: 1px solid var(--border); }
 .result-chart { display: block; max-width: 100%; height: auto; }
 .table-tools, .text-tools { display: flex; align-items: center; flex-wrap: wrap; gap: var(--control-gap); margin-bottom: var(--space-3); }
-.table-tools input { min-width: 0; width: min(100%, 260px); }
+.table-tools > .search-field { flex: 1 1 160px; max-width: 400px; }
+.table-tools > span { margin-left: auto; }
 .quiet-button { display: inline-flex; align-items: center; gap: var(--space-1); padding: var(--space-1) var(--space-2); min-height: 32px; border: 0; background: transparent; color: var(--accent); font-size: 12px; }
 .quiet-button:hover { background: var(--canvas); }
 .table-scroll { max-width: 100%; overflow: auto; overscroll-behavior: contain; max-height: 640px; border-block: 1px solid var(--border); }
@@ -148,6 +156,13 @@ th button { display: flex; width: 100%; gap: var(--space-1); align-items: center
 th.numeric button { justify-content: flex-end; }
 th button span { white-space: normal; overflow-wrap: anywhere; }
 th button svg { flex-shrink: 0; }
+.sort-hint { color: #7a8794; }
+th button:hover, th button:hover .sort-hint, th[aria-sort]:not([aria-sort="none"]) button { color: var(--accent); }
+.data-table tbody tr:hover { background: var(--canvas); }
+@media (max-width: 580px) {
+  .data-table th, .data-table td { min-width: 85px; padding-inline: 6px; }
+  .data-table th button { min-height: 40px; }
+}
 .table-pagination { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: var(--control-gap); margin-top: var(--space-3); font-size: 12px; }
 .expand-table { margin-right: auto; }
 .text-body { min-width: 0; }

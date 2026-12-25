@@ -33,6 +33,7 @@ beforeEach(async () => {
       if (u.searchParams.get('search') === '迟到') { held = () => route.fulfill({ json: [makeRun(999)] }).catch(() => {}); return; }
       if (listFailure) return route.fulfill({ status: listFailure, json: { detail: '列表暂时不可用' } });
       let data = rows.filter(run => run.project_id === u.searchParams.get('project_id'));
+      if (u.searchParams.get('unassigned') === 'true') data = data.filter(run => !run.experiment_id);
       for (const key of ['status', 'task_id']) if (u.searchParams.get(key)) data = data.filter(run => run[key] === u.searchParams.get(key));
       if (u.searchParams.get('search')) data = data.filter(run => run.name.includes(u.searchParams.get('search')));
       const offset = Number(u.searchParams.get('offset') || 0), limit = Number(u.searchParams.get('limit') || data.length);
@@ -113,31 +114,75 @@ test('access loss clears detail and comparison data, viewer actions and mobile l
   await page.setViewportSize({ width: 390, height: 844 }); assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.waitForFunction(() => document.querySelectorAll('.workspace-header').length === 1);
   await page.screenshot({ path: new URL('../../.local/runs-mobile.png', import.meta.url).pathname });
+  await page.getByRole('button', { name: '准备重跑' }).click();
+  await page.locator('.rerun-panel code').waitFor();
   detailFailure = 403; await page.getByRole('button', { name: '刷新运行' }).click(); await page.getByRole('alert').filter({ hasText: '运行权限已变更' }).waitFor(); assert.equal(await page.locator('.run-detail,.run-comparison,.run-results').count(), 0);
+  assert.equal(await page.getByRole('button', { name: '复制 SDK 片段' }).count(), 0);
   detailFailure = 0; await open(); await page.locator('.run-table tbody tr').nth(49).waitFor(); assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.screenshot({ path: new URL('../../.local/runs-list-mobile.png', import.meta.url).pathname });
   await page.setViewportSize({ width: 1440, height: 950 }); await page.screenshot({ path: new URL('../../.local/runs-desktop.png', import.meta.url).pathname });
 });
 
+test('long costs fit the medium run table and copying the last ID gives visible feedback', async () => {
+  rows = [makeRun(1), { ...makeRun(0), cost_usd: 1234.56, cost_cny: 8912.34, estimated_cost_usd: 456.78, unpriced_usage_items: 3 }];
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => {
+      if (text === 'run-1') throw new Error('Clipboard access denied');
+      window.copied = text;
+    } } });
+  });
+  await open();
+  const cell = page.locator('.run-table td.run-cost-col').last();
+  await cell.waitFor();
+  for (const width of [1440, 960]) {
+    await page.setViewportSize({width, height:800});
+    const box = await cell.boundingBox();
+    assert(box.width > 150 && box.height < 120, JSON.stringify(box));
+    assert(await page.locator('.run-table').evaluate(el => el.scrollWidth <= el.clientWidth));
+  }
+  await page.getByRole('button', { name:'复制运行 ID：实验 001' }).click();
+  await page.getByRole('status').filter({hasText:'复制失败'}).waitFor();
+  await page.getByRole('button', { name:'复制运行 ID：实验 000' }).click();
+  const notice = page.getByRole('status').filter({hasText:'已复制'});
+  await notice.waitFor();
+  assert.equal(await page.evaluate(() => window.copied), rows.at(-1).id);
+  assert.equal(await page.getByRole('status').filter({hasText:'复制失败'}).count(), 0);
+  assert(await notice.evaluate(el => new Promise(resolve => {
+    const observer = new IntersectionObserver(([entry]) => {
+      observer.disconnect();
+      resolve(entry.intersectionRatio > 0.99);
+    });
+    observer.observe(el);
+  })));
+});
+
 test('sidebar reentry restores the saved query and scroll; explicit URLs and clearing filters take precedence', async () => {
   rows[5].status = 'failed';
-  const query = { search: '实验', status: 'completed', task_id: 'task-a', page: '2' };
+  rows[102].experiment_id = 'child';
+  const query = { search: '实验', status: 'completed', task_id: 'task-a', page: '2', unassigned: 'true' };
   await open(`?${new URLSearchParams(query)}`);
   await page.getByRole('link', { name: '实验 100', exact: true }).waitFor();
   // Initial list restoration completes on the next animation frame.
   await page.evaluate(() => new Promise(requestAnimationFrame));
-  await page.evaluate(() => window.scrollTo(0, 300));
-  assert.equal(await page.evaluate(() => window.scrollY), 300);
+  const savedTop = await page.evaluate(() => Math.floor((document.documentElement.scrollHeight - innerHeight) / 2));
+  assert.ok(savedTop > 0);
+  await page.evaluate(top => window.scrollTo(0, top), savedTop);
+  assert.equal(await page.evaluate(() => window.scrollY), savedTop);
   await page.getByRole('link', { name: '研究材料', exact: true }).click();
   await page.getByRole('heading', { name: '研究材料', exact: true }).waitFor();
-  assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.getItem('workbench:list:alpha:runs')).scrollTop), 300);
+  assert.equal(await page.evaluate(() => JSON.parse(sessionStorage.getItem('workbench:list:alpha:runs')).scrollTop), savedTop);
   const beforeReturn = listRequests().length;
   await page.getByRole('link', { name: '实验运行', exact: true }).click();
   await page.getByRole('link', { name: '实验 100', exact: true }).waitFor();
-  await page.waitForFunction(() => window.scrollY === 300);
+  await page.waitForFunction(top => window.scrollY === top, savedTop);
   assert.deepEqual(Object.fromEntries(new URL(page.url()).searchParams), query);
   assert.equal(listRequests().length, beforeReturn + 1);
+  assert.equal(await page.getByRole('link', { name:'实验 102', exact:true }).count(), 0);
   assert.equal(new URLSearchParams(listRequests().at(-1).search).get('offset'), '50');
+  await open('?unassigned=true');
+  await page.getByRole('link', { name:'实验 005', exact:true }).waitFor();
+  assert.equal(new URL(page.url()).search, '?unassigned=true');
+  assert.equal(new URLSearchParams(listRequests().at(-1).search).get('unassigned'), 'true');
   await open('?status=failed');
   await page.getByRole('link', { name: '实验 005', exact: true }).waitFor();
   assert.equal(await page.locator('.run-table tbody tr').count(), 1);

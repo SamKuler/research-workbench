@@ -1,11 +1,18 @@
 <script setup lang="ts">
+import ListToolbar from '../components/ListToolbar.vue';
+import PageHeading from '../components/PageHeading.vue';
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { onBeforeRouteUpdate, useRouter } from 'vue-router';
+import { useListState } from '../lib/useListState';
 import MarkdownIt from 'markdown-it';
-import { ArrowLeft, ChevronRight, Code, Copy, Link, Pencil, Plus, RefreshCw, Search, Trash2 } from 'lucide-vue-next';
-import { api, ApiError, date, money, statusNames } from '../lib/api';
+import { ArrowLeft, ArrowUpRight, ChartNoAxesCombined, ChevronLeft, ChevronRight, Code, Flag, FlaskConical, FolderOpen, Link, ListTodo, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-vue-next';
+import { api, ApiError, date, statusNames } from '../lib/api';
 import { projectRoleKey, canEditProject, canRun } from '../lib/access';
 import type { Experiment, ExperimentDetail, Run } from '../lib/types';
+import AppSelect from '../components/ui/AppSelect.vue';
+import CopyButton from '../components/ui/CopyButton.vue';
+import ExperimentList from '../components/ExperimentList.vue';
+import RunProgress from '../components/RunProgress.vue';
 import PageLoading from '../components/PageLoading.vue';
 import ExperimentForm from '../components/ExperimentForm.vue';
 import ExperimentSummary from '../components/ExperimentSummary.vue';
@@ -15,26 +22,58 @@ const router = useRouter(), role = inject(projectRoleKey);
 const canEdit = computed(() => canEditProject(role?.value)), canAssign = computed(() => canRun(role?.value));
 const rows = ref<Experiment[]>([]), detail = ref<ExperimentDetail>(), runs = ref<Run[]>([]);
 const loading = ref(true), refreshing = ref(false), loaded = ref(false), error = ref(''), runError = ref(''), runsLoading = ref(false), busy = ref(false), notice = ref('');
-const search = ref(''), page = ref(0), more = ref(false), formOpen = ref(false), editing = ref<Experiment>(), newParent = ref<Experiment>(), assignOpen = ref(false), showCode = ref(false);
+const page = ref(0), more = ref(false), formOpen = ref(false), editing = ref<Experiment>(), newParent = ref<Experiment>(), assignOpen = ref(false), showCode = ref(false);
 let generation = 0, runGeneration = 0, controller: AbortController | undefined;
-const roots = computed(() => rows.value.filter(row => !row.parent_id && (!search.value.trim() || row.title.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase()) || rows.value.some(child => child.parent_id === row.id && child.title.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())))));
+const listState = useListState('experiments', () => props.projectId, () => loaded.value && !props.itemId);
+const search = ref(listState.filters.value.search ?? '');
+const expanded = ref(listState.filters.value.expanded?.split(',').filter(Boolean) ?? []);
+const filter = ref(listState.filters.value.filter ?? '');
+const filterOptions = [
+  { value: '', label: '全部实验' }, { value: 'running', label: '运行中' },
+  { value: 'stale', label: '等待心跳' },
+  { value: 'failed', label: '有失败记录' }, { value: 'complete', label: '已达目标' },
+  { value: 'pending', label: '尚未运行' },
+];
+const query = computed(() => search.value.trim().toLocaleLowerCase());
+const matches = (row: Experiment) => row.title.toLocaleLowerCase().includes(query.value);
+const children = computed(() => {
+  const matchingParents = new Set(rows.value.filter(row => !row.parent_id && matches(row)).map(row => row.id));
+  const grouped = new Map<string, Experiment[]>();
+  for (const row of rows.value) {
+    if (!row.parent_id || (!matchingParents.has(row.parent_id) && !matches(row))) continue;
+    if (!grouped.has(row.parent_id)) grouped.set(row.parent_id, []);
+    grouped.get(row.parent_id)!.push(row);
+  }
+  return grouped;
+});
+const roots = computed(() => rows.value.filter(row => {
+  if (row.parent_id) return false;
+  if (!matches(row) && !children.value.has(row.id)) return false;
+  const summary = row.summary;
+  switch (filter.value) {
+    case 'running': return summary.running > summary.stale;
+    case 'stale': return summary.stale > 0;
+    case 'failed': return summary.failed > 0;
+    case 'complete': return summary.target_runs > 0 && summary.achieved_runs === summary.target_runs;
+    case 'pending': return summary.runs_total === 0;
+    default: return true;
+  }
+}));
+watch(query, value => {
+  expanded.value = value ? [...children.value].filter(([, items]) => items.some(matches)).map(([id]) => id) : [];
+});
+watch([search, filter, expanded], () => {
+  listState.setFilters({ search: search.value, filter: filter.value, expanded: expanded.value.join(',') });
+});
+onBeforeRouteUpdate((to, from) => {
+  if (!from.params.itemId && to.params.itemId) listState.captureScroll();
+});
 const parent = computed(() => rows.value.find(row => row.id === detail.value?.parent_id));
 const base = computed(() => `/projects/${props.projectId}`);
 const path = (id?: string) => `${base.value}/experiments${id ? '/' + id : ''}`;
 const instructions = computed(() => detail.value?.task?.agent_instructions ?? '');
 const markdown = new MarkdownIt({ html: false, linkify: false, breaks: true }).disable('image');
 const formattedInstructions = computed(() => markdown.render(instructions.value));
-const copyStatus = ref('');
-watch([() => detail.value?.task?.id, instructions], () => { copyStatus.value = ''; });
-async function copyInstructions() {
-  const text = instructions.value;
-  try {
-    await navigator.clipboard.writeText(text);
-    copyStatus.value = '已复制到剪贴板';
-  } catch {
-    copyStatus.value = '复制失败，请手动选中指令复制。';
-  }
-}
 const snippet = computed(() => detail.value?.parent_id ? `from research_workbench import Client
 
 with Client.from_env() as client:
@@ -84,56 +123,156 @@ const timer = setInterval(() => { if (!document.hidden && loaded.value && !refre
 onBeforeUnmount(() => { generation++; runGeneration++; controller?.abort(); clearInterval(timer); });
 </script>
 <template>
-  <section class="page experiments-page">
-    <header class="page-heading"><div class="experiment-title"><nav v-if="itemId" aria-label="实验导航"><RouterLink :to="path()"><ArrowLeft :size="15" />全部实验</RouterLink><template v-if="parent"><ChevronRight :size="14" /><RouterLink :to="path(parent.id)">{{ parent.title }}</RouterLink></template></nav><h1>{{ itemId ? detail?.title || '实验' : '实验' }}</h1></div><div class="heading-actions"><button class="icon-button" :disabled="refreshing" aria-label="刷新实验" @click="load"><RefreshCw :size="17" /></button><template v-if="canEdit"><button v-if="detail" @click="openForm(detail)"><Pencil :size="16" />编辑</button><button v-if="!itemId || (detail && !detail.parent_id)" class="primary" @click="openForm(undefined, detail)"><Plus :size="17" />{{ detail ? '新建子实验' : '新建实验' }}</button></template></div></header>
-    <p v-if="notice" role="status" class="notice-text">{{ notice }}</p><p v-if="error" class="error" role="alert">{{ error }} <button :disabled="refreshing" @click="load">重试</button></p>
+  <main class="page lab-page experiments-page">
+    <PageHeading :title="detail?.title || '实验'">
+      <template v-if="itemId" #back>
+        <RouterLink :to="path()" class="button icon-button" aria-label="全部实验" title="返回全部实验"><ArrowLeft :size="18" /></RouterLink>
+      </template>
+      <button class="icon-button" :disabled="refreshing" title="刷新实验" aria-label="刷新实验" @click="load">
+        <RefreshCw :size="17" />
+      </button>
+      <button v-if="canEdit && detail" class="icon-button" aria-label="编辑" title="编辑实验" @click="openForm(detail)">
+        <Pencil :size="17" />
+      </button>
+      <RouterLink v-if="detail" class="button" :class="{ primary: detail.parent_id || !canEdit, 'compact-action': !detail.parent_id && canEdit }"
+        title="结果与对比" aria-label="结果与对比"
+        :to="{ path: `${base}/results`, query: { experiment_id: detail.id } }">
+        <ChartNoAxesCombined :size="16" /><span>结果与对比</span>
+      </RouterLink>
+      <button v-if="canEdit && (!itemId || (detail && !detail.parent_id))"
+        class="primary" @click="openForm(undefined, detail)">
+        <Plus :size="17" />{{ detail ? '新建子实验' : '新建实验' }}
+      </button>
+    </PageHeading>
+    <nav v-if="parent" class="lab-context" aria-label="实验导航">
+      所属实验 <RouterLink :to="path(parent.id)">{{ parent.title }}</RouterLink>
+    </nav>
+    <p v-if="notice" role="status" class="notice">{{ notice }}</p>
+    <p v-if="error" class="error" role="alert">{{ error }} <button :disabled="refreshing" @click="load">重试</button></p>
     <PageLoading v-if="loading" label="读取实验…" />
-    <template v-else-if="!itemId && loaded"><label class="experiment-search"><Search :size="16" aria-hidden="true" /><input v-model="search" type="search" aria-label="搜索实验" placeholder="搜索实验或子实验" /></label>
-      <div v-if="!roots.length" class="experiment-empty"><h2>{{ rows.length ? '没有匹配的实验' : '规划第一个实验' }}</h2><p>{{ rows.length ? '试试其他名称。' : '按数据集、基线或消融条件建立子实验，再关联每次运行。' }}</p><button v-if="canEdit && !rows.length" @click="openForm()"><Plus :size="16" />新建实验</button></div>
-      <ul v-else class="experiment-list"><li v-for="row in roots" :key="row.id"><div class="experiment-row-main"><RouterLink class="experiment-name" :to="path(row.id)">{{ row.title }}</RouterLink><p v-if="row.description">{{ row.description }}</p><div class="experiment-row-meta"><span>{{ rows.filter(child => child.parent_id === row.id).length }} 个子实验</span><span>{{ row.summary.runs_total }} 次运行</span><span v-if="row.due_at">截止 {{ date(row.due_at) }}</span></div></div><div class="experiment-row-progress"><span>{{ row.summary.achieved_runs }} / {{ row.summary.target_runs || '—' }} 目标达成</span><progress v-if="row.summary.target_runs" :value="row.summary.achieved_runs" :max="row.summary.target_runs" :aria-label="`${row.title} 完成进度`" /><span>{{ money(row.summary.cost_usd) }}<template v-if="row.summary.cost_cny"> · CN¥{{ row.summary.cost_cny.toFixed(2) }}</template></span><span v-if="row.summary.estimated_cost_usd">另有估算 {{ money(row.summary.estimated_cost_usd) }}</span><span v-if="row.summary.unreported_runs">{{ row.summary.unreported_runs }} 次费用待上报</span></div><RouterLink class="icon-button" :to="path(row.id)" :aria-label="`查看 ${row.title}`"><ChevronRight :size="18" /></RouterLink></li></ul>
-      <RouterLink class="unassigned-link" :to="{path: `${base}/runs`, query: {unassigned: 'true'}}">查看未归属运行</RouterLink>
+    <template v-else-if="!itemId && loaded">
+      <ListToolbar v-model="search" label="搜索实验" placeholder="搜索实验或子实验"
+        :active="!!filter" @clear="search = ''; filter = ''">
+        <AppSelect v-model="filter" aria-label="实验筛选" :options="filterOptions" :class="{ 'is-filtered': filter }" />
+        <template #actions>
+          <RouterLink class="button" aria-label="未归属运行" title="查看未归属运行"
+            :to="{ path: `${base}/runs`, query: { unassigned: 'true' } }">
+            <FolderOpen :size="16" /><span>未归属<span class="compact-label">运行</span></span>
+          </RouterLink>
+        </template>
+      </ListToolbar>
+      <div v-if="!roots.length" class="empty">
+        <FlaskConical :size="32" />
+        <h2>{{ rows.length ? '没有匹配的实验' : canEdit ? '规划第一个实验' : '暂无实验' }}</h2>
+        <p v-if="!rows.length && canEdit">用子实验区分数据集、基线或消融条件。</p>
+      </div>
+      <ExperimentList v-else v-model:expanded="expanded" :rows="roots" :children="children" :searching="!!query"
+        :can-create="canEdit" @create="openForm(undefined, $event)" />
     </template>
     <template v-else-if="detail">
       <p v-if="detail.description" class="experiment-description">{{ detail.description }}</p>
-      <div v-if="detail.task_id || detail.milestone_id" class="experiment-links">
-        <RouterLink v-if="detail.task" :to="`${base}/tasks/${detail.task.id}`">关联任务 · {{ detail.task.title }}</RouterLink>
-        <span v-else-if="detail.task_id" class="help">关联任务已不可用</span>
-        <RouterLink v-if="detail.milestone_id" :to="`${base}/roadmap/${detail.milestone_id}`">关联里程碑</RouterLink>
+      <div v-if="detail.task_id || detail.milestone_id" class="lab-context">
+        <RouterLink v-if="detail.task" :to="`${base}/tasks/${detail.task.id}`"><ListTodo :size="15" />{{ detail.task.title }}</RouterLink>
+        <span v-else-if="detail.task_id">关联任务已不可用</span>
+        <RouterLink v-if="detail.milestone_id" :to="`${base}/roadmap/${detail.milestone_id}`"><Flag :size="15" />关联里程碑</RouterLink>
       </div>
       <ExperimentSummary :experiment="detail" />
+      <section v-if="!detail.parent_id" class="experiment-section">
+        <header class="section-heading"><h2>子实验 <span>{{ detail.children.length }}</span></h2></header>
+        <ExperimentList v-if="detail.children.length" :rows="detail.children" />
+        <p v-else class="help">暂无子实验。</p>
+      </section>
+      <section class="experiment-section">
+        <header class="section-heading">
+          <h2>运行记录 <span>{{ detail.summary.runs_total }}</span></h2>
+          <div class="lab-actions">
+            <button v-if="detail.parent_id && canAssign" @click="assignOpen = true"><Link :size="15" />关联已有运行</button>
+            <button v-if="detail.parent_id" :aria-expanded="showCode" @click="showCode = !showCode"><Code :size="15" />Python 接入</button>
+            <RouterLink class="button icon-button" title="查看全部运行" aria-label="查看全部运行"
+              :to="{ path: `${base}/runs`, query: { experiment_id: detail.id } }">
+              <ArrowUpRight :size="17" />
+            </RouterLink>
+          </div>
+        </header>
+        <div v-if="showCode" class="experiment-code integration-panel">
+          <div class="section-heading"><h3>上报到当前子实验</h3><CopyButton :text="snippet" label="复制 SDK 片段" /></div>
+          <pre><code>{{ snippet }}</code></pre>
+        </div>
+        <p v-if="runError" class="error" role="alert">{{ runError }} <button @click="loadRuns">重试运行</button></p>
+        <PageLoading v-if="runsLoading && !runs.length" compact label="读取运行…" />
+        <p v-else-if="!runs.length && !runError" class="help">{{ detail.parent_id ? '暂无运行。通过 Python SDK 上报，或关联已有运行。' : '子实验的运行记录会汇总到这里。' }}</p>
+        <ul v-if="runs.length" class="experiment-run-list">
+          <li v-for="run in runs" :key="run.id">
+            <div>
+              <RouterLink class="list-title" :to="`${base}/runs/${run.id}`">{{ run.name }}</RouterLink>
+              <small>{{ date(run.created_at) }}<template v-if="!detail.parent_id"> · {{ rows.find(row => row.id === run.experiment_id)?.title || '已移至回收站的子实验' }}</template></small>
+            </div>
+            <span :class="['status',run.is_stale ? 'failed' : run.status]">{{ run.is_stale ? '等待心跳' : statusNames[run.status] }}</span>
+            <RunProgress :run="run" />
+            <RouterLink class="button icon-button" title="查看运行结果" :aria-label="`查看${run.name}的结果`"
+              :to="{ path: `${base}/results`, query: { run: run.id } }"><ChartNoAxesCombined :size="17" /></RouterLink>
+          </li>
+        </ul>
+        <nav v-if="page || more" class="lab-pages" aria-label="运行记录分页">
+          <span>第 {{ page + 1 }} 页</span>
+          <button class="icon-button" aria-label="上一页" title="上一页" :disabled="!page || runsLoading" @click="page--; loadRuns()"><ChevronLeft :size="16" /></button>
+          <button class="icon-button" aria-label="下一页" title="下一页" :disabled="!more || runsLoading" @click="page++; loadRuns()"><ChevronRight :size="16" /></button>
+        </nav>
+      </section>
       <section v-if="detail.task" class="experiment-section" aria-labelledby="agent-instructions">
         <div class="section-heading">
           <h2 id="agent-instructions">Agent 执行指令</h2>
-          <div v-if="instructions.trim()" class="section-actions">
-            <span v-if="copyStatus" class="help" role="status">{{ copyStatus }}</span>
-            <button @click="copyInstructions"><Copy :size="15" />复制指令</button>
-          </div>
+          <CopyButton v-if="instructions.trim()" :text="instructions" label="复制指令" />
         </div>
         <div v-if="instructions.trim()" class="agent-instructions" v-html="formattedInstructions"></div>
         <p v-else class="help">关联任务尚未填写执行指令。<RouterLink :to="`${base}/tasks/${detail.task.id}`">查看任务</RouterLink></p>
       </section>
-      <section v-if="!detail.parent_id" class="experiment-section"><div class="section-heading"><h2>子实验 <span>{{ detail.children.length }}</span></h2></div><p v-if="!detail.children.length" class="help">添加子实验，分别记录实验条件与运行目标。</p><ul v-else class="experiment-list child-list"><li v-for="child in detail.children" :key="child.id"><div class="experiment-row-main"><RouterLink class="experiment-name" :to="path(child.id)">{{ child.title }}</RouterLink><p v-if="child.description">{{ child.description }}</p><div class="experiment-row-meta"><span>{{ child.summary.running }} 运行中</span><span v-if="child.summary.failed">{{ child.summary.failed }} 失败</span><span v-if="child.due_at">截止 {{ date(child.due_at) }}</span></div></div><div class="experiment-row-progress"><span>{{ child.summary.achieved_runs }} / {{ child.summary.target_runs }} 目标达成</span><progress :value="child.summary.achieved_runs" :max="child.summary.target_runs" :aria-label="`${child.title} 完成进度`" /><span>{{ money(child.summary.cost_usd) }}<template v-if="child.summary.cost_cny"> · CN¥{{ child.summary.cost_cny.toFixed(2) }}</template></span><span v-if="child.summary.estimated_cost_usd">另有估算 {{ money(child.summary.estimated_cost_usd) }}</span><span v-if="child.summary.unreported_runs">{{ child.summary.unreported_runs }} 次费用待上报</span></div><RouterLink class="icon-button" :to="path(child.id)" :aria-label="`查看 ${child.title}`"><ChevronRight :size="18" /></RouterLink></li></ul></section>
-      <section class="experiment-section"><div class="section-heading"><h2>运行记录</h2><div class="section-actions"><button v-if="detail.parent_id && canAssign" @click="assignOpen = true"><Link :size="15" />关联已有运行</button><button v-if="detail.parent_id" @click="showCode = !showCode" :aria-expanded="showCode"><Code :size="15" />Python 接入</button><RouterLink :to="{path: `${base}/results`, query: {experiment_id: detail.id}}">结果与对比</RouterLink></div></div>
-        <div v-if="showCode" class="experiment-code"><pre><code>{{ snippet }}</code></pre></div>
-        <p v-if="runError" class="error" role="alert">{{ runError }} <button @click="loadRuns">重试运行</button></p><PageLoading v-if="runsLoading && !runs.length" label="读取运行…" /><p v-else-if="!runs.length && !runError" class="help">暂无运行。通过 Python SDK 上报，或关联已有运行。</p>
-        <ul v-if="runs.length" class="experiment-run-list"><li v-for="run in runs" :key="run.id"><div><RouterLink :to="`${base}/runs/${run.id}`">{{ run.name }}</RouterLink><span>{{ date(run.created_at) }}<template v-if="!detail.parent_id"> · {{ rows.find(row => row.id === run.experiment_id)?.title || '已移至回收站的子实验' }}</template></span></div><span :class="['status',run.is_stale ? 'failed' : run.status]">{{ run.is_stale ? '心跳中断' : statusNames[run.status] }}</span><span class="run-progress">{{ run.completed }} / {{ run.total ?? '—' }}</span><RouterLink class="run-results-link" :to="{path:`${base}/results`,query:{run:run.id}}">结果</RouterLink></li></ul>
-        <footer v-if="page || more" class="experiment-pagination"><button :disabled="!page || runsLoading" @click="page--; loadRuns()">上一页</button><span>第 {{ page + 1 }} 页</span><button :disabled="!more || runsLoading" @click="page++; loadRuns()">下一页</button></footer>
-      </section>
-      <details v-if="Object.keys(detail.config).length" class="experiment-config"><summary>实验配置</summary><pre>{{ JSON.stringify(detail.config,null,2) }}</pre></details>
-      <footer v-if="canEdit" class="experiment-footer"><button class="text-button danger" :disabled="busy || (!detail.parent_id && !!detail.children.length)" @click="remove"><Trash2 :size="15" />移至回收站</button><span v-if="!detail.parent_id && detail.children.length">先处理子实验后可移除本实验。</span></footer>
+      <details v-if="Object.keys(detail.config).length" class="experiment-section">
+        <summary>实验配置</summary>
+        <pre>{{ JSON.stringify(detail.config, null, 2) }}</pre>
+      </details>
+      <footer v-if="canEdit" class="experiment-footer">
+        <button class="text-button" :disabled="busy || !!detail.children.length" @click="remove"><Trash2 :size="15" />移至回收站</button>
+        <span v-if="detail.children.length">先处理子实验后可移除本实验。</span>
+      </footer>
     </template>
     <ExperimentForm :project-id="projectId" v-model:open="formOpen" :experiment="editing" :parent="newParent" @saved="saved" />
     <AssignExperimentRuns v-if="detail?.parent_id" :experiment="detail" v-model:open="assignOpen" @changed="load" />
-  </section>
+  </main>
 </template>
+
 <style scoped>
-.experiment-links { flex-wrap: wrap; overflow-wrap: anywhere; }
-.agent-instructions { overflow-wrap: anywhere; line-height: 1.7; font-size: 14px; }
-.agent-instructions :deep(:is(h1, h2, h3, h4, h5, h6)) { font-size: 14px; margin: var(--space-4) 0 var(--space-1); font-weight: 600; }
-.agent-instructions :deep(p) { margin: 0 0 var(--space-2); }
-.agent-instructions :deep(pre) { white-space: pre-wrap; padding: var(--space-3); background: var(--canvas); }
+.experiment-description { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 75ch; color: var(--muted); line-height: 1.7; }
+.experiment-section { margin-top: var(--space-6); }
+.section-heading { flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.section-heading h2 span { color: var(--muted); font-weight: 400; font-size: 13px; margin-left: 6px; }
+.section-heading h3, .experiment-code pre { margin: 0; }
+.experiment-run-list { list-style: none; padding: 0; margin: 0; border-top: 1px solid var(--border); }
+.experiment-run-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 90px minmax(120px, 22%) auto;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 12px;
+  border-bottom: 1px solid var(--divider);
+}
+.experiment-run-list li:hover { background: var(--canvas); }
+.experiment-run-list li > div { min-width: 0; overflow-wrap: anywhere; }
+.experiment-run-list small { display: block; color: var(--muted); margin-top: 3px; }
+.experiment-run-list .status { justify-self: start; }
+.experiment-run-list .icon-button { color: var(--muted); }
+.agent-instructions { overflow-wrap: anywhere; line-height: 1.7; }
+.agent-instructions :deep(:is(h1,h2,h3,h4,h5,h6)) { font-size: 14px; margin: 16px 0 4px; font-weight: 600; }
+.agent-instructions :deep(p) { margin: 0 0 8px; }
+.agent-instructions :deep(pre) { white-space: pre-wrap; padding: 12px; background: var(--canvas); }
 .agent-instructions :deep(code) { font-size: 13px; }
 .agent-instructions :deep(table) { display: block; max-width: 100%; overflow-x: auto; }
-.experiments-page { min-width: 0; }.experiment-title { min-width: 0; }.experiment-title h1 { overflow-wrap: anywhere; }.experiment-title nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); font-size: 12px; }.experiment-title nav a { display: inline-flex; align-items: center; gap: var(--space-2); overflow-wrap: anywhere; }.heading-actions,.section-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--control-gap); }.experiment-search { display: flex; flex-direction: row; align-items: center; gap: var(--space-2); max-width: 440px; margin-bottom: var(--space-4); }.experiment-search input { width: 100%; }.experiment-list,.experiment-run-list { list-style: none; padding: 0; margin: 0; }.experiment-list > li { display: flex; align-items: center; gap: var(--space-5); border-bottom: 1px solid var(--border); padding-block: var(--space-5); }.experiment-row-main { min-width: 0; flex: 1; }.experiment-name { font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }.experiment-row-main > p { color: var(--muted); font-size: 13px; line-height: 1.6; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; margin: var(--space-2) 0; }.experiment-row-meta { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); color: var(--muted); font-size: 12px; margin-top: var(--space-2); }.experiment-row-progress { display: grid; gap: var(--space-2); width: 165px; flex-shrink: 0; font-variant-numeric: tabular-nums; font-size: 12px; color: var(--muted); }.experiment-row-progress progress { width: 100%; height: 5px; accent-color: var(--accent); }.experiment-list > li > .icon-button { flex-shrink: 0; }.experiment-description { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 75ch; color: var(--muted); line-height: 1.7; }.experiment-links { display: flex; gap: var(--space-4); margin-block: var(--space-4); font-size: 13px; }.experiment-section { margin-top: var(--space-6); }.section-heading { flex-wrap: wrap; }.section-heading h2 { margin: 0; font-size: 16px; }.section-heading h2 span { color: var(--muted); font-weight: 400; font-size: 13px; margin-left: var(--space-2); }.section-actions > a { font-size: 13px; }.experiment-run-list li { display: grid; grid-template-columns: minmax(0,1fr) auto 90px auto; align-items: center; gap: var(--space-4); padding-block: var(--space-4); border-bottom: 1px solid var(--border); }.experiment-run-list li > div { min-width: 0; }.experiment-run-list a { overflow-wrap: anywhere; }.experiment-run-list li > div > span { display: block; color: var(--muted); font-size: 12px; margin-top: var(--space-1); overflow-wrap: anywhere; }.run-progress { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }.run-results-link { font-size: 13px; }.experiment-pagination { display: flex; gap: var(--space-4); align-items: center; justify-content: end; margin-top: var(--space-4); font-size: 12px; }.experiment-code,.experiment-config pre { background: var(--canvas); border-radius: 6px; padding: var(--space-4); margin-block: var(--space-4); }.experiment-code pre { margin: 0; overflow: auto; }.experiment-code code,.experiment-config pre { font-size: 12px; }.experiment-config { margin-block: var(--space-6); }.experiment-config summary { cursor: pointer; font-size: 13px; }.experiment-config pre { overflow: auto; }.experiment-empty { padding-block: calc(var(--space-6) * 2); }.experiment-empty h2 { font-size: 18px; }.experiment-empty p { color: var(--muted); max-width: 65ch; }.unassigned-link { display: inline-block; margin-top: var(--space-5); font-size: 13px; }.experiment-footer { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); border-top: 1px solid var(--border); margin-top: var(--space-6); padding-top: var(--space-4); }.experiment-footer > span { color: var(--muted); font-size: 12px; }.notice-text { color: var(--accent); font-size: 13px; }
-@media(max-width: 700px) { .experiment-list > li { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: var(--space-3); }.experiment-row-main { grid-column: 1; grid-row: 1; }.experiment-list > li > .icon-button { grid-column: 2; grid-row: 1; align-self: start; }.experiment-row-progress { width: auto; grid-column: 1 / -1; grid-template-columns: auto minmax(0,1fr); align-items: center; }.experiment-row-progress progress { min-width: 70px; }.experiment-run-list li { grid-template-columns: minmax(0,1fr) auto; gap: var(--space-2) var(--space-3); }.run-progress { grid-column: 1; }.run-results-link { grid-column: 2; justify-self: end; }.section-actions { width: 100%; }.section-heading { gap: var(--space-3); }.experiment-pagination { justify-content: space-between; } }
+.experiment-footer { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; border-top: 1px solid var(--border); margin-top: 24px; padding-top: 16px; font-size: 12px; color: var(--muted); }
+.experiment-footer button { color: var(--danger); }
+@container lab (max-width: 680px) {
+  .experiment-run-list li { grid-template-columns: minmax(0, 1fr) auto; padding: 10px 0; }
+  .experiment-run-list .status, .experiment-run-list .icon-button { justify-self: end; }
+  .experiment-run-list .run-progress { flex-direction: row; align-items: center; gap: 10px; }
+  .experiment-run-list :deep(progress) { flex: 1; }
+}
 </style>

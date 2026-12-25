@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { BookOpen } from 'lucide-vue-next';
+import AuthLayout from './AuthLayout.vue';
+import PasswordField from './ui/PasswordField.vue';
 import { ApiError, date, post } from '../lib/api';
 
 const emit = defineEmits<{ 'reset-complete': [] }>();
@@ -76,46 +77,32 @@ async function submit() {
 </script>
 
 <template>
-  <main class="login-screen">
-    <section class="login-context">
-      <BookOpen :size="40" aria-hidden="true" />
-      <h1>研究工作台</h1>
-    </section>
-    <section class="login-form" aria-labelledby="reset-heading">
-      <h2 id="reset-heading">{{ completed ? '密码已重置' : '设置新密码' }}</h2>
-      <template v-if="completed">
-        <p role="status">请使用新密码重新登录。此前登录的设备已退出。</p>
-        <a class="button primary" href="/">返回登录</a>
+  <AuthLayout :heading="completed ? '密码已重置' : '设置新密码'">
+    <template v-if="completed">
+      <p role="status">请使用新密码重新登录。此前登录的设备已退出。</p>
+      <a class="button primary" href="/">返回登录</a>
+    </template>
+    <template v-else>
+      <p v-if="loading" class="muted" role="status">正在验证重置链接…</p>
+      <template v-else-if="preview">
+        <p>为 <strong>{{ preview.display_name }}</strong>（{{ preview.username }}）设置新密码。</p>
+        <p class="muted">链接有效期至 {{ date(preview.expires_at) }}</p>
+        <form @submit.prevent="submit">
+          <fieldset class="form-fields" :disabled="busy">
+            <PasswordField v-model="password" label="新密码" autocomplete="new-password" described-by="reset-password-rule" />
+            <p id="reset-password-rule" class="muted password-rule">使用 8–1024 个字符。</p>
+            <PasswordField v-model="confirmation" label="确认新密码" autocomplete="new-password" />
+            <button class="primary" type="submit">{{ busy ? '正在重置…' : '重置密码' }}</button>
+          </fieldset>
+        </form>
       </template>
-      <template v-else>
-        <p v-if="loading" class="muted" role="status">正在验证重置链接…</p>
-        <template v-else-if="preview">
-          <p>为 <strong>{{ preview.display_name }}</strong>（{{ preview.username }}）设置新密码。</p>
-          <p class="muted">链接有效期至 {{ date(preview.expires_at) }}</p>
-          <form @submit.prevent="submit">
-            <fieldset class="form-fields" :disabled="busy">
-              <label>新密码<input v-model="password" type="password" autocomplete="new-password" aria-describedby="reset-password-rule" required /></label>
-              <p id="reset-password-rule" class="muted password-rule">使用 8–1024 个字符。</p>
-              <label>确认新密码<input v-model="confirmation" type="password" autocomplete="new-password" required /></label>
-              <button class="primary" type="submit">{{ busy ? '正在重置…' : '重置密码' }}</button>
-            </fieldset>
-          </form>
-        </template>
-        <p v-if="error" class="error" role="alert">{{ error }}</p>
-        <button v-if="!loading && !preview && token" type="button" @click="loadPreview">重新验证链接</button>
-        <RouterLink to="/" replace>返回登录</RouterLink>
-      </template>
-    </section>
-  </main>
+      <p v-if="error" class="error" role="alert">{{ error }}</p>
+      <button v-if="!loading && !preview && token" type="button" @click="loadPreview">重新验证链接</button>
+      <RouterLink to="/" replace>返回登录</RouterLink>
+    </template>
+  </AuthLayout>
 </template>
 
 <style scoped>
-.login-form { padding-block: 32px; overflow-wrap: anywhere; }
 .password-rule { font-size: 13px; margin-top: -10px; }
-@media (max-width: 580px) {
-  .login-context { min-height: auto; padding: 24px; }
-  .login-context h1 { font-size: 26px; margin-block: 12px 0; }
-  .login-form { width: calc(100% - 40px); }
-  input { font-size: 16px; }
-}
 </style>

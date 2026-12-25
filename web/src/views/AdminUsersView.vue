@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ListToolbar from '../components/ListToolbar.vue';
+import PageHeading from '../components/PageHeading.vue';
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
 import { DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription, DialogClose } from 'reka-ui';
 import { X } from 'lucide-vue-next';
@@ -124,21 +126,20 @@ onBeforeUnmount(() => { controller.abort(); clearDialog(); users.value = []; });
 
 <template>
   <main class="page admin-users-page">
-    <header class="page-heading"><h1>账号管理</h1></header>
+    <PageHeading title="账号管理" />
     <PageLoading v-if="loading" label="正在读取账号…" />
     <template v-else>
       <p v-if="error" class="error" role="alert">{{ error }} <button @click="load">重新读取</button></p>
       <template v-if="viewer?.is_admin">
-        <p class="help">站点管理员可停用、恢复账号并签发密码重置链接。项目访问权限在各项目的「成员与访问」中管理。</p>
-        <div class="users-toolbar">
-          <label class="users-search">搜索账号<input v-model="query" type="search" placeholder="显示名称或用户名" /></label>
-          <label class="users-filter">账号状态<AppSelect v-model="status" :options="filters" aria-label="账号状态" /></label>
-          <span class="muted users-count" role="status">{{ filtered.length }} 个账号</span>
-        </div>
+        <ListToolbar v-model="query" label="搜索账号" placeholder="搜索显示名称或用户名" :active="status !== 'all'"
+          @clear="query = ''; status = 'all'">
+          <AppSelect v-model="status" :options="filters" aria-label="账号状态" :class="{ 'is-filtered': status !== 'all' }" />
+          <template #actions><span class="muted" role="status">{{ filtered.length }} 个账号</span></template>
+        </ListToolbar>
         <p v-if="notice" class="notice" role="status">{{ notice }}</p>
         <div v-if="filtered.length" class="users-list">
           <article v-for="user in filtered" :key="user.id" class="user-row" :aria-label="user.username">
-            <div class="user-identity"><h2>{{ user.display_name }} <span v-if="user.id === viewer.id" class="muted small">（自己）</span></h2><p class="muted">{{ user.username }}</p></div>
+            <div class="user-identity"><h2 class="list-title">{{ user.display_name }} <span v-if="user.id === viewer.id" class="muted small">（自己）</span></h2><p class="list-meta">{{ user.username }}</p></div>
             <dl class="user-metadata"><div><dt>站点角色</dt><dd>{{ user.is_admin ? '站点管理员' : '普通账号' }}</dd></div><div><dt>状态</dt><dd :class="{ 'disabled-status': user.disabled_at }">{{ user.disabled_at ? '已停用' : '使用中' }}</dd></div><div><dt>参与项目</dt><dd>{{ user.project_count }}</dd></div><div class="last-login"><dt>最近登录</dt><dd>{{ accountDate(user.last_login_at) }}</dd></div></dl>
             <div class="user-controls"><div class="actions">
               <button :disabled="!!user.disabled_at" :title="user.disabled_at ? '恢复账号后可签发链接' : undefined" @click="open(user, 'reset')">重置密码</button>
@@ -153,7 +154,7 @@ onBeforeUnmount(() => { controller.abort(); clearDialog(); users.value = []; });
     <DialogRoot :open="!!dialog" @update:open="setOpen">
       <DialogPortal><DialogOverlay class="account-dialog-overlay" /><DialogContent class="account-dialog" @escape-key-down="busy && $event.preventDefault()" @interact-outside="busy && $event.preventDefault()">
         <template v-if="dialog">
-          <header class="account-dialog-heading"><DialogTitle as="h2">{{ dialog.action === 'reset' ? '重置密码' : dialog.user.disabled_at ? '恢复账号' : '停用账号' }}</DialogTitle><DialogClose class="icon-button" aria-label="关闭账号操作" :disabled="busy"><X :size="19" /></DialogClose></header>
+          <header class="account-dialog-heading"><DialogTitle class="dialog-title" as="h2">{{ dialog.action === 'reset' ? '重置密码' : dialog.user.disabled_at ? '恢复账号' : '停用账号' }}</DialogTitle><DialogClose class="icon-button" aria-label="关闭账号操作" :disabled="busy"><X :size="19" /></DialogClose></header>
           <DialogDescription class="help">{{ dialog.user.display_name }}（{{ dialog.user.username }}）</DialogDescription>
           <template v-if="dialog.action === 'reset'">
             <template v-if="resetLink">
@@ -174,14 +175,10 @@ onBeforeUnmount(() => { controller.abort(); clearDialog(); users.value = []; });
 </template>
 
 <style scoped>
-.users-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-4); margin-block: var(--space-6); }
-.users-search { flex: 1 1 220px; max-width: 420px; }
-.users-filter { width: 150px; }
-.users-count { padding-bottom: var(--space-2); font-size: 13px; }
 .user-row { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(230px, 1.6fr) minmax(220px, 1fr); gap: var(--space-6); padding-block: var(--space-5); border-bottom: 1px solid var(--border); }
 .user-identity { min-width: 0; overflow-wrap: anywhere; }
 .user-identity h2 { margin-bottom: 4px; }
-.user-identity p { margin-bottom: 0; font-size: 13px; }
+.user-identity p { margin-bottom: 0; }
 .user-metadata { display: flex; flex-wrap: wrap; align-content: flex-start; gap: var(--space-2) var(--space-5); margin: 0; font-size: 13px; }
 .user-metadata div { display: flex; gap: var(--space-2); }
 .user-metadata dt { color: var(--muted); }
@@ -200,13 +197,10 @@ onBeforeUnmount(() => { controller.abort(); clearDialog(); users.value = []; });
   .user-controls { grid-column: 1 / -1; }
 }
 @media (max-width: 600px) {
-  .users-toolbar { align-items: center; }
-  .users-search { max-width: none; flex-basis: 100%; }
   .user-row { grid-template-columns: minmax(0, 1fr); }
   .user-controls { grid-column: auto; }
   .admin-users-page button, .admin-users-page input, .account-dialog button { min-height: 44px; }
   .admin-users-page :deep(.app-select-trigger) { min-height: 44px; }
-  .admin-users-page input, .account-dialog textarea { font-size: 16px; }
   .account-dialog { padding: var(--space-5); }
 }
 </style>

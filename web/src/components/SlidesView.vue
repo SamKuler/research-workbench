@@ -691,11 +691,11 @@ onBeforeUnmount(() => {
         <p v-if="current?.archived_at" class="muted" role="status">
           材料已归档。<RouterLink :to="`/projects/${projectId}/materials?archived=1`">查看归档材料</RouterLink>
         </p>
-        <header class="document-header slides-header">
+        <header class="document-header">
           <input
             ref="titleInput"
             v-model="title"
-            class="document-title-input slides-title-input"
+            class="document-title-input"
             aria-label="演示稿标题"
             :placeholder="loading ? '正在打开演示稿…' : '输入演示稿标题'"
             maxlength="300"
@@ -891,20 +891,6 @@ onBeforeUnmount(() => {
 .focus-toggle {
   margin-left: auto;
 }
-.slides-header {
-  flex-wrap: wrap;
-  padding: var(--space-2) var(--page-padding-x);
-  gap: var(--control-gap);
-  margin: 0;
-  flex-shrink: 0;
-}
-.slides-title-input {
-  flex: 1;
-  min-width: 12ch;
-  min-height: 34px;
-  padding: 3px 0;
-  font-size: 16px;
-}
 .save-state {
   color: var(--muted);
   font-size: 12px;
@@ -958,9 +944,6 @@ onBeforeUnmount(() => {
   }
   .deck-navigation > button:last-child {
     display: none;
-  }
-  .slides-title-input {
-    flex-basis: 100%;
   }
 }
 </style>

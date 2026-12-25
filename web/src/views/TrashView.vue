@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import ListToolbar from '../components/ListToolbar.vue';
+import PageHeading from '../components/PageHeading.vue';
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
-import { RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-vue-next';
+import { RefreshCw, RotateCcw, Trash2 } from 'lucide-vue-next';
 import { api, ApiError } from '../lib/api';
 import { canEditProject, projectRoleKey } from '../lib/access';
 import { materialPath } from '../lib/materials';
@@ -110,63 +112,58 @@ onBeforeUnmount(() => { session++; listController?.abort(); actionController?.ab
 
 <template>
   <section class="page trash-page">
-    <header class="page-heading"><div><h1>回收站</h1><p>内容保留至手动彻底删除。</p></div><button type="button" class="icon-button" aria-label="刷新回收站" :disabled="loading || Boolean(pending)" @click="load"><RefreshCw :size="18" /></button></header>
+    <PageHeading title="回收站">
+      <button type="button" class="icon-button" aria-label="刷新回收站" title="刷新回收站" :disabled="loading || Boolean(pending)" @click="load"><RefreshCw :size="17" /></button>
+    </PageHeading>
     <p v-if="error" class="error" role="alert">{{ error }} <button type="button" class="text-button" :disabled="loading || Boolean(pending)" @click="load">刷新</button></p>
     <p v-if="notice" class="trash-notice" role="status">{{ notice }} <RouterLink v-if="restoredPath" :to="restoredPath">查看恢复内容</RouterLink></p>
-    <div class="trash-filters"><label class="trash-search"><Search :size="16" /><input v-model="search" type="search" aria-label="搜索回收站" placeholder="搜索标题" /></label><AppSelect v-model="kind" :options="kinds" aria-label="回收站类型" /><span v-if="loaded" class="trash-count">{{ visible.length }} / {{ items.length }} 项</span></div>
+    <ListToolbar v-model="search" label="搜索回收站" placeholder="搜索标题" :active="kind !== 'all'"
+      @clear="search = ''; kind = 'all'">
+      <AppSelect v-model="kind" :options="kinds" aria-label="回收站类型" :class="{ 'is-filtered': kind !== 'all' }" />
+      <template v-if="items.length" #actions>
+        <span class="muted" role="status">{{ visible.length }}<template v-if="visible.length !== items.length"> / {{ items.length }}</template> 项</span>
+      </template>
+    </ListToolbar>
     <PageLoading v-if="loading && !loaded" label="正在读取回收站…" />
     <template v-else-if="loaded">
       <div v-if="visible.length" class="trash-list" :aria-busy="loading">
-        <div class="trash-columns" aria-hidden="true"><span>名称</span><span>类型</span><span>移入时间</span><span></span></div>
+        <div class="trash-columns list-header" aria-hidden="true"><span>名称</span><span>类型</span><span>移入时间</span><span></span></div>
         <article v-for="item in visible" :key="key(item)" class="trash-row">
-          <strong class="trash-title">{{ item.title }}</strong>
-          <span class="trash-kind">{{ label(item) }}</span><time :datetime="item.deleted_at">{{ deletedTime(item.deleted_at) }}</time>
+          <strong class="trash-title list-title">{{ item.title }}</strong>
+          <span class="trash-kind">{{ label(item) }}</span><time class="list-meta" :datetime="item.deleted_at">{{ deletedTime(item.deleted_at) }}</time>
           <div v-if="canRestore || canPurge" class="trash-actions"><button v-if="canRestore" type="button" :disabled="Boolean(pending)" :aria-label="`恢复：${item.title}`" @click="act(item)"><RotateCcw :size="15" />恢复</button><button v-if="canPurge" type="button" class="purge-button" :disabled="Boolean(pending)" :aria-label="`彻底删除：${item.title}`" @click="act(item, true)"><Trash2 :size="15" />彻底删除</button><span v-if="pending === key(item)" class="pending-label" role="status">正在处理…</span></div>
         </article>
       </div>
-      <div v-else class="trash-empty"><Trash2 :size="28" /><h2>{{ items.length ? '没有符合条件的内容' : '回收站为空' }}</h2><p>{{ items.length ? '调整搜索词或类型筛选。' : '移入回收站的内容会显示在这里。' }}</p><button v-if="items.length" type="button" class="text-button" @click="search = ''; kind = 'all'">清除筛选</button></div>
+      <div v-else class="trash-empty"><Trash2 :size="28" /><h2>{{ items.length ? '没有符合条件的内容' : '回收站为空' }}</h2></div>
     </template>
   </section>
 </template>
 
 <style scoped>
-.trash-page > .page-heading { flex-direction: row; align-items: flex-start; }
-.trash-filters { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-5); }
-.trash-search { display: flex; flex-direction: row; align-items: center; flex: 1; max-width: 420px; gap: var(--space-2); padding-inline: var(--space-3); background: var(--surface); border: 1px solid #d6dbe1; border-radius: 6px; color: var(--muted); }
-.trash-search svg { flex-shrink: 0; }
-.trash-search input { min-width: 0; min-height: 38px; padding-inline: 0; border: 0; background: transparent; }
-.trash-search:focus-within { border-color: var(--accent); }
-.trash-filters :deep(.app-select-trigger) { width: 150px; }
-.trash-count { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .trash-notice { font-size: 13px; }
 .trash-notice a { margin-left: var(--space-2); }
-.trash-list { border-top: 1px solid var(--border); }
+.trash-list { container: trash / inline-size; border-top: 1px solid var(--border); }
 .trash-columns, .trash-row { display: grid; grid-template-columns: minmax(160px, 1fr) 88px 160px 204px; gap: var(--space-4); align-items: center; }
-.trash-columns { padding: var(--space-3) 0; color: var(--muted); font-size: 12px; }
-.trash-row { min-height: 68px; padding-block: var(--space-3); border-top: 1px solid var(--border); }
-.trash-title { min-width: 0; overflow-wrap: anywhere; font-size: 14px; font-weight: 500; }
-.trash-kind, .trash-row time { color: var(--muted); font-size: 12px; }
-.trash-row time { font-variant-numeric: tabular-nums; }
+.trash-row { min-height: 68px; padding: var(--space-3); font: var(--font-data); }
+.trash-row + .trash-row { border-top: 1px solid var(--divider); }
+.trash-title { min-width: 0; }
 .trash-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.trash-actions button { display: inline-flex; gap: var(--space-1); align-items: center; border: 0; padding: var(--space-2); min-height: 32px; background: transparent; font-size: 12px; white-space: nowrap; }
+.trash-actions button { display: inline-flex; gap: var(--space-1); align-items: center; border: 0; padding: var(--space-2); min-height: 32px; background: transparent; white-space: nowrap; }
 .trash-actions button:hover { background: var(--canvas); }
 .trash-actions .purge-button { color: var(--danger, #b83a3a); }
 .pending-label { flex-basis: 100%; text-align: right; color: var(--muted); font-size: 12px; }
 .trash-empty { padding: var(--space-8) 0; color: var(--muted); }
 .trash-empty h2 { margin: var(--space-3) 0 var(--space-2); color: var(--ink); font-size: 16px; }
 .trash-empty p { font-size: 13px; }
-@media (max-width: 850px) {
-  .trash-search input { min-height: 42px; }
+@container trash (max-width: 700px) {
   .trash-columns { display: none; }
-  .trash-row { grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2) var(--space-3); padding-block: var(--space-4); }
+  .trash-row { padding-inline: 0; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2) var(--space-3); padding-block: var(--space-4); }
   .trash-title { grid-column: 1 / -1; }
   .trash-row time { grid-column: 1; }
   .trash-kind { grid-column: 1; grid-row: auto; }
   .trash-actions { grid-column: 2; grid-row: 2 / span 2; }
 }
-@media (max-width: 500px) {
-  .trash-filters { flex-wrap: wrap; }
-  .trash-search { max-width: none; flex-basis: 100%; }
+@container trash (max-width: 480px) {
   .trash-actions { gap: 0; }
   .trash-actions button { padding-inline: 5px; }
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeading from '../components/PageHeading.vue';
 import { ref, computed, inject, watch, onBeforeUnmount, nextTick } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router';
 import PageLoading from '../components/PageLoading.vue';
@@ -267,11 +268,7 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <section class="page settings-page">
-    <header class="page-heading">
-      <div>
-        <h1>项目设置</h1>
-      </div>
-    </header>
+    <PageHeading title="项目设置" />
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <form v-if="original" class="settings-form" @submit.prevent="save">
       <fieldset :disabled="!canManage || busy" class="form-fields">
@@ -398,7 +395,7 @@ onBeforeUnmount(() => {
         <div>
           <h2 id="pricing-heading">资源费率表</h2>
           <p class="help">
-            按 <code>resource</code>（模型或通用资源标识）匹配运行中 <code>cost_usd</code> 为空的子项，实时折算估算费用而不覆盖原始记录。
+            用量缺少实报费用时，按资源标识匹配费率，估算金额单独列出。
           </p>
         </div>
       </div>
@@ -515,7 +512,7 @@ onBeforeUnmount(() => {
             </div>
           </article>
         </div>
-        <p v-else class="muted pricing-empty">尚未配置项目资源费率。运行中未报 <code>cost_usd</code> 的子项将标记为「无费率待补充」。</p>
+        <p v-else-if="!canManagePricing" class="muted pricing-empty">暂无费率。</p>
         <div v-if="canManagePricing" class="settings-link-add pricing-add-row">
           <button
             type="button"
@@ -538,7 +535,6 @@ onBeforeUnmount(() => {
     <div v-if="original" class="settings-identifiers">
       <h2>项目标识</h2>
       <code>{{ projectId }}</code>
-      <p class="help">实验脚本使用此 ID 关联任务与运行。</p>
     </div>
   </section>
 </template>
@@ -557,9 +553,6 @@ onBeforeUnmount(() => {
   margin-top: var(--section-gap);
   padding-top: var(--space-6);
   border-top: 1px solid var(--border);
-}
-.settings-identifiers h2 {
-  font-size: 14px;
 }
 .settings-identifiers code {
   overflow-wrap: anywhere;
@@ -591,7 +584,6 @@ onBeforeUnmount(() => {
   margin-top: var(--space-4);
 }
 .settings-link-add button {
-  font-size: 12px;
   min-height: 32px;
   padding: 6px 10px;
 }
@@ -613,7 +605,6 @@ onBeforeUnmount(() => {
 }
 .pricing-header h2 {
   margin: 0 0 4px;
-  font-size: 16px;
 }
 .pricing-header p {
   margin: 0;

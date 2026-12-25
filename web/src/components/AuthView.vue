@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { BookOpen } from 'lucide-vue-next';
+import AuthLayout from './AuthLayout.vue';
+import PasswordField from './ui/PasswordField.vue';
 import { ApiError, api, date, post } from '../lib/api';
 import AppDisclosure from './ui/AppDisclosure.vue';
 import { roleLabels, type Account, type MemberRole } from '../lib/access';
@@ -37,6 +38,7 @@ function switchMode(next: 'login' | 'register') {
   clearSecrets();
   error.value = '';
   mode.value = next;
+  forgotPassword.value = false;
 }
 function switchAccount(other: boolean) {
   otherAccount.value = other;
@@ -137,89 +139,77 @@ async function submit(bootstrap = false) {
 </script>
 
 <template>
-  <main class="login-screen">
-    <section class="login-context">
-      <BookOpen :size="40" aria-hidden="true" />
-      <h1>研究工作台</h1>
-    </section>
-    <section class="login-form" aria-labelledby="auth-heading">
-      <h2 id="auth-heading">{{ joining ? '接受项目邀请' : '登录工作台' }}</h2>
-      <p v-if="expired" class="muted" role="status">登录状态已过期，请重新登录。</p>
-      <template v-if="joining">
-        <p v-if="!inviteToken" class="error" role="alert">邀请链接缺少凭证，请向项目管理员索取完整链接。</p>
-        <p v-else-if="previewBusy" class="muted" role="status">正在读取邀请…</p>
-        <div v-else-if="previewError" class="auth-fields">
-          <p class="error" role="alert">{{ previewError }}</p>
-          <button type="button" @click="loadInvite">重新查看邀请</button>
+  <AuthLayout :heading="joining ? '接受项目邀请' : '登录工作台'">
+    <p v-if="expired" class="muted" role="status">登录状态已过期，请重新登录。</p>
+    <template v-if="joining">
+      <p v-if="!inviteToken" class="error" role="alert">邀请链接缺少凭证，请向项目管理员索取完整链接。</p>
+      <p v-else-if="previewBusy" class="muted" role="status">正在读取邀请…</p>
+      <div v-else-if="previewError" class="auth-fields">
+        <p class="error" role="alert">{{ previewError }}</p>
+        <button type="button" @click="loadInvite">重新查看邀请</button>
+      </div>
+      <div v-else-if="preview" class="invite-summary">
+        <strong>{{ preview.project_name }}</strong>
+        <span>加入后权限：{{ roleLabels[preview.role] }}</span>
+        <span class="muted">有效期至 {{ date(preview.expires_at) }}</span>
+      </div>
+    </template>
+    <template v-if="!joining || preview">
+      <div v-if="useCurrentAccount" class="auth-fields">
+        <p>以 <strong>{{ currentAccount?.display_name }}</strong>（{{ currentAccount?.username }}）加入此项目。</p>
+        <button class="primary" :disabled="busy" @click="submit()">{{ busy ? '正在加入…' : '确认加入项目' }}</button>
+        <button type="button" :disabled="busy" @click="switchAccount(true)">使用其他账号</button>
+      </div>
+      <template v-else>
+        <div v-if="joining" class="auth-modes" role="group" aria-label="选择账号方式">
+          <button type="button" :aria-pressed="mode === 'login'" :disabled="busy" @click="switchMode('login')">已有账号</button>
+          <button type="button" :aria-pressed="mode === 'register'" :disabled="busy" @click="switchMode('register')">创建账号</button>
         </div>
-        <div v-else-if="preview" class="invite-summary">
-          <strong>{{ preview.project_name }}</strong>
-          <span>加入后权限：{{ roleLabels[preview.role] }}</span>
-          <span class="muted">有效期至 {{ date(preview.expires_at) }}</span>
-        </div>
+        <form @submit.prevent="submit()">
+          <fieldset class="form-fields" :disabled="busy">
+            <legend class="visually-hidden">{{ joining && mode === 'register' ? '创建账号并加入项目' : '账号登录' }}</legend>
+            <label>用户名<input v-model="username" autocomplete="username" maxlength="40" required /></label>
+            <label v-if="joining && mode === 'register'">姓名<input v-model="displayName" autocomplete="name" maxlength="120" required /></label>
+            <PasswordField v-model="password" label="密码"
+              :autocomplete="joining && mode === 'register' ? 'new-password' : 'current-password'"
+              :described-by="joining && mode === 'register' ? 'password-rule' : undefined">
+              <button v-if="!joining || mode === 'login'" type="button" class="text-button auth-help" :aria-expanded="forgotPassword" aria-controls="password-help" @click="forgotPassword = !forgotPassword">忘记密码</button>
+            </PasswordField>
+            <div v-if="forgotPassword" id="password-help" class="recovery-help">
+              <p>请联系站点管理员，提供你的用户名并申请一次性密码重置链接。</p>
+              <p class="muted">站点管理员在“站点管理 → 账号管理”中签发链接。收到后打开链接，即可设置新密码。</p>
+            </div>
+            <template v-if="joining && mode === 'register'">
+              <p id="password-rule" class="muted password-rule">使用 8–1024 个字符。</p>
+              <PasswordField v-model="confirmPassword" label="确认密码" autocomplete="new-password" />
+            </template>
+            <button class="primary" type="submit">{{ busy ? '正在处理…' : joining ? mode === 'register' ? '创建账号并加入' : '登录并加入' : '登录' }}</button>
+          </fieldset>
+        </form>
+        <button v-if="joining && currentAccount" type="button" :disabled="busy" @click="switchAccount(false)">返回当前账号</button>
       </template>
-      <template v-if="!joining || preview">
-        <div v-if="useCurrentAccount" class="auth-fields">
-          <p>以 <strong>{{ currentAccount?.display_name }}</strong>（{{ currentAccount?.username }}）加入此项目。</p>
-          <button class="primary" :disabled="busy" @click="submit()">{{ busy ? '正在加入…' : '确认加入项目' }}</button>
-          <button type="button" :disabled="busy" @click="switchAccount(true)">使用其他账号</button>
-        </div>
-        <template v-else>
-          <div v-if="joining" class="auth-modes" role="group" aria-label="选择账号方式">
-            <button type="button" :aria-pressed="mode === 'login'" :disabled="busy" @click="switchMode('login')">已有账号</button>
-            <button type="button" :aria-pressed="mode === 'register'" :disabled="busy" @click="switchMode('register')">创建账号</button>
-          </div>
-          <form @submit.prevent="submit()">
-            <fieldset class="form-fields" :disabled="busy">
-              <legend class="sr-only">{{ joining && mode === 'register' ? '创建账号并加入项目' : '账号登录' }}</legend>
-              <label>用户名<input v-model="username" autocomplete="username" maxlength="40" required /></label>
-              <label v-if="joining && mode === 'register'">姓名<input v-model="displayName" autocomplete="name" maxlength="120" required /></label>
-              <label>密码<input v-model="password" type="password" :autocomplete="joining && mode === 'register' ? 'new-password' : 'current-password'" :aria-describedby="joining && mode === 'register' ? 'password-rule' : undefined" required /></label>
-              <template v-if="joining && mode === 'register'">
-                <p id="password-rule" class="muted password-rule">使用 8–1024 个字符。</p>
-                <label>确认密码<input v-model="confirmPassword" type="password" autocomplete="new-password" required /></label>
-              </template>
-              <button class="primary" type="submit">{{ busy ? '正在处理…' : joining ? mode === 'register' ? '创建账号并加入' : '登录并加入' : '登录' }}</button>
-            </fieldset>
-          </form>
-          <button v-if="!joining || mode === 'login'" type="button" class="text-button auth-help" :aria-expanded="forgotPassword" aria-controls="password-help" @click="forgotPassword = !forgotPassword">忘记密码</button>
-          <div v-if="forgotPassword" id="password-help" class="recovery-help">
-            <p>请联系站点管理员，提供你的用户名并申请一次性密码重置链接。</p>
-            <p class="muted">站点管理员在“站点管理 → 账号管理”中签发链接。收到后打开链接，即可设置新密码。</p>
-          </div>
-          <button v-if="joining && currentAccount" type="button" :disabled="busy" @click="switchAccount(false)">返回当前账号</button>
-        </template>
-        <AppDisclosure v-if="!joining" title="高级：管理员引导令牌" @update:open="advancedOpen">
-          <form @submit.prevent="submit(true)">
-            <fieldset class="form-fields" :disabled="busy">
-              <legend class="sr-only">管理员引导令牌登录</legend>
-              <label>管理员引导令牌<input v-model="bootstrapToken" type="password" autocomplete="off" required /></label>
-              <button type="submit">{{ busy ? '正在登录…' : '使用令牌登录' }}</button>
-            </fieldset>
-          </form>
-        </AppDisclosure>
-      </template>
-      <p v-if="error" class="error" role="alert">{{ error }}</p>
-      <a v-if="joining" href="/">返回工作台</a>
-    </section>
-  </main>
+      <AppDisclosure v-if="!joining" title="使用管理员引导令牌" @update:open="advancedOpen">
+        <form @submit.prevent="submit(true)">
+          <fieldset class="form-fields" :disabled="busy">
+            <legend class="visually-hidden">管理员引导令牌登录</legend>
+            <label>管理员引导令牌<input v-model="bootstrapToken" type="password" autocomplete="off" required /></label>
+            <button type="submit">{{ busy ? '正在登录…' : '使用令牌登录' }}</button>
+          </fieldset>
+        </form>
+      </AppDisclosure>
+    </template>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <a v-if="joining" href="/">返回工作台</a>
+  </AuthLayout>
 </template>
 
 <style scoped>
-.login-form { padding-block: 32px; overflow-wrap: anywhere; }
 .auth-fields { display: grid; gap: 1rem; }
 .invite-summary { display: grid; gap: 6px; padding-block: 12px; border-block: 1px solid var(--border); }
 .auth-modes { display: flex; gap: 8px; }
 .auth-modes button { flex: 1; border: 1px solid var(--border); }
 .auth-modes button[aria-pressed='true'] { color: var(--accent); border-color: var(--accent); background: #f0f7f9; }
-.auth-help { justify-self: start; }
+.auth-help { font-size: 13px; }
 .password-rule { font-size: 13px; margin-top: -10px; }
 .recovery-help { display: grid; gap: 8px; font-size: 13px; }
-.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-@media (max-width: 580px) {
-  .login-context { min-height: auto; padding: 24px; }
-  .login-context h1 { font-size: 26px; margin-block: 12px 0; }
-  .login-form { width: calc(100% - 40px); }
-  input { font-size: 16px; }
-}
 </style>

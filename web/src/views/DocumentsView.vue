@@ -925,7 +925,7 @@ onBeforeRouteLeave(canLeave);
   display: flex;
   align-items: center;
   gap: var(--control-gap);
-  padding: var(--space-3) var(--page-padding-x);
+  padding: var(--space-2) var(--page-padding-x);
   border-bottom: 1px solid var(--border);
 }
 .document-navigation :deep(.document-switch) {
@@ -935,13 +935,6 @@ onBeforeRouteLeave(canLeave);
 }
 .document-navigation > button:last-child {
   margin-left: auto;
-}
-.document-header {
-  padding: var(--page-padding-y) var(--page-padding-x) var(--space-4);
-  margin: 0;
-}
-.document-title-input {
-  font-size: 24px;
 }
 .draft-warning, .draft-recovery {
   margin: 0 var(--page-padding-x) var(--space-4);
@@ -1016,14 +1009,6 @@ onBeforeRouteLeave(canLeave);
     order: 3;
     flex-basis: 100%;
     max-width: none;
-  }
-  .document-header {
-    flex-wrap: wrap;
-    gap: var(--control-gap);
-  }
-  .document-title-input {
-    flex-basis: 100%;
-    font-size: 21px;
   }
 }
 </style>

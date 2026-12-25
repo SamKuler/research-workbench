@@ -110,18 +110,13 @@ const resourceEntries = computed(() =>
     </div>
 
     <section v-if="components.length" class="breakdown-group" aria-label="按组件聚合预算消耗">
-      <h3 v-if="compact">按组件（component）</h3>
-      <header v-else class="group-heading">
-        <div>
-          <h2>按组件预算消耗（component）</h2>
-          <p class="help">按任务子项预算与运行分项用量中的 component 标签动态汇总。</p>
-        </div>
-      </header>
+      <h3 v-if="compact">按组件</h3>
+      <h2 v-else>组件预算与支出</h2>
       <ul class="breakdown-list">
         <li v-for="{ row, bar, usage } in componentEntries" :key="row.key" class="breakdown-item">
           <div class="item-head">
             <div class="item-title">
-              <strong>{{ row.key }}</strong>
+              <strong class="list-title">{{ row.key }}</strong>
               <span v-if="row.resources?.length && !compact" class="peer-list">{{
                 row.resources.join(' · ')
               }}</span>
@@ -206,18 +201,13 @@ const resourceEntries = computed(() =>
     </section>
 
     <section v-if="resources.length" class="breakdown-group" aria-label="按模型与资源聚合预算消耗">
-      <h3 v-if="compact">按模型 / 资源（resource）</h3>
-      <header v-else class="group-heading">
-        <div>
-          <h2>按模型 / 资源预算消耗（resource）</h2>
-          <p class="help">按实际出现的模型或通用资源标识汇总消耗、预算上限与费率状态。</p>
-        </div>
-      </header>
+      <h3 v-if="compact">按模型与资源</h3>
+      <h2 v-else>模型与资源的预算和支出</h2>
       <ul class="breakdown-list">
         <li v-for="{ row, bar, usage } in resourceEntries" :key="row.key" class="breakdown-item">
           <div class="item-head">
             <div class="item-title">
-              <strong>{{ row.key }}</strong>
+              <strong class="list-title">{{ row.key }}</strong>
               <span v-if="row.components?.length && !compact" class="peer-list">{{
                 row.components.join(' · ')
               }}</span>
@@ -348,16 +338,6 @@ const resourceEntries = computed(() =>
 .swatch.unpriced {
   background: #9aacb8;
 }
-.group-heading {
-  margin-bottom: var(--space-3);
-}
-.group-heading h2 {
-  margin: 0 0 4px;
-  font-size: 16px;
-}
-.group-heading p {
-  margin: 0;
-}
 .breakdown-group h3 {
   margin: 0 0 var(--space-2);
   font-size: 12px;
@@ -393,15 +373,6 @@ const resourceEntries = computed(() =>
   align-items: baseline;
   gap: 4px 8px;
   min-width: 0;
-}
-.item-title strong {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--ink);
-  overflow-wrap: anywhere;
-}
-.compact .item-title strong {
-  font-size: 13px;
 }
 .peer-list {
   font-size: 12px;

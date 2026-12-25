@@ -101,7 +101,7 @@ async function exportDocument() {
     <DialogPortal>
       <DialogOverlay class="transfer-overlay" />
       <DialogContent class="transfer-dialog" @escape-key-down="busy && $event.preventDefault()" @interact-outside="busy && $event.preventDefault()">
-        <header><div><DialogTitle>导入 / 导出</DialogTitle><DialogDescription>导出使用当前草稿，包含结果快照与来源。公式保留 LaTeX。</DialogDescription></div><DialogClose class="icon-button" :disabled="busy" aria-label="关闭导入导出"><X :size="18" /></DialogClose></header>
+        <header><div><DialogTitle class="dialog-title">导入 / 导出</DialogTitle><DialogDescription>导出使用当前草稿，包含结果快照与来源。公式保留 LaTeX。</DialogDescription></div><DialogClose class="icon-button" :disabled="busy" aria-label="关闭导入导出"><X :size="18" /></DialogClose></header>
         <div class="transfer-body" :aria-busy="busy">
           <form class="transfer-export" @submit.prevent="exportDocument">
             <label>导出格式<AppSelect v-model="format" :disabled="busy" :options="[{ value: 'docx', label: 'Word（.docx）' }, { value: 'md', label: 'Markdown（.md）' }, { value: 'html', label: '独立 HTML' }, { value: 'pdf', label: '打印 / PDF' }]" /></label>
@@ -129,6 +129,6 @@ async function exportDocument() {
 .transfer-overlay{position:fixed;inset:0;z-index:120;background:rgb(20 28 36 / 32%)}
 .transfer-dialog{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:121;width:min(720px,calc(100vw - 32px));max-height:calc(100dvh - 40px);display:flex;flex-direction:column;background:var(--surface);border-radius:10px;box-shadow:0 16px 48px rgb(0 0 0 / 16%)}
 .transfer-dialog header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:var(--panel-padding);border-bottom:1px solid var(--border)}
-.transfer-dialog header h2{font-size:19px;margin:0}.transfer-dialog header p{font-size:13px;color:var(--muted);margin:6px 0 0}
+.transfer-dialog header h2{margin:0}.transfer-dialog header p{font-size:13px;color:var(--muted);margin:6px 0 0}
 .transfer-body{padding:var(--panel-padding);overflow:auto;min-height:0}.transfer-export{display:flex;align-items:flex-end;gap:12px}.transfer-export label{flex:1}.transfer-dialog label{display:flex;flex-direction:column;gap:8px}.transfer-dialog input,.transfer-dialog select{width:100%}.transfer-import{margin-top:24px;padding-top:16px;border-top:1px solid var(--border)}.transfer-import h3{margin:0 0 16px}.transfer-note{font-size:12px;color:var(--muted);line-height:1.6}.transfer-file input{font-size:13px}.transfer-preview{max-height:300px;overflow:auto;border:1px solid var(--border);padding:16px;margin:16px 0;overflow-wrap:anywhere}.transfer-preview :deep(img){max-width:100%;height:auto}.transfer-preview :deep(table){border-collapse:collapse;width:100%}.transfer-preview :deep(td),.transfer-preview :deep(th){border:1px solid var(--border);padding:6px}.transfer-preview :deep(pre){white-space:pre-wrap}
 </style>

@@ -66,21 +66,18 @@ function focusTrigger() {
 </template>
 
 <style scoped>
-.app-select-trigger { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-width: 0; min-height: 40px; padding: var(--space-2) var(--space-3); border: 1px solid #d6dbe1; border-radius: 6px; background: var(--surface, #fff); color: var(--ink); font: inherit; font-size: 13px; font-weight: 400; text-align: left; }
+.app-select-trigger { display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-width: 0; min-height: var(--control-height, 40px); padding: var(--space-2) var(--space-3); border: 1px solid #d6dbe1; border-radius: 6px; background: var(--surface, #fff); color: var(--ink); font: var(--font-data); text-align: left; }
 .app-select-trigger:hover:not(:disabled), .app-select-trigger[data-state='open'] { border-color: #aeb7c1; background: var(--surface, #fff); }
 .app-select-trigger:disabled { background: var(--canvas, #f7f8fa); color: var(--muted); cursor: not-allowed; }
 .app-select-trigger[data-placeholder] { color: var(--muted); }
 .app-select-value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-select-chevron { flex-shrink: 0; color: var(--muted); }
-:deep(.app-select-content) { z-index: 200; width: var(--reka-select-trigger-width); max-width: var(--reka-select-content-available-width); max-height: min(320px, var(--reka-select-content-available-height)); overflow: hidden; border: 1px solid var(--border); border-radius: var(--popup-radius); background: var(--surface, #fff); color: var(--ink); font-size: 13px; box-shadow: var(--popup-shadow); }
+:deep(.app-select-content) { z-index: 200; width: max-content; min-width: var(--reka-select-trigger-width); max-width: min(max(320px, var(--reka-select-trigger-width)), var(--reka-select-content-available-width)); max-height: min(320px, var(--reka-select-content-available-height)); overflow: hidden; border: 1px solid var(--border); border-radius: var(--popup-radius); background: var(--surface, #fff); color: var(--ink); font-size: 13px; box-shadow: var(--popup-shadow); }
 :deep(.app-select-viewport) { padding: var(--popup-padding); }
 .app-select-item { position: relative; display: flex; align-items: center; min-height: var(--menu-item-height); padding: var(--space-2) 32px var(--space-2) var(--space-3); border-radius: var(--menu-item-radius); line-height: 1.5; overflow-wrap: anywhere; cursor: default; user-select: none; outline: none; }
 .app-select-item[data-highlighted] { background: var(--control-hover); }
 .app-select-item[data-disabled] { color: var(--muted); opacity: 0.6; pointer-events: none; }
 .app-select-indicator { position: absolute; right: 8px; display: flex; align-items: center; }
 .app-select-scroll { display: flex; justify-content: center; padding: 4px; background: var(--surface, #fff); }
-.app-select-native { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
-@media (max-width: 850px) {
-  .app-select-trigger { min-height: 44px; }
-}
+.app-select-native { position: absolute; top: 0; left: 0; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 </style>

@@ -232,6 +232,7 @@ test('switching projects ignores late responses from the previous project', asyn
   const finishAlpha = heldOverview;
   heldOverview = undefined;
 
+  await page.getByRole('button', { name: '收起导航' }).click();
   await page.getByRole('combobox', { name: '切换项目' }).click();
   await page.getByRole('option', { name: '项目乙', exact: true }).click();
   await page.getByRole('heading', { name: '项目乙', exact: true }).waitFor();
@@ -257,4 +258,99 @@ test('materials, document editor, and slide editor list documents with include_c
   for (const call of docLists) {
     assert.equal(new URLSearchParams(call.search).get('include_content'), 'false', `missing include_content=false on ${call.path}${call.search}`);
   }
+});
+
+test('material, document and slide actions keep the same typography across editor breakpoints', async () => {
+  const typography = locator => locator.first().evaluate(el => {
+    const style = getComputedStyle(el);
+    return [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight];
+  });
+  await page.goto(`${base}/projects/alpha/materials`);
+  const standard = await typography(page.getByRole('button',{name:'新建材料'}));
+  assert.deepEqual(await typography(page.getByRole('button',{name:/从文档整理演示稿/})), standard);
+  for (const path of ['doc/doc-1','deck/deck-1']) {
+    await page.goto(`${base}/projects/alpha/materials/${path}`);
+    for (const width of [1440,390]) {
+      await page.setViewportSize({width,height:860});
+      const nav = page.locator('.document-main nav');
+      assert.deepEqual(await typography(nav.getByRole('link',{name:'研究材料'})), standard);
+      assert.deepEqual(await typography(nav.getByRole('button',{name:/新建文档|专注编辑/})), standard);
+      assert.deepEqual(await typography(page.locator('.document-header button.primary')), standard);
+    }
+  }
+});
+
+test('overview creates a task through the guarded task form and respects read-only access', async () => {
+  const saved = [];
+  await page.route('**/api/tasks', route => {
+    saved.push(route.request().postDataJSON());
+    return route.fulfill({ json: { id: 'new-task' } });
+  });
+  await page.goto(`${base}/projects/alpha/overview`);
+  await page.getByRole('link', { name: '新建任务' }).click();
+  const drawer = page.getByRole('dialog');
+  const title = drawer.getByLabel('任务名称');
+  await title.fill('检查标注一致性');
+  page.once('dialog', dialog => dialog.dismiss());
+  await drawer.getByRole('button', { name: '关闭任务表单' }).click();
+  assert.equal(await title.inputValue(), '检查标注一致性');
+  assert.equal(saved.length, 0);
+  await drawer.getByRole('button', { name: '保存任务' }).click();
+  await page.waitForURL('**/projects/alpha/tasks');
+  await drawer.waitFor({ state: 'hidden' });
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].project_id, 'alpha');
+  assert.equal(saved[0].title, '检查标注一致性');
+
+  overviews.beta.project.role = 'viewer';
+  await page.goto(`${base}/projects/beta/overview`);
+  await page.locator('.overview-layout').waitFor();
+  assert.equal(await page.getByRole('link', { name: '新建任务' }).count(), 0);
+  await page.goto(`${base}/projects/beta/tasks/new`);
+  await page.getByRole('alert').waitFor();
+  assert.equal(await drawer.count(), 0);
+});
+
+test('a refreshed project role reaches the task form and cancelling reuses list history', async () => {
+  overviews.alpha.project.role = 'viewer';
+  await page.goto(`${base}/projects/alpha/overview`);
+  await page.locator('.overview-layout').waitFor();
+  const create = page.getByRole('link', {name:'新建任务'});
+  assert.equal(await create.count(), 0);
+  overviews.alpha.project.role = 'editor';
+  await page.getByRole('button', {name:'刷新项目概览'}).click();
+  await create.click();
+  const drawer = page.getByRole('dialog');
+  const close = drawer.getByRole('button', {name:'关闭任务表单'});
+  await close.click();
+  await page.waitForURL('**/projects/alpha/tasks');
+  for (let i = 0; i < 2; i++) {
+    await page.getByRole('button', {name:'新建任务', exact:true}).click();
+    await close.click();
+    await page.waitForURL('**/projects/alpha/tasks');
+    await drawer.waitFor({state:'hidden'});
+  }
+  await page.goBack();
+  await page.waitForURL('**/projects/alpha/overview');
+  await create.waitFor();
+});
+
+test('overview only plots known totals and keeps every active run reachable on narrow screens', async () => {
+  overviews.alpha.running_runs = [
+    makeRun('known'),
+    { ...makeRun('unknown'), total: null },
+    { ...makeRun('revised'), total: 2 },
+    { ...makeRun('extra'), total: null, is_stale: true },
+  ];
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto(`${base}/projects/alpha/overview`);
+  const progress = page.locator('.live-run progress');
+  await progress.first().waitFor();
+  assert.deepEqual(await progress.evaluateAll(nodes => nodes.map(node => node.position)), [0.4]);
+  assert.equal(await page.locator('.live-run').first().getAttribute('href'), '/projects/alpha/runs/extra');
+  await page.locator('.run-expand').click();
+  assert.equal(await page.locator('.live-run').count(), 4);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.locator('.live-run').last().click();
+  await page.waitForURL('**/projects/alpha/runs/revised');
 });

@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import PageHeading from '../components/PageHeading.vue';
 import { computed, inject, onUnmounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import {
   DialogRoot, DialogPortal, DialogOverlay, DialogContent,
   DialogTitle, DialogDescription, DialogClose,
 } from 'reka-ui';
-import { Plus, X } from 'lucide-vue-next';
+import { Plus, TableProperties, X } from 'lucide-vue-next';
 import AppSelect from '../components/ui/AppSelect.vue';
 import PageLoading from '../components/PageLoading.vue';
 import BudgetBreakdownSection from '../components/BudgetBreakdownSection.vue';
@@ -220,13 +221,11 @@ async function remove() {
 
 <template>
   <main class="page budget-page">
-    <header class="page-heading">
-      <div><h1>预算与费用</h1></div>
-      <div class="budget-header-actions">
-        <RouterLink v-if="canEdit" :to="`/projects/${projectId}/settings#pricing`" class="button">资源费率表</RouterLink>
-        <RouterLink v-if="role === 'owner'" :to="`/projects/${projectId}/settings`" class="button">设置总预算</RouterLink>
-      </div>
-    </header>
+    <PageHeading title="预算与费用">
+      <RouterLink v-if="canEdit" :to="`/projects/${projectId}/settings#pricing`" class="button compact-action"
+        title="资源费率表" aria-label="资源费率表"><TableProperties :size="16" /><span>资源费率表</span></RouterLink>
+      <RouterLink v-if="role === 'owner'" :to="`/projects/${projectId}/settings`" class="button">设置总预算</RouterLink>
+    </PageHeading>
     <div v-if="error" class="budget-error" role="alert">
       <p class="error">{{ error }}{{ budget ? ' 当前显示上次读取的数据。' : '' }}</p>
       <button :disabled="loading" @click="load">重新读取</button>
@@ -235,29 +234,28 @@ async function remove() {
     <PageLoading v-if="!budget && loading" label="正在读取预算与支出…" />
     <template v-if="budget">
       <dl class="budget-summary">
-        <div><dt>总预算（USD）</dt><dd>{{ money(budget.budget_usd) }}</dd><p v-if="budget.budget_usd === null">项目管理员可在设置中填写</p></div>
-        <div><dt>已分配任务预算</dt><dd>{{ money(budget.allocated_usd) }}</dd><p>{{ budget.task_budgets_set }} / {{ budget.task_count }} 个任务已设预算</p></div>
+        <div><dt>总预算（USD）</dt><dd class="metric-value">{{ money(budget.budget_usd) }}</dd><p v-if="budget.budget_usd === null">项目管理员可在设置中填写</p></div>
+        <div><dt>已分配任务预算</dt><dd class="metric-value">{{ money(budget.allocated_usd) }}</dd><p v-if="budget.task_count">{{ budget.task_budgets_set }} / {{ budget.task_count }} 个任务已设预算</p></div>
         <div>
           <dt>已折算支出（USD）</dt>
-          <dd>{{ money(budget.spent_usd) }}</dd>
+          <dd class="metric-value">{{ money(budget.spent_usd) }}</dd>
           <p v-if="budget.estimated_cost_usd">
-            实报 {{ money(budget.reported_cost_usd ?? 0) }} · 估算 {{ money(budget.estimated_cost_usd) }}
+            实报 {{ money(budget.reported_cost_usd ?? 0) }} · 按费率估算 {{ money(budget.estimated_cost_usd) }}
           </p>
-          <p v-else>运行 {{ money(budget.run_cost_usd) }} · 手工 {{ money(budget.expense_cost_usd) }}</p>
+          <p v-else-if="budget.expense_cost_usd">运行 {{ money(budget.run_cost_usd) }} · 手工 {{ money(budget.expense_cost_usd) }}</p>
         </div>
-        <div><dt>剩余额度<span v-if="budget.unreported_runs || budget.unpriced_usage_items">（暂计）</span></dt><dd :class="{ exceeded: budget.remaining_usd !== null && budget.remaining_usd < 0 }">{{ budget.budget_usd !== null && budget.unconverted_items ? '待折算' : money(budget.remaining_usd) }}</dd><p v-if="budget.unallocated_usd !== null">任务待分配 {{ money(budget.unallocated_usd) }}</p></div>
+        <div><dt>剩余额度<span v-if="budget.unreported_runs || budget.unpriced_usage_items">（暂计）</span></dt><dd class="metric-value" :class="{ exceeded: budget.remaining_usd !== null && budget.remaining_usd < 0 }">{{ budget.budget_usd !== null && budget.unconverted_items ? '待折算' : money(budget.remaining_usd) }}</dd><p v-if="budget.unallocated_usd !== null">任务待分配 {{ money(budget.unallocated_usd) }}</p></div>
       </dl>
-      <p class="native-totals">原币支出 <span>{{ nativeMoney(budget.native_costs.USD, 'USD') }}</span><span>{{ nativeMoney(budget.native_costs.CNY, 'CNY') }}</span></p>
+      <p v-if="budget.native_costs.CNY" class="native-totals">原币支出 <span>{{ nativeMoney(budget.native_costs.USD, 'USD') }}</span><span>{{ nativeMoney(budget.native_costs.CNY, 'CNY') }}</span></p>
       <div class="budget-alerts" aria-live="polite">
         <p v-if="budget.budget_usd !== null && budget.spent_usd > budget.budget_usd" class="exceeded">已折算支出超过总预算 {{ money(budget.spent_usd - budget.budget_usd) }}。</p>
         <p v-if="budget.unallocated_usd !== null && budget.unallocated_usd < 0" class="exceeded">任务预算分配超过总预算 {{ money(-budget.unallocated_usd) }}。</p>
         <p v-if="overTasks.length" class="exceeded">{{ overTasks.length }} 个任务的已折算费用超过任务预算，详见下表。</p>
-        <p v-if="budget.estimated_cost_usd" class="help">包含 {{ money(budget.estimated_cost_usd) }} 按项目资源费率表动态估算的费用（不覆盖原始 null 上报记录）。</p>
         <p v-if="budget.unpriced_usage_items" class="help">
-          {{ budget.unpriced_usage_items }} 项分项用量无匹配费率待补充，暂未计入金额。<RouterLink v-if="canEdit" :to="`/projects/${projectId}/settings#pricing`">前往配置费率表</RouterLink>
+          {{ budget.unpriced_usage_items }} 项用量缺少费率，暂未计入支出。<RouterLink v-if="canEdit" :to="`/projects/${projectId}/settings#pricing`">前往配置费率表</RouterLink>
         </p>
-        <p v-if="budget.unconverted_items" class="help">{{ budget.unconverted_items }} 项费用待补充汇率，USD 汇总仅包含已折算部分，剩余额度待折算后计算。</p>
-        <p v-if="budget.unreported_runs" class="help">{{ budget.unreported_runs }} 次运行尚未上报费用，实际总支出待补全。</p>
+        <p v-if="budget.unconverted_items" class="help">{{ budget.unconverted_items }} 项费用待补充汇率，折算后更新剩余额度。</p>
+        <p v-if="budget.unreported_runs" class="help">{{ budget.unreported_runs }} 次运行待上报费用。</p>
       </div>
       <section v-if="budget.component_breakdown?.length || budget.resource_breakdown?.length" class="budget-section" aria-label="分维度预算消耗">
         <BudgetBreakdownSection
@@ -268,25 +266,25 @@ async function remove() {
         />
       </section>
       <section class="budget-section" aria-labelledby="task-budgets-heading">
-        <header class="section-heading"><div><h2 id="task-budgets-heading">任务预算</h2><p class="help">支出包含关联任务的全部运行及重跑。</p></div></header>
-        <div v-if="budget.tasks.length" class="table-scroll" tabindex="0" role="region" aria-label="任务预算明细">
+        <header class="section-heading"><div><h2 id="task-budgets-heading">任务预算</h2><p v-if="budget.tasks.length" class="help">含重跑费用</p></div></header>
+        <div v-if="budget.tasks.length" class="table-scroll list-table" tabindex="0" role="region" aria-label="任务预算明细">
           <table class="budget-table"><thead><tr><th scope="col">任务</th><th scope="col" class="amount">预算（USD）</th><th scope="col" class="amount">原币支出</th><th scope="col" class="amount">已折算（USD）</th><th scope="col" class="amount">差额（USD）</th><th scope="col">费用上报</th></tr></thead>
             <tbody><tr v-for="task in budget.tasks" :key="task.task_id">
-              <td><RouterLink :to="`/projects/${projectId}/tasks/${task.task_id}`">{{ task.title }}</RouterLink><span class="cell-detail">{{ task.run_count }} 次运行</span></td>
-              <td class="amount">{{ money(task.budget_usd) }}</td><td class="amount">{{ nativeMoney(task.native_costs.USD, 'USD') }}<span class="cell-detail">{{ nativeMoney(task.native_costs.CNY, 'CNY') }}</span></td><td class="amount">{{ money(task.spent_usd) }}</td>
+              <td><RouterLink class="list-title" :to="`/projects/${projectId}/tasks/${task.task_id}`">{{ task.title }}</RouterLink><span class="cell-detail">{{ task.run_count }} 次运行</span></td>
+              <td class="amount">{{ money(task.budget_usd) }}</td><td class="amount">{{ nativeMoney(task.native_costs.USD, 'USD') }}<span v-if="task.native_costs.CNY" class="cell-detail">{{ nativeMoney(task.native_costs.CNY, 'CNY') }}</span></td><td class="amount">{{ money(task.spent_usd) }}</td>
               <td class="amount" :class="{ exceeded: !task.unconverted_items && task.budget_usd !== null && task.spent_usd > task.budget_usd }">{{ task.budget_usd === null ? '—' : task.unconverted_items ? '待折算' : money(task.budget_usd - task.spent_usd) }}</td>
               <td><span v-if="task.unreported_runs">{{ task.unreported_runs }} 次待补费用</span><span v-else class="muted">{{ task.run_count ? '已上报' : '尚无运行' }}</span><span v-if="task.unconverted_items" class="cell-detail">{{ task.unconverted_items }} 项待折算</span></td>
             </tr></tbody>
           </table>
         </div>
-        <p v-else class="empty-copy">尚无任务。<RouterLink :to="`/projects/${projectId}/tasks`">前往任务页面</RouterLink>安排实验和预算。</p>
+        <p v-else class="empty-copy">尚无任务。<RouterLink :to="`/projects/${projectId}/tasks`">前往任务看板</RouterLink></p>
       </section>
       <section class="budget-section" aria-labelledby="expenses-heading">
-        <header class="section-heading"><div><h2 id="expenses-heading">手工支出</h2><p class="help">登记运行上报之外的费用，避免重复计费。</p></div><button v-if="canEdit" class="primary" @click="open()"><Plus :size="16" />添加支出</button></header>
-        <div v-if="budget.expenses.length" class="table-scroll" tabindex="0" role="region" aria-label="手工支出明细">
+        <header class="section-heading"><h2 id="expenses-heading">手工支出</h2><button v-if="canEdit" class="primary" @click="open()"><Plus :size="16" />添加支出</button></header>
+        <div v-if="budget.expenses.length" class="table-scroll list-table" tabindex="0" role="region" aria-label="手工支出明细">
           <table class="budget-table expense-table"><thead><tr><th scope="col">支出项目</th><th scope="col">类别</th><th scope="col">日期</th><th scope="col" class="amount">原币金额</th><th scope="col" class="amount">折算（USD）</th><th v-if="canEdit" scope="col" class="row-action">操作</th></tr></thead>
             <tbody><tr v-for="expense in budget.expenses" :key="expense.id">
-              <td>{{ expense.title }}<span v-if="expense.note" class="cell-detail expense-note">{{ expense.note }}</span></td><td>{{ categories.find(category => category.value === expense.category)?.label }}</td><td class="expense-date">{{ expense.date }}</td><td class="amount">{{ nativeMoney(expense.amount, expense.currency) }}</td><td class="amount">{{ expense.amount_usd === null ? '待折算' : money(expense.amount_usd) }}<span v-if="expense.currency === 'CNY' && expense.usd_rate !== null" class="cell-detail">1 CNY = {{ expense.usd_rate }} USD</span></td><td v-if="canEdit" class="row-action"><button :aria-label="`编辑支出：${expense.title}`" @click="open(expense)">编辑</button></td>
+              <td><span class="list-title">{{ expense.title }}</span><span v-if="expense.note" class="cell-detail expense-note">{{ expense.note }}</span></td><td>{{ categories.find(category => category.value === expense.category)?.label }}</td><td class="expense-date">{{ expense.date }}</td><td class="amount">{{ nativeMoney(expense.amount, expense.currency) }}</td><td class="amount">{{ expense.amount_usd === null ? '待折算' : money(expense.amount_usd) }}<span v-if="expense.currency === 'CNY' && expense.usd_rate !== null" class="cell-detail">1 CNY = {{ expense.usd_rate }} USD</span></td><td v-if="canEdit" class="row-action"><button :aria-label="`编辑支出：${expense.title}`" @click="open(expense)">编辑</button></td>
             </tr></tbody>
           </table>
         </div>
@@ -296,8 +294,8 @@ async function remove() {
 
     <DialogRoot :open="formOpen" @update:open="setOpen">
       <DialogPortal><DialogOverlay class="expense-backdrop" /><DialogContent class="expense-dialog">
-        <header class="dialog-heading"><DialogTitle as="h2">{{ editing ? '编辑支出' : '添加支出' }}</DialogTitle><DialogClose class="icon-button" aria-label="关闭支出表单" :disabled="busy"><X :size="19" /></DialogClose></header>
-        <DialogDescription class="help">登记运行上报费用之外的项目支出，保留原币金额与折算汇率。</DialogDescription>
+        <header class="dialog-heading"><DialogTitle class="dialog-title" as="h2">{{ editing ? '编辑支出' : '添加支出' }}</DialogTitle><DialogClose class="icon-button" aria-label="关闭支出表单" :disabled="busy"><X :size="19" /></DialogClose></header>
+        <DialogDescription class="help">仅登记运行上报之外的支出，避免重复计费。</DialogDescription>
         <form @submit.prevent="save">
           <fieldset class="form-fields expense-fields" :disabled="busy || !canEdit">
             <label>支出名称<input v-model="form.title" required maxlength="300" placeholder="例如：十二月存储费用" /></label>
@@ -317,33 +315,32 @@ async function remove() {
 </template>
 
 <style scoped>
-.budget-header-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .budget-error { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
 .budget-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-6); margin: 0; padding: var(--space-6) 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .budget-summary dt { color: var(--muted); font-size: 13px; }
-.budget-summary dd { margin: 6px 0; font-size: 23px; font-weight: 500; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.budget-summary dd { margin: 6px 0; }
 .budget-summary p { margin: 0; color: var(--muted); font-size: 12px; }
 .native-totals { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); margin: 16px 0; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .native-totals span { color: var(--ink); }
 .budget-alerts p { margin: 10px 0 0; }
 .exceeded { color: var(--danger); }
 .budget-section { margin-top: var(--section-gap); }
-.section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); margin-bottom: 16px; }
-.section-heading h2 { margin: 0 0 5px; font-size: 16px; }
-.section-heading p { margin: 0; }
+.section-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); margin-bottom: 16px; }
+.section-heading h2 { margin: 0; }
+.section-heading p { margin: 4px 0 0; }
 .budget-table { width: 100%; min-width: 650px; }
-.budget-table th, .budget-table td { text-align: left; vertical-align: top; }
+.budget-table td { vertical-align: top; }
 .budget-table td:first-child { min-width: 220px; overflow-wrap: anywhere; }
 .budget-table .amount { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.cell-detail { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; }
+.cell-detail { display: block; margin-top: 4px; color: var(--muted); font: var(--font-meta); }
 .expense-note { max-width: 52ch; white-space: pre-wrap; }
 .expense-date { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.budget-table .row-action { width: 64px; padding-top: 7px; text-align: right; }
+.budget-table .row-action { width: 64px; text-align: right; }
 .empty-copy { margin: 0; padding: 24px 0; border-top: 1px solid var(--border); color: var(--muted); }
 .expense-backdrop { position: fixed; inset: 0; z-index: 100; background: rgb(20 25 30 / 30%); }
 .expense-dialog { position: fixed; z-index: 101; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain; padding: var(--panel-padding); border-radius: 10px; background: var(--surface, #fff); }
 .dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
-.dialog-heading h2 { margin: 0; font-size: 19px; }
+.dialog-heading h2 { margin: 0; }
 .expense-fields { display: grid; gap: var(--form-gap); margin-top: var(--space-6); }
 .expense-footer { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: var(--space-6); }
 .delete-expense { margin-right: auto; color: var(--danger); border-color: transparent; background: transparent; }
@@ -351,7 +348,6 @@ async function remove() {
 .draft-status { flex-basis: 100%; text-align: right; order: -1; margin: 0; }
 @media (max-width: 760px) {
   .budget-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 16px; }
-  .budget-summary dd { font-size: 21px; }
   .section-heading { flex-wrap: wrap; }
   .budget-table { min-width: 560px; }
   .budget-table td:first-child { min-width: 150px; }

@@ -16,7 +16,10 @@ async function load() {
     const rows = await api<Result[]>(`/results?run_id=${props.runId}&limit=13&offset=${page.value * 12}`);
     if (seq !== request) return;
     results.value = rows.slice(0, 12);
-    if (!results.value.some(result => result.id === selected.value)) selected.value = results.value[0]?.id || '';
+    if (!results.value.some(result => result.id === selected.value)) {
+      const first = results.value.find(result => result.kind !== 'classification' || result.counts.records !== 0);
+      selected.value = (first ?? results.value[0])?.id || '';
+    }
     hasMore.value = rows.length > 12; error.value = '';
   } catch (reason) {
     if (seq !== request) return;
@@ -36,7 +39,7 @@ onBeforeUnmount(() => { request++; clearInterval(timer); });
     <p v-if="error" class="error" role="alert">{{ error }} <button type="button" @click="load">重新读取</button></p>
     <PageLoading v-if="loading" label="正在读取运行结果…" compact />
     <div v-else-if="results.length" class="run-result-grid">
-      <div class="run-result-list" aria-label="选择运行结果"><button v-for="result in results" :key="result.id" type="button" :aria-pressed="selected === result.id" @click="selected = result.id"><strong>{{ result.title }}</strong><small>{{ kindLabels[result.kind || 'classification'] }} · v{{ result.revision }}</small></button></div>
+      <div class="run-result-list" aria-label="选择运行结果"><button v-for="result in results" :key="result.id" type="button" :aria-pressed="selected === result.id" @click="selected = result.id"><strong class="list-title">{{ result.title }}</strong><small>{{ kindLabels[result.kind || 'classification'] }} · v{{ result.revision }}</small></button></div>
       <ResultCard v-if="selected" :key="selected" :result-id="selected" :auto-refresh="running" :refresh-key="refreshKey" />
     </div>
     <p v-else-if="!error" class="muted">{{ running ? '结果上报后将自动显示。' : '此次运行暂无结果。' }}</p>
@@ -49,9 +52,9 @@ h2 { margin-bottom: var(--space-4); }
 .run-result-grid { display: grid; gap: var(--space-4); }
 .run-result-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: var(--space-2); }
 .run-result-list button { display: flex; white-space: normal; justify-content: space-between; align-items: baseline; text-align: left; gap: var(--space-3); padding: var(--space-3); min-width: 0; }
-.run-result-list strong { min-width: 0; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.run-result-list strong { min-width: 0; }
 .run-result-list small { color: var(--muted); white-space: nowrap; }
-.run-result-list button[aria-pressed="true"] { border-color: var(--accent); background: var(--canvas); }
+.run-result-list button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .run-result-pages { display: flex; align-items: center; justify-content: flex-end; gap: var(--control-gap); margin-top: var(--space-4); font-size: 12px; }
 .muted { color: var(--muted); }
 </style>

@@ -106,8 +106,7 @@ const configText = (index: number, key: string) => Object.hasOwn(configs.value[i
 <template>
   <section class="run-comparison">
     <h2>运行对比</h2>
-    <p class="help">比较同任务或同一重跑链的运行。差值为对照减基准；FPR 越低越好，原生分数按评测定义解释。</p>
-    <p v-if="runs.length < 2" class="help">关联运行完成上报后，可在这里选择两次运行对比。</p>
+    <p v-if="runs.length < 2" class="help">同一任务或重跑链中至少需要两次运行。</p>
     <div v-else>
       <div class="comparison-selectors">
         <div v-for="(side, index) in sides" :key="index" class="comparison-side">
@@ -122,20 +121,21 @@ const configText = (index: number, key: string) => Object.hasOwn(configs.value[i
             </template>
           </div>
           <PageLoading v-if="side.loading" label="正在读取结果…" compact />
-          <p v-else-if="side.unavailable" class="help" role="status">{{ side.revision ? `汇总 v${side.revision} 当前不可用。可切换到最新结果。` : '此运行当前没有可用汇总。已上报内容可在结果页查看。' }}</p>
+          <p v-else-if="side.unavailable" class="help" role="status">{{ side.revision ? `汇总 v${side.revision} 当前不可用。可切换到最新结果。` : '此运行当前没有可用汇总。' }}</p>
           <p v-else-if="side.error" class="error" role="alert">{{ side.error }} <button @click="load(index)">重试</button></p>
           <p v-else-if="side.result" class="help result-version">
-            {{ statusNames[side.result.status] || side.result.status }} · v{{ side.result.revision }} · 运行{{ statusNames[String(side.result.source_config.run_status)] || side.result.source_config.run_status }}
-            <small>结果 ID：{{ side.result.id }}</small>
+            <RouterLink :to="{ path: `/projects/${side.result.project_id}/results/${side.result.id}`, query: { revision: side.result.revision } }"
+              :title="`查看结果 · ${side.result.id}`">{{ statusNames[side.result.status] || side.result.status }} v{{ side.result.revision }}</RouterLink>
+            <template v-if="side.result.source_config.run_status"> · {{ statusNames[String(side.result.source_config.run_status)] || side.result.source_config.run_status }}</template>
             <small v-if="Number(side.result.source_config.cost_cny) > 0">{{ side.result.source_config.cny_usd_rate == null ? '人民币费用待折算' : `记录汇率：1 CNY = ${side.result.source_config.cny_usd_rate} USD` }}</small>
           </p>
-          <p v-else class="help">此运行尚无可用汇总。已上报内容可在结果页查看。</p>
+          <p v-else class="help">暂无汇总。</p>
         </div>
       </div>
       <template v-if="sides[0]!.result && sides[1]!.result">
         <div class="table-scroll">
           <table class="comparison-table">
-            <thead><tr><th scope="col">指标 / 样本</th><th scope="col">基准</th><th scope="col">对照</th><th scope="col">差值</th></tr></thead>
+            <thead><tr><th scope="col">指标 / 样本</th><th scope="col">基准</th><th scope="col">对照</th><th scope="col">差值（对照 − 基准）</th></tr></thead>
             <tbody>
               <tr v-for="key in metricKeys" :key="key"><th scope="row">{{ comparisonLabels[key] || key }}</th><td>{{ displayMetric(sides[0]!.result, key) }}</td><td>{{ displayMetric(sides[1]!.result, key) }}</td><td>{{ delta(key, metric(sides[0]!.result, key), metric(sides[1]!.result, key)) }}</td></tr>
               <tr v-for="(label, key) in countLabels" :key="key"><th scope="row">{{ label }}</th><td>{{ format(key, sides[0]!.result.counts[key]) }}</td><td>{{ format(key, sides[1]!.result.counts[key]) }}</td><td>{{ delta(key, sides[0]!.result.counts[key], sides[1]!.result.counts[key]) }}</td></tr>

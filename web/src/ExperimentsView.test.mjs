@@ -93,11 +93,18 @@ test('run relation read failure never presents the child as deleted',async()=>{
   await page.locator('.run-experiment-link').getByRole('link',{name:'合成条件 A',exact:true}).waitFor();
 });
 
-test('failed assignment fetch has a retry state; mobile child arrows remain beside titles',async()=>{
+test('failed assignment fetch has a retry state; mobile child actions remain beside titles',async()=>{
   await open('root');await page.setViewportSize({width:320,height:950});
   const row=page.locator('.child-list > li').first();await row.waitFor();
-  const title=await row.locator('.experiment-row-main').boundingBox(), arrow=await row.locator('.icon-button').boundingBox(), progress=await row.locator('.experiment-row-progress').boundingBox();
-  assert(arrow.x>=title.x+title.width);assert(arrow.y<progress.y);assert(title.y<progress.y);
+  const title = await row.locator('.experiment-row-main').boundingBox();
+  const progress = await row.locator('.experiment-row-progress').boundingBox();
+  const actions = await row.locator('.row-links').getByRole('link').all();
+  assert.equal(actions.length, 2);
+  for (const action of actions) {
+    const bounds = await action.boundingBox();
+    assert(bounds.x >= title.x + title.width && bounds.x + bounds.width <= 320);
+    assert(bounds.y < progress.y && title.y < progress.y);
+  }
   await page.getByRole('link',{name:'合成条件 A',exact:true}).click();
   let fail=true;
   await page.route(/\/api\/runs\?/,async route=>{if(new URL(route.request().url()).searchParams.get('unassigned')==='true'&&fail)return route.fulfill({status:503,json:{detail:'待关联运行暂时不可用'}});return route.fallback();});
@@ -151,18 +158,124 @@ test('results separate experiments, unassigned runs and archives and retain the 
   assert.equal(await latest.getByRole('link',{name:'合成条件 A'}).getAttribute('href'), '/projects/alpha/experiments/child');
   assert.equal(await page.getByRole('region',{name:'未归属实验'}).locator('.result-title').count(), 1);
   await history.click();
-  assert.equal(await page.getByRole('link',{name:'导入摘要'}).count(), 0);
-  await latest.getByRole('link',{name:'有效指标'}).click();
+  assert.equal(await page.getByRole('link',{name:'导入摘要',exact:true}).count(), 0);
+  await latest.getByRole('link',{name:'有效指标',exact:true}).click();
   await page.getByRole('button',{name:'返回结果列表'}).click();
-  await page.getByRole('link',{name:'早期指标'}).waitFor();
+  await page.getByRole('link',{name:'早期指标',exact:true}).waitFor();
   await page.getByLabel('显示空摘要').check();
-  await page.getByRole('link',{name:'导入摘要'}).waitFor();
+  await page.getByRole('link',{name:'导入摘要',exact:true}).waitFor();
+  await page.getByRole('link',{name:'研究材料',exact:true}).click();
+  await page.getByRole('heading',{name:'研究材料',exact:true}).waitFor();
+  await page.getByRole('link',{name:'结果与图表',exact:true}).click();
+  await page.getByRole('link',{name:'导入摘要',exact:true}).waitFor();
+  assert(await page.getByLabel('显示空摘要').isChecked());
   await page.getByLabel('显示空摘要').uncheck();
-  await page.getByRole('link',{name:'导入摘要'}).waitFor({state:'detached'});
+  await page.getByRole('link',{name:'导入摘要',exact:true}).waitFor({state:'detached'});
   await page.getByRole('searchbox').fill('早期');
-  await page.getByRole('link',{name:'早期指标'}).waitFor();
+  await page.getByRole('link',{name:'早期指标',exact:true}).waitFor();
   for (const width of [390,320]) {
     await page.setViewportSize({width,height:800});
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+});
+
+test('a condition in trash stays under its parent and collapsing page one leaves page two open', async () => {
+  const rows = Array.from({length:21}, (_, i) => ({
+    id:'result-'+i, project_id:'alpha', key:'key-'+i, kind:'metrics', title:'评测 '+i, revision:1,
+    status:'final', created_at:created, run_id:'run', run_name:'原始运行', source_config:{},
+    parent_id:'root', parent_title:'合成检测评测', experiment_id:'child', experiment_title:null,
+  }));
+  await page.route('**/api/results?*', route => {
+    const query = new URL(route.request().url()).searchParams;
+    const offset = Number(query.get('offset'));
+    return route.fulfill({json:rows.slice(offset, offset + Number(query.get('limit')))});
+  });
+  await page.goto(base+'/projects/alpha/results?experiment_id=root');
+  const parent = page.getByRole('region',{name:'合成检测评测'});
+  await parent.getByText('已移至回收站的子实验',{exact:true}).waitFor();
+  assert.equal(await parent.locator('a[href$="/experiments/child"]').count(), 0);
+  assert.equal(await parent.locator('.result-title').count(), 20);
+  await page.getByRole('button',{name:'折叠本页'}).click();
+  assert.equal(await parent.locator('.result-title').count(), 0);
+  await page.getByRole('button',{name:'下一页',exact:true}).click();
+  await parent.getByRole('link',{name:'评测 20',exact:true}).waitFor();
+  assert.equal(await parent.locator('.result-title').count(), 1);
+});
+
+test('a reassigned run opens its results without the previous list scope', async () => {
+  runs[0].experiment_id = 'child';
+  await page.goto(base+'/projects/alpha/runs?experiment_id=child');
+  await page.getByRole('link',{name:'合成历史运行',exact:true}).click();
+  await page.getByRole('button',{name:'设置归属'}).click();
+  await select('运行所属子实验', '未归属');
+  await page.getByRole('button',{name:'保存归属'}).click();
+  await page.locator('.assignment-current').getByText('未归属',{exact:true}).waitFor();
+  await page.getByRole('link',{name:'查看结果',exact:true}).click();
+  await page.locator('.results-page .empty').waitFor();
+  const query = requests.filter(r => r.path === '/api/results').at(-1).query;
+  assert.equal(query.get('run_id'), 'run');
+  assert.equal(query.has('experiment_id'), false);
+});
+
+test('matching a child opens its experiment and scopes the run and result shortcuts', async () => {
+  runs[0].experiment_id = 'child';
+  await open();
+  await page.getByRole('link', { name: '合成检测评测', exact: true }).waitFor();
+  const input = page.getByRole('searchbox', { name: '搜索实验' });
+  await input.fill('条件 A');
+  const child = page.getByRole('link', { name: '合成条件 A', exact: true });
+  await child.waitFor();
+  await page.getByRole('button', { name: '收起合成检测评测的子实验' }).click();
+  assert.equal(await child.count(), 0);
+  await page.getByRole('button', { name: '展开合成检测评测的子实验' }).click();
+  await page.getByRole('link', { name: '查看合成条件 A的运行' }).click();
+  await page.locator('.run-table tbody tr').waitFor();
+  assert.equal(requests.filter(r => r.path === '/api/runs').at(-1).query.get('experiment_id'), 'child');
+  await page.getByRole('link', { name: '查看合成历史运行的结果' }).click();
+  await page.locator('.results-page .empty').waitFor();
+  const query = requests.filter(r => r.path === '/api/results').at(-1).query;
+  assert.equal(query.get('experiment_id'), 'child');
+  assert.equal(query.get('run_id'), 'run');
+});
+
+test('adding a result from a filtered list posts to the selected run, not the newest run', async () => {
+  runs.unshift({ ...runs[0], id: 'recent', name: '另一条运行' });
+  const submissions = [];
+  await page.route('**/api/runs/*/results', route => {
+    submissions.push({ url: new URL(route.request().url()), body: route.request().postDataJSON() });
+    return route.fulfill({ json: { id: 'output', title: '指标', revision: 1 } });
+  });
+  await page.goto(base + '/projects/alpha/results?run=run');
+  await page.getByRole('button', { name: '添加结果', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('结果标题', { exact: true }).fill('指标');
+  await dialog.getByLabel('结果标识', { exact: true }).fill('test-score');
+  await dialog.getByLabel('指标名称', { exact: true }).fill('accuracy');
+  await dialog.getByLabel('数值', { exact: true }).fill('0.92');
+  await dialog.getByRole('button', { name: '保存结果' }).click();
+  await page.waitForURL('**/projects/alpha/results/output?run=run');
+  assert.equal(submissions.length, 1);
+  assert.equal(submissions[0].url.pathname, '/api/runs/run/results');
+  assert.deepEqual(submissions[0].body.payload.values, { accuracy: 0.92 });
+});
+
+test('experiment, run and result names share typography across desktop and narrow lists', async () => {
+  const result = { id: 'score', project_id: 'alpha', key: 'score', kind: 'metrics', revision: 1,
+    status: 'final', created_at: created, run_id: 'run', run_name: runs[0].name, title: '验证指标', source_config: {} };
+  await page.route('**/api/results?*', route => route.fulfill({ json: [result] }));
+  let baseline;
+  for (const [path, name] of [['experiments', experiments[0].title], ['runs', runs[0].name], ['results', result.title]]) {
+    await page.goto(`${base}/projects/alpha/${path}`);
+    const link = page.getByRole('link', { name, exact: true });
+    await link.waitFor();
+    for (const width of [1440, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      const typography = await link.evaluate(element => {
+        const css = getComputedStyle(element);
+        return [css.fontFamily, css.fontSize, css.fontWeight, css.lineHeight, css.letterSpacing, css.color, css.textDecorationLine];
+      });
+      baseline ??= typography;
+      assert.deepEqual(typography, baseline, `${path} at ${width}px`);
+    }
   }
 });

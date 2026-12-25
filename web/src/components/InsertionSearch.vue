@@ -31,7 +31,7 @@ const filtered = computed(() =>
 </script>
 <template>
   <ListboxRoot :disabled="busy" :model-value="null">
-    <div class="insertion-search">
+    <div class="search-field">
       <Search :size="16" /><ListboxFilter
         v-model="query"
         data-picker-search
@@ -64,24 +64,6 @@ const filtered = computed(() =>
   </ListboxRoot>
 </template>
 <style scoped>
-.insertion-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 0 9px;
-}
-.insertion-search input {
-  width: 100%;
-  min-width: 0;
-  border: 0;
-  padding: 9px 0;
-  background: transparent;
-}
-.insertion-search:focus-within {
-  border-color: var(--accent);
-}
 .insertion-items {
   max-height: 260px;
   overflow: auto;

@@ -257,7 +257,7 @@ onBeforeUnmount(() => {
         @interact-outside="!narrow && $event.preventDefault()">
         <aside class="material-comments" :class="{ 'comments-drawer': narrow }" :aria-busy="locked">
           <header class="comments-heading">
-            <DialogTitle as="h2">评论</DialogTitle>
+            <DialogTitle class="dialog-title" as="h2">评论</DialogTitle>
             <div class="heading-actions">
               <button type="button" aria-label="刷新评论" :disabled="locked" @click="refresh"><RefreshCw :size="16" /></button>
               <button type="button" aria-label="关闭评论" @click="close"><X :size="18" /></button>
@@ -341,7 +341,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .material-comments { width: 340px; max-width: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--border); }
 .comments-heading { display: flex; align-items: center; justify-content: space-between; padding: var(--space-3) var(--space-4) var(--space-2); gap: var(--space-2); }
-.comments-heading h2 { margin: 0; font-size: 16px; }
+.comments-heading h2 { margin: 0; }
 .heading-actions { display: flex; gap: 2px; }
 .heading-actions button { padding: 8px; border-color: transparent; background: transparent; }
 .heading-actions button:hover:not(:disabled) { background: var(--control-hover); border-color: transparent; }

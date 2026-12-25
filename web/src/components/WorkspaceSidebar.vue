@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import {
-  BookOpen,
   ArrowLeft,
   LayoutDashboard,
   Route,
@@ -26,11 +25,8 @@ import {
   FileBadge,
   X,
 } from 'lucide-vue-next';
-import AppSelect from './ui/AppSelect.vue';
 import { DropdownMenuRoot, DropdownMenuTrigger, DropdownMenuPortal, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from 'reka-ui';
-import type { AccessibleProject } from '../lib/access';
 const props = defineProps<{
-  projects: AccessibleProject[];
   activeId?: string;
   routeName: string;
   displayName: string;
@@ -39,11 +35,11 @@ const props = defineProps<{
   compact?: boolean;
   mobile?: boolean;
 }>();
+const initial = computed(() => Array.from(props.displayName.trim() || props.username)[0]?.toUpperCase());
 const siteManagement = computed(() => props.routeName === 'admin-users');
 const workspaceUrl = computed(() => props.activeId ? `/projects/${props.activeId}/overview` : '/');
 const emit = defineEmits<{
   navigate: [];
-  'switch-project': [id: string];
   'new-project': [];
   logout: [];
   close: [];
@@ -81,7 +77,9 @@ const navGroups = [
 <template>
   <div class="sidebar-content">
     <div class="brand">
-      <ShieldCheck v-if="siteManagement" :size="23" /><BookOpen v-else :size="23" /><strong v-if="!compact">{{ siteManagement ? '站点管理' : '研究工作台' }}</strong
+      <ShieldCheck v-if="siteManagement" :size="28" />
+      <img v-else src="/workbench.svg" alt="" width="28" height="28" />
+      <strong v-if="!compact">{{ siteManagement ? '站点管理' : '研究工作台' }}</strong
       ><button
         v-if="mobile"
         class="icon-button"
@@ -98,15 +96,7 @@ const navGroups = [
       </nav>
     </template>
     <template v-else>
-      <label v-if="!compact" class="project-select"
-        >当前项目<AppSelect
-          :model-value="activeId || ''"
-          :options="projects.map((p) => ({ value: p.id, label: p.name }))"
-          :placeholder="projects.length ? '选择项目' : '还没有项目'"
-          aria-label="切换项目"
-          @update:model-value="emit('switch-project', $event)"
-      /></label>
-      <nav aria-label="项目导航">
+      <nav v-if="activeId" aria-label="项目导航">
         <div
           v-for="(group, index) in navGroups"
           :key="group.label"
@@ -117,7 +107,7 @@ const navGroups = [
           <RouterLink
             v-for="item in group.items"
             :key="item.key"
-            :to="activeId ? `/projects/${activeId}/${item.key}` : '/'"
+            :to="`/projects/${activeId}/${item.key}`"
             :class="{
               selected:
                 routeName === item.key ||
@@ -126,13 +116,14 @@ const navGroups = [
             :aria-label="item.label"
             :title="compact ? item.label : undefined"
             @click="emit('navigate')"
-            ><component :is="item.icon" :size="17" /><span v-if="!compact">{{
+            ><component :is="item.icon" :size="18" /><span v-if="!compact">{{
               item.label
             }}</span></RouterLink
           >
         </div>
       </nav>
       <button
+        v-if="activeId || routeName === 'account'"
         class="new-project"
         aria-label="新建项目"
         :title="compact ? '新建项目' : undefined"
@@ -144,7 +135,7 @@ const navGroups = [
     <div class="sidebar-foot account-footer">
       <DropdownMenuRoot>
         <DropdownMenuTrigger class="account-trigger" :class="{ compact }" :aria-label="`账号菜单：${displayName}`">
-          <UserRound :size="19" />
+          <span class="account-avatar" aria-hidden="true">{{ initial }}</span>
           <span v-if="!compact" class="account-identity"><strong>{{ displayName }}</strong><small>@{{ username }}</small></span>
           <ChevronUp v-if="!compact" :size="15" />
         </DropdownMenuTrigger>
@@ -172,8 +163,7 @@ const navGroups = [
 .sidebar-content {
   display: flex;
   flex-direction: column;
-  flex: 1;
-  min-height: 100%;
+  height: 100%;
 }
 .nav-group {
   display: flex;
@@ -181,11 +171,11 @@ const navGroups = [
   gap: 2px;
 }
 .nav-group + .nav-group {
-  margin-top: 10px;
+  margin-top: 20px;
 }
 .nav-group-label {
-  padding: 2px 10px 4px;
-  font-size: 11px;
+  padding: 0 12px 6px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--muted);
   letter-spacing: 0.02em;
@@ -193,7 +183,7 @@ const navGroups = [
 .nav-group-divider {
   height: 1px;
   background: var(--border);
-  margin: 4px 8px 6px;
+  margin: 0 8px 8px;
 }
 .workspace-return { display: flex; align-items: center; gap: 10px; padding: 10px 8px; margin-bottom: 20px; color: var(--muted); font-size: 13px; text-decoration: none; border-radius: 6px; }
 .workspace-return:hover { color: var(--ink); background: #eceff3; }
@@ -202,7 +192,8 @@ const navGroups = [
 .brand button {
   margin-left: auto;
 }
-.account-footer { padding: 10px 0 0; border-top: 1px solid var(--border); }
+.account-avatar { flex: none; display: grid; place-items: center; width: 30px; height: 30px; background: #dce9ef; color: #255568; border-radius: 50%; font-size: 14px; font-weight: 600; }
+.account-footer { padding: 8px 0 0; border-top: 1px solid var(--border); }
 .account-trigger { display: flex; width: 100%; min-width: 0; align-items: center; gap: 10px; border: 1px solid transparent; border-radius: 6px; padding: 8px; text-align: left; background: transparent; font-weight: 400; }
 .account-trigger:hover, .account-trigger[data-state='open'] { background: #eceff3; border-color: transparent; }
 .account-trigger > svg { flex-shrink: 0; }
@@ -210,6 +201,9 @@ const navGroups = [
 .account-identity { display: grid; flex: 1; min-width: 0; gap: 2px; }
 .account-identity strong { font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-identity small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+@media (max-height: 780px), (max-width: 850px) {
+  .nav-group + .nav-group { margin-top: 12px; }
+}
 @media (max-width: 850px) {
   .account-trigger { min-height: 44px; }
 }

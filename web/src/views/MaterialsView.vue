@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ListToolbar from '../components/ListToolbar.vue';
+import PageHeading from '../components/PageHeading.vue';
 import { useListState } from '../lib/useListState';
 import { useProjectPins } from '../lib/projectPins';
 import PinControl from '../components/PinControl.vue';
@@ -8,7 +10,6 @@ import { useRoute, useRouter } from 'vue-router';
 import {
   FileText,
   Presentation,
-  Search,
   History,
   Archive,
   ArchiveRestore,
@@ -154,10 +155,8 @@ const counts = computed(() => ({
   active: documents.value.filter((d) => !d.archived_at).length,
   archived: documents.value.filter((d) => d.archived_at).length,
 }));
-function setFilter(key: string, value: string) {
-  const query = { ...route.query };
-  query[key] = value;
-  return router.replace({ query });
+function setFilters(values: Record<string, string>) {
+  return router.replace({ query: { ...route.query, ...values } });
 }
 async function create(kind: Document['kind']) {
   if (!canEdit.value || busy.value) return;
@@ -397,12 +396,8 @@ function generated(doc: Document) {
 }
 </script>
 <template>
-  <section class="page materials-page">
-    <PinFeedback />
-    <header class="page-heading">
-      <div>
-        <h1>研究材料</h1>
-      </div>
+  <main class="page materials-page">
+    <PageHeading title="研究材料">
       <DropdownMenuRoot v-if="canEdit"
         ><DropdownMenuTrigger class="primary" :disabled="busy"
           ><Plus :size="16" />新建材料</DropdownMenuTrigger
@@ -428,62 +423,50 @@ function generated(doc: Document) {
           ></DropdownMenuPortal
         ></DropdownMenuRoot
       >
-    </header>
+    </PageHeading>
+    <PinFeedback />
     <p v-if="error" class="error" role="alert">
       {{ error }} <button @click="load">刷新</button>
     </p>
     <p v-if="notice" class="help" role="status">{{ notice }}</p>
-    <div class="materials-tools">
-      <label class="material-search"
-        ><Search :size="16" /><input
-          v-model="search"
-          type="search"
-          aria-label="搜索研究材料"
-          placeholder="搜索标题" @input="setFilter('q', search)" /></label
-      ><AppSelect
-        :model-value="kind"
-        :options="[
-          { value: 'all', label: '全部类型' },
-          { value: 'doc', label: '文档' },
-          { value: 'deck', label: '演示稿' },
-        ]"
-        aria-label="材料类型"
-        @update:model-value="setFilter('kind', $event)"
-      /><AppSelect
-        v-model="sort"
-        :options="[
-          { value: 'updated', label: '最近更新' },
-          { value: 'title', label: '标题排序' },
-        ]"
-        aria-label="材料排序"
-        @update:model-value="setFilter('sort', $event)"
-      /><button
-        class="archive-toggle"
-        :aria-pressed="archived"
-        @click="setFilter('archived', archived ? '0' : '1')"
-      >
-        <Archive :size="15" />{{
-          archived
-            ? '返回当前材料'
-            : `已归档${counts.archived ? `（${counts.archived}）` : ''}`
-        }}
-      </button>
-    </div>
+    <ListToolbar v-model="search" label="搜索研究材料" placeholder="搜索标题"
+      :active="kind !== 'all' || sort !== 'updated'" @update:model-value="setFilters({ q: $event })"
+      @clear="setFilters({ q: '', kind: 'all', sort: 'updated' })">
+      <AppSelect :model-value="kind" aria-label="材料类型" :class="{ 'is-filtered': kind !== 'all' }"
+        :options="[{ value: 'all', label: '全部类型' }, { value: 'doc', label: '文档' }, { value: 'deck', label: '演示稿' }]"
+        @update:model-value="setFilters({ kind: $event })" />
+      <AppSelect :model-value="sort" aria-label="材料排序" :class="{ 'is-filtered': sort !== 'updated' }"
+        :options="[{ value: 'updated', label: '最近更新' }, { value: 'title', label: '标题排序' }]"
+        @update:model-value="setFilters({ sort: $event })" />
+      <template #actions>
+        <button class="filter-toggle" :aria-pressed="archived" :aria-label="archived ? '返回当前材料' : '已归档'"
+          @click="setFilters({ archived: archived ? '0' : '1' })">
+          <Archive :size="16" />
+          <span v-if="archived"><span class="compact-label">返回</span>当前材料</span>
+          <span v-else>已归档<span v-if="counts.archived" class="compact-label">（{{ counts.archived }}）</span></span>
+        </button>
+      </template>
+    </ListToolbar>
     <PageLoading v-if="loading && !loaded" label="正在读取研究材料…" />
-    <template v-else-if="loaded"
-      ><p class="materials-count">
-        {{ archived ? '已归档' : '当前材料' }} {{ filtered.length }} /
-        {{ archived ? counts.archived : counts.active }} 份
-      </p>
-      <div v-if="canEdit && filtered.length" class="material-selection-bar">
-        <label><input type="checkbox" :checked="allVisibleSelected" :indeterminate="!allVisibleSelected && filtered.some(doc => selected.has(doc.id))" :disabled="busy" @change="toggleVisible" />选择当前结果</label>
-        <span v-if="selected.size">已选择 {{ selected.size }} 份</span>
-        <button v-if="selected.size" :disabled="busy" @click="clearSelection">取消选择</button>
+    <template v-else-if="loaded">
+      <div v-if="filtered.length || selected.size" class="material-selection-bar">
+        <label v-if="canEdit && filtered.length">
+          <input type="checkbox" :checked="allVisibleSelected"
+            :indeterminate="!allVisibleSelected && filtered.some(doc => selected.has(doc.id))"
+            :disabled="busy" @change="toggleVisible" />选择当前结果
+        </label>
+        <span v-if="filtered.length" class="materials-count">
+          {{ archived ? '已归档' : '当前材料' }} {{ filtered.length }}<template v-if="kind !== 'all' || search.trim()"> / {{ archived ? counts.archived : counts.active }}</template> 份
+        </span>
       </div>
-      <div v-if="canEdit && selected.size" class="material-batch-actions" aria-label="材料批量操作">
-        <button v-if="selectedDocuments.some(doc => !doc.archived_at)" :disabled="busy" @click="runBatch('archive', selectedDocuments.filter(doc => !doc.archived_at))"><Archive :size="15" />归档所选</button>
-        <button v-if="selectedDocuments.some(doc => doc.archived_at)" :disabled="busy" @click="runBatch('restore', selectedDocuments.filter(doc => doc.archived_at))"><ArchiveRestore :size="15" />恢复归档所选</button>
-        <button :disabled="busy" @click="runBatch('trash', selectedDocuments)"><Trash2 :size="15" />将所选移入回收站</button>
+      <div v-if="canEdit && selected.size" class="selection-actions" role="group" aria-label="材料批量操作">
+        <span>已选择 {{ selected.size }} 份</span>
+        <div class="selection-tools">
+          <button v-if="selectedDocuments.some(doc => !doc.archived_at)" :disabled="busy" @click="runBatch('archive', selectedDocuments.filter(doc => !doc.archived_at))"><Archive :size="15" />归档所选</button>
+          <button v-if="selectedDocuments.some(doc => doc.archived_at)" :disabled="busy" @click="runBatch('restore', selectedDocuments.filter(doc => doc.archived_at))"><ArchiveRestore :size="15" />恢复归档所选</button>
+          <button class="trash-action" aria-label="将所选移入回收站" :disabled="busy" @click="runBatch('trash', selectedDocuments)"><Trash2 :size="16" />移入回收站</button>
+        </div>
+        <button class="icon-button" aria-label="取消选择" title="取消选择" :disabled="busy" @click="clearSelection"><X :size="16" /></button>
       </div>
       <p v-if="batchRunning" class="help" role="status">正在处理 {{ batchProgress.done }} / {{ batchProgress.total }} 份材料…</p>
       <div v-if="batchFailures.length" class="material-batch-failures" role="alert">
@@ -494,15 +477,13 @@ function generated(doc: Document) {
         <article v-for="doc in filtered" :key="doc.id" class="material-row">
           <input v-if="canEdit" class="material-checkbox" type="checkbox" :checked="selected.has(doc.id)" :disabled="busy" :aria-label="`选择：${doc.title}`" @change="toggleSelection(doc.id)" />
           <PinControl kind="document" :resource-id="doc.id" :title="doc.title" />
-          <component
-            :is="doc.kind === 'doc' ? FileText : Presentation"
-            :size="20"
-            class="material-icon"
-          />
+          <span class="material-symbol" :class="doc.kind">
+            <component :is="doc.kind === 'doc' ? FileText : Presentation" :size="17" />
+          </span>
           <div class="material-info">
             <RouterLink
               :to="materialPath(projectId, doc.id, doc.kind)"
-              class="material-title"
+              class="material-title list-title"
               >{{ doc.title }}</RouterLink
             ><small
               >{{ materialKindLabel(doc.kind) }} <span>v{{ doc.version }}</span
@@ -574,7 +555,7 @@ function generated(doc: Document) {
         >
           <header class="rename-heading">
             <div>
-              <DialogTitle class="rename-title">重命名材料</DialogTitle>
+              <DialogTitle class="dialog-title rename-title">重命名材料</DialogTitle>
               <DialogDescription class="rename-description">修改标题会保留内容并记录到版本历史。</DialogDescription>
             </div>
             <DialogClose class="icon-button" aria-label="关闭重命名窗口" :disabled="busy"><X :size="18" /></DialogClose>
@@ -605,96 +586,39 @@ function generated(doc: Document) {
         </DialogContent>
       </DialogPortal>
     </DialogRoot>
-  </section>
+  </main>
 </template>
 <style scoped>
-.materials-tools {
-  display: flex;
-  gap: var(--control-gap);
-  align-items: center;
-  margin-bottom: var(--space-6);
-}
-.material-search {
-  display: flex;
-  flex: 1;
-  max-width: 420px;
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  background: var(--surface);
-  border: 1px solid #d6dbe1;
-  border-radius: 6px;
-  padding: 0 var(--space-3);
-  color: var(--muted);
-}
-.material-search input {
-  border: 0;
-  background: transparent;
-  min-width: 0;
-  min-height: 38px;
-  padding-inline: 0;
-}
-.material-search:focus-within {
-  border-color: var(--accent);
-}
-.materials-tools :deep(.app-select-trigger) {
-  width: 130px;
-}
-.archive-toggle {
-  margin-left: auto;
-  font-size: 13px;
-  color: var(--muted);
-}
-.archive-toggle[aria-pressed='true'] {
-  background: #eef2f5;
-  border-color: #c7d1db;
-  color: var(--ink);
-}
+.materials-page { container: selections / inline-size; }
 .materials-count {
   font-size: 12px;
   color: var(--muted);
-  margin: 0 0 var(--space-3);
+  margin-left: auto;
 }
-.materials-list {
-  display: grid;
-  gap: 2px;
+.material-selection-bar {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
 }
+.material-row + .material-row { border-top: 1px solid var(--divider); }
 .material-row {
   display: flex;
   gap: var(--space-3);
   align-items: center;
-  margin-inline: -8px;
-  padding: var(--space-3) var(--space-2);
-  border-radius: 6px;
+  padding: var(--space-3) 0;
   transition: background-color 120ms ease;
 }
 .material-row:hover, .material-row:focus-within { background: var(--control-hover); }
-.material-selection-bar, .material-batch-actions { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-3); font-size: 13px; }
+.material-selection-bar { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; font-size: 13px; }
 .material-selection-bar label { display: flex; flex-direction: row; align-items: center; gap: var(--space-2); }
 .material-checkbox, .material-selection-bar input { width: 16px; height: 16px; min-height: 16px; flex-shrink: 0; padding: 0; accent-color: var(--accent); }
-.material-batch-actions { padding: var(--space-2); background: var(--control-hover); border-radius: 6px; }
-.material-batch-actions button { font-size: 13px; }
 .material-batch-failures { padding: var(--space-3); margin-bottom: var(--space-3); background: #fff4ee; font-size: 13px; }
 .material-batch-failures > div { display: flex; align-items: center; gap: var(--space-3); }
 .material-batch-failures ul { margin: var(--space-2) 0 0; padding-left: var(--space-5); }
 .material-batch-failures li { margin-bottom: var(--space-1); }
 
-.material-icon {
-  flex-shrink: 0;
-  color: var(--muted);
-}
 .material-info {
   min-width: 0;
   flex: 1;
-}
-.material-title {
-  color: var(--ink);
-  font-weight: 500;
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-.material-title:hover {
-  text-decoration: underline;
 }
 .material-info small {
   display: flex;
@@ -711,12 +635,10 @@ function generated(doc: Document) {
 }
 .material-actions button,
 .material-actions .button {
-  font-size: 12px;
   min-height: 32px;
   padding: var(--space-2);
   border-color: transparent;
   background: transparent;
-  font-weight: 400;
 }
 .material-actions button:hover:not(:disabled),
 .material-actions .button:hover {
@@ -733,7 +655,7 @@ function generated(doc: Document) {
 .rename-overlay { position: fixed; inset: 0; z-index: 120; background: rgb(20 28 36 / 32%); }
 .rename-dialog { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 121; width: min(440px, calc(100vw - 32px)); background: var(--surface); border-radius: 10px; box-shadow: 0 16px 48px rgb(0 0 0 / 16%); }
 .rename-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-4); padding: var(--panel-padding); border-bottom: 1px solid var(--border); }
-.rename-title { margin: 0; font-size: 18px; }
+.rename-title { margin: 0; }
 .rename-description { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
 .rename-form { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--panel-padding); }
 .rename-field { display: flex; flex-direction: column; gap: var(--space-2); font-size: 13px; font-weight: 500; }
@@ -767,31 +689,12 @@ function generated(doc: Document) {
   font-size: 13px;
   font-weight: 500;
 }
-@media (max-width: 850px) {
-  .material-search input {
-    min-height: 42px;
-  }
-}
 @media (max-width: 700px) {
-  .materials-tools {
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .material-search {
-    flex-basis: 100%;
-    max-width: none;
-  }
-  .materials-tools :deep(.app-select-trigger) {
-    width: 120px;
-  }
-  .archive-toggle {
-    margin-left: 0;
-  }
+  .material-selection-bar { gap: 8px; }
   .material-row {
     flex-wrap: wrap;
     gap: var(--space-2);
-    margin-inline: -6px;
-    padding: var(--space-3) 6px;
+    padding-block: var(--space-3);
   }
   .material-info {
     flex-basis: 10rem;

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeading from '../components/PageHeading.vue';
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { api, ApiError } from '../lib/api';
 import { accountKey, memberRoles, projectRoleKey, roleLabels } from '../lib/access';
@@ -334,11 +335,7 @@ function tokenStatus(token: TokenMetadata): string {
 
 <template>
   <main class="page team-page">
-    <header class="page-heading">
-      <div>
-        <h1>成员与访问</h1>
-      </div>
-    </header>
+    <PageHeading title="成员与访问" />
     <p v-if="error" ref="errorPanel" class="error" role="alert" tabindex="-1">
       {{ error }}
     </p>
@@ -346,7 +343,7 @@ function tokenStatus(token: TokenMetadata): string {
     <section class="team-section" aria-labelledby="members-heading">
       <h2 id="members-heading">项目成员</h2>
       <p v-if="loading" class="muted" role="status">正在查询项目成员…</p>
-      <div v-else-if="members.length" class="table-scroll">
+      <div v-else-if="members.length" class="table-scroll list-table">
         <table :class="{ 'managed-members': owner }">
           <thead>
             <tr>
@@ -358,7 +355,7 @@ function tokenStatus(token: TokenMetadata): string {
           </thead>
           <tbody>
             <tr v-for="member in members" :key="member.user_id">
-              <td>{{ member.display_name }}</td>
+              <td><span class="list-title">{{ member.display_name }}</span></td>
               <td>{{ member.username }}</td>
               <td class="member-role">
                 <AppSelect
@@ -385,7 +382,7 @@ function tokenStatus(token: TokenMetadata): string {
           </tbody>
         </table>
       </div>
-      <p v-else-if="!error" class="muted">此项目暂无可查看的成员。</p>
+      <p v-else-if="!error" class="muted">暂无可见成员。</p>
       <p v-if="!owner" class="help">
         项目管理员负责成员角色与邀请。
       </p>
@@ -456,7 +453,7 @@ function tokenStatus(token: TokenMetadata): string {
         </p>
         <p class="help">链接仅展示一次，可供一位成员使用。</p>
       </div>
-      <div v-if="invites.length" class="table-scroll">
+      <div v-if="invites.length" class="table-scroll list-table">
         <table>
           <thead>
             <tr>
@@ -489,16 +486,12 @@ function tokenStatus(token: TokenMetadata): string {
 
     <section v-if="canManageTokens" class="team-section" aria-labelledby="tokens-heading">
       <h2 id="tokens-heading">{{ owner ? '项目实验凭证' : '我的实验凭证' }}</h2>
-      <p v-if="owner" class="muted">
-        查看和撤销全项目 Token，包括成员凭证。此处新建的项目凭证独立于个人成员角色。
-      </p>
-      <p v-else class="muted">
-        为实验脚本或 Agent 生成 Token，或下载已配置的项目 Skill。这里展示你签发的个人凭证。
-      </p>
-      <p class="help">
-        个人凭证绑定成员账号，有效权限随项目角色调整；移出项目或停用账号会撤销凭证。项目管理员也可撤销个人凭证。
-        所有 Token 仅用于当前项目，只能更新各自创建的实验运行及其产物。
-      </p>
+      <p class="help">Token 仅适用于当前项目，只能更新自己创建的运行及产物。</p>
+      <AppDisclosure title="凭证权限与撤销">
+        <p v-if="owner">在此创建的项目凭证独立于成员角色。项目管理员可撤销所有项目和个人凭证。</p>
+        <p v-else>项目管理员可撤销个人凭证。</p>
+        <p>个人凭证的权限随成员角色调整。成员退出项目或账号停用时，凭证自动撤销。</p>
+      </AppDisclosure>
       <form ref="tokenForm" class="team-form" @submit.prevent="createToken">
         <div class="form-grid">
           <label
@@ -545,8 +538,7 @@ function tokenStatus(token: TokenMetadata): string {
           </button>
         </div>
         <p class="help">
-          每次下载会生成独立 Token，沿用上方权限与有效期。
-          下载包内含凭证，请仅交给指定的实验脚本或 Agent。
+          每次下载的 Skill 都包含按上述权限和有效期生成的新 Token，请仅交给指定脚本或 Agent。
         </p>
         <p v-if="bundleNotice" class="notice" role="status">
           {{ bundleNotice }}
@@ -572,7 +564,7 @@ function tokenStatus(token: TokenMetadata): string {
         </p>
         <p class="help">此凭证仅展示一次。请立即复制并存放在安全的位置。</p>
       </div>
-      <div v-if="tokens.length" class="table-scroll">
+      <div v-if="tokens.length" class="table-scroll list-table">
         <table class="token-table">
           <thead>
             <tr>
@@ -588,7 +580,7 @@ function tokenStatus(token: TokenMetadata): string {
           <tbody>
             <tr v-for="token in tokens" :key="token.id">
               <td>
-                {{ token.name }}<br /><code>{{ token.prefix }}…</code>
+                <span class="list-title">{{ token.name }}</span><br /><code>{{ token.prefix }}…</code>
               </td>
               <td v-if="owner" class="token-owner">{{ token.member_user_id ? (token.member_display_name || '项目成员') : '项目凭证' }}</td>
               <td class="permission-cell">
@@ -618,14 +610,6 @@ function tokenStatus(token: TokenMetadata): string {
 </template>
 
 <style scoped>
-.team-page {
-  display: grid;
-  gap: var(--section-gap);
-  grid-template-columns: minmax(0, 1fr);
-}
-.team-page > .page-heading {
-  margin-bottom: 0;
-}
 .team-section,
 .team-form,
 .team-disclosure {
@@ -640,7 +624,7 @@ function tokenStatus(token: TokenMetadata): string {
 .team-section {
   min-width: 0;
 }
-.team-section + .team-section { border-top: 1px solid var(--border); padding-top: var(--space-6); }
+.team-section + .team-section { margin-top: var(--section-gap); border-top: 1px solid var(--border); padding-top: var(--space-6); }
 .team-section h2,
 .team-section p {
   margin: 0;
@@ -710,17 +694,11 @@ function tokenStatus(token: TokenMetadata): string {
   min-width: 6rem;
 }
 @media (max-width: 700px) {
-  .team-page {
-    font-size: 16px;
-  }
   .team-page button,
   .team-page :deep(.app-select-trigger),
   .team-page input:not([type="checkbox"]),
   .token-permissions .checkbox {
     min-height: 44px;
-  }
-  .team-page input:not([type="checkbox"]) {
-    font-size: 16px;
   }
   .role-guide {
     grid-template-columns: 1fr;

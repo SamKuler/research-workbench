@@ -1,3 +1,4 @@
+import type { AccessibleProject } from './access';
 import type { ResultKind, ResultPayload } from './resultTypes';
 export interface ProjectLink {
   label: string;
@@ -194,7 +195,7 @@ export type OverviewRun = Pick<
   | 'unpriced_usage_items'
 >;
 export interface ProjectOverview {
-  project: Project;
+  project: AccessibleProject;
   documents: DocumentSummary[];
   task_counts: { total: number; done: number };
   upcoming_tasks: OverviewTask[];

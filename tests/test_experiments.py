@@ -108,11 +108,22 @@ def test_experiment_trash_restore_purge_preserves_runs(client):
     item = run(client, pid, experiment_id=child['id'])
     root_path = '/api/experiments/' + root['id']
     child_path = '/api/experiments/' + child['id']
+    def grouped(**filters):
+        response = client.get('/api/results', params={
+            'project_id': pid, 'group_by_experiment': True, 'run_id': item['id'], **filters,
+        })
+        assert response.status_code == 200
+        return response.json()[0]
+
     assert client.delete(root_path, params={'version': 1}).status_code == 409
     assert client.delete(child_path, params={'version': 2}).status_code == 409
     assert client.delete(child_path, params={'version': 1}).status_code == 204
+    trashed = grouped(experiment_id=root['id'])
+    assert trashed['parent_id'] == root['id'] and trashed['parent_title'] == root['title']
+    assert trashed['experiment_id'] == child['id'] and trashed['experiment_title'] is None
     assert client.post('/api/runs', json={'project_id': pid, 'name': 'Deleted condition', 'experiment_id': child['id']}).status_code == 404
     assert client.delete(root_path, params={'version': 1}).status_code == 204
+    assert grouped()['parent_id'] == root['id'] and grouped()['parent_title'] is None
     entries = {row['id']: row for row in client.get('/api/trash', params={'project_id': pid}).json()}
     root_stamp, child_stamp = entries[root['id']]['deleted_at'], entries[child['id']]['deleted_at']
     root_trash = '/api/trash/experiment/' + root['id']
@@ -123,11 +134,14 @@ def test_experiment_trash_restore_purge_preserves_runs(client):
     assert client.post(child_trash + '/restore', json={'deleted_at': child_stamp}).status_code == 204
     restored = client.get(child_path).json()
     assert restored['version'] == 3
+    assert grouped()['experiment_title'] == child['title']
     assert client.delete(child_path, params={'version': 3}).status_code == 204
     entry = next(row for row in client.get('/api/trash', params={'project_id': pid}).json() if row['id'] == child['id'])
     assert client.delete(child_trash, params={'deleted_at': entry['deleted_at']}).status_code == 204
     persisted = client.get('/api/runs/' + item['id']).json()
     assert persisted['experiment_id'] is None and persisted['result_id'] == item['result_id']
+    purged = grouped()
+    assert purged['experiment_id'] is None and purged['parent_id'] is None
     assert client.get('/api/results/' + item['result_id']).status_code == 200
 
 
@@ -274,6 +288,12 @@ def test_grouped_results_keep_conditions_together_and_filter_before_pagination(c
     assert client.put('/api/pins/result/' + rest[1]['id'], json={'pinned': True}).status_code == 200
     pinned = client.get('/api/results', params={**query, 'pinned_first': True, 'limit': 2}).json()
     assert [r['key'] for r in pinned] == ['middle', 'summary']
+    for row in (rest[2], rest[3]):
+        assert client.put('/api/pins/result/' + row['id'], json={'pinned': True}).status_code == 200
+        ordered = client.get('/api/results', params={**query, 'pinned_first': True}).json()
+        assert ordered[0]['id'] == row['id']
+        assert [r['key'] for r in ordered if r['parent_id']] == ['middle', 'summary', 'after', 'before']
+    assert [r['key'] for r in ordered[:2]] == ['history', 'unassigned']
 
 
 def test_experiment_reads_live_task_instructions_only_from_its_own_project(client):

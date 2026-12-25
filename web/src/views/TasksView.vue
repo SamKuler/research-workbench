@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ListToolbar from '../components/ListToolbar.vue';
+import PageHeading from '../components/PageHeading.vue';
 import { useProjectPins } from '../lib/projectPins';
 import PinControl from '../components/PinControl.vue';
 import PinFeedback from '../components/PinFeedback.vue';
@@ -13,7 +15,6 @@ import {
   Calendar,
   GripVertical,
   X,
-  Search,
   List,
   Columns3,
   Trash2,
@@ -299,19 +300,32 @@ function populate(task?: Task) {
 }
 function syncSelection() {
   if (!props.itemId) {
-    if (editing.value) {
-      formOpen.value = false;
-      editing.value = null;
-    }
+    formOpen.value = false;
+    editing.value = null;
     return;
   }
-  if (formOpen.value && editing.value?.id === props.itemId) return;
+  if (loading.value) return;
+  if (formOpen.value && (editing.value?.id ?? 'new') === props.itemId) return;
+  if (props.itemId === 'new' && canEdit.value) {
+    populate();
+    return;
+  }
   const task = tasks.value.find((t) => t.id === props.itemId);
   if (task) populate(task);
-  else if (!loading.value) error.value = '此任务不存在或当前账号无权访问。';
+  else error.value = '此任务不存在或当前账号无权访问。';
 }
 watch(() => props.projectId, () => { loading.value = true; void load(); }, { immediate: true });
-watch(() => props.itemId, syncSelection);
+let reloadOnReturn = false;
+watch(() => props.itemId, (id) => {
+  syncSelection();
+  if (!id && reloadOnReturn) {
+    reloadOnReturn = false;
+    void load();
+  }
+});
+watch(canEdit, () => {
+  if (props.itemId === 'new') syncSelection();
+});
 const timer = setInterval(() => {
   if (!document.hidden && !formOpen.value && !bulkBusy.value && !selected.value.length) void load();
 }, 5000);
@@ -328,20 +342,19 @@ function beforeUnload(e: BeforeUnloadEvent) {
 }
 window.addEventListener('beforeunload', beforeUnload);
 async function open(task?: Task) {
-  if (task) {
-    listState.captureScroll();
-    await router.push(taskLocation(task.id));
-    return;
-  }
-  if (!canLeave()) return;
-  formOpen.value = false;
-  if (props.itemId) await router.push(taskLocation());
-  populate();
+  listState.captureScroll();
+  await router.push(taskLocation(task?.id ?? 'new'));
 }
-async function close() {
-  if (busy.value) return;
-  if (props.itemId) await router.push(taskLocation());
-  else if (canLeave()) formOpen.value = false;
+function returnToList() {
+  const list = taskLocation();
+  if (window.history.state?.back === router.resolve(list).fullPath) router.back();
+  else void router.replace(list);
+}
+function finishEdit() {
+  formOpen.value = false;
+  editing.value = null;
+  reloadOnReturn = true;
+  returnToList();
 }
 function parseOptionalFloat(raw: string | number, label: string): number | null {
   const trimmed = normalizeDraftScalar(raw);
@@ -432,11 +445,7 @@ async function save() {
       if (Object.keys(changes).length)
         await patch(`/tasks/${original.id}`, { ...changes, version: original.version });
     } else await post('/tasks', { ...body, project_id: props.projectId });
-    formOpen.value = false;
-    editing.value = null;
-    if (props.itemId)
-      await router.replace(taskLocation());
-    await load();
+    finishEdit();
   } catch (e: any) {
     error.value = e.message;
     await inspectConflict(e);
@@ -453,11 +462,8 @@ async function remove() {
   try {
     await api(`/tasks/${task.id}?version=${task.version}`, { method: 'DELETE' });
     tasks.value = tasks.value.filter(item => item.id !== task.id);
-    formOpen.value = false;
-    editing.value = null;
     notice.value = '任务已移入回收站。';
-    await router.replace(taskLocation());
-    await load();
+    finishEdit();
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : '移入回收站失败，请重试。';
     await inspectConflict(cause);
@@ -482,10 +488,7 @@ async function claim() {
   error.value = '';
   try {
     await post(`/tasks/${editing.value.id}/claim`, {});
-    formOpen.value = false;
-    editing.value = null;
-    await router.replace(taskLocation());
-    await load();
+    finishEdit();
   } catch (e: any) {
     error.value = e.message;
   } finally {
@@ -605,6 +608,7 @@ function drop(event: DragEvent, status: Task['status']) {
   );
   if (task) void move(task, status);
 }
+const hasFilters = computed(() => filter.value !== 'all' || milestoneFilter.value !== 'all' || ownership.value !== 'all');
 const visible = computed(() =>
   tasks.value
     .filter(
@@ -627,69 +631,59 @@ const taskRuns = computed(() =>
 );
 </script>
 <template>
-  <section class="page wide tasks-page">
-    <PinFeedback />
-    <header class="page-heading">
-      <div>
-        <h1>任务</h1>
-        <p>
-          {{ tasks.length }} 项任务 ·
-          {{ tasks.filter((t) => t.status === 'done').length }} 项完成
-        </p>
-      </div>
+  <main class="page wide tasks-page">
+    <PageHeading title="任务">
+      <template v-if="tasks.length" #meta>
+        <span v-if="search || hasFilters" role="status">匹配 {{ visible.length }} / {{ tasks.length }}</span>
+        <span v-else>已完成 {{ tasks.filter(t => t.status === 'done').length }} / {{ tasks.length }}</span>
+      </template>
       <button v-if="canEdit" class="primary" :disabled="loading" @click="open()">
         <Plus :size="16" />新建任务
       </button>
-    </header>
+    </PageHeading>
+    <PinFeedback />
     <p v-if="notice" class="notice" role="status">{{ notice }}</p>
     <p v-if="error && !formOpen" class="error" role="alert">{{ error }}</p>
-    <div class="task-controls">
-      <AppSelect v-model="ownership" aria-label="任务归属" :options="[{ value: 'all', label: '全部任务' }, { value: 'mine', label: '我的任务' }]" />
-      <label class="search-field"
-        ><Search :size="16" /><input
-          v-model="search"
-          aria-label="搜索任务"
-          placeholder="搜索任务"
-          type="search"
-      /></label>
-      <label class="filter-field"
-        ><span class="visually-hidden">筛选状态</span
-        ><AppSelect v-model="filter" aria-label="筛选状态" :options="[{ value: 'all', label: '全部状态' }, ...states.map(value => ({ value, label: statusNames[value] }))]" /></label
-      >
-      <label class="filter-field"><span class="visually-hidden">筛选里程碑</span><AppSelect :model-value="milestoneFilter" :options="milestoneOptions" aria-label="筛选里程碑" @update:model-value="setMilestoneFilter" /></label>
-      <div class="view-switch" aria-label="任务视图">
-        <button
-          :class="{ selected: view === 'list' }"
-          :aria-pressed="view === 'list'"
-          @click="setView('list')"
-        >
-          <List :size="16" />列表</button
-        ><button
-          :class="{ selected: view === 'board' }"
-          :aria-pressed="view === 'board'"
-          @click="setView('board')"
-        >
-          <Columns3 :size="16" />看板
-        </button>
-      </div>
-    </div>
-    <div v-if="search || filter !== 'all' || milestoneFilter !== 'all' || ownership !== 'all'" class="task-filter-summary">
-      <span role="status">当前 {{ visible.length }} / 共 {{ tasks.length }} 项任务</span>
-      <button class="text-button" @click="clearFilters">清除筛选</button>
-    </div>
-    <div v-if="canEdit && selected.length" class="task-bulk" aria-label="批量任务操作">
+    <ListToolbar v-model="search" label="搜索任务" :active="hasFilters" @clear="clearFilters">
+      <AppSelect v-model="ownership" aria-label="任务归属" :class="{ 'is-filtered': ownership !== 'all' }"
+        :options="[{ value: 'all', label: '全部任务' }, { value: 'mine', label: '我的任务' }]" />
+      <AppSelect v-model="filter" aria-label="筛选状态" :class="{ 'is-filtered': filter !== 'all' }"
+        :options="[{ value: 'all', label: '全部状态' }, ...states.map(value => ({ value, label: statusNames[value] }))]" />
+      <AppSelect :model-value="milestoneFilter" :options="milestoneOptions" aria-label="筛选里程碑"
+        class="wide-filter" :class="{ 'is-filtered': milestoneFilter !== 'all' }" @update:model-value="setMilestoneFilter" />
+      <template #actions>
+        <div class="view-switch" role="group" aria-label="任务视图">
+          <button :class="{ selected: view === 'list' }" :aria-pressed="view === 'list'"
+            aria-label="列表" title="列表" @click="setView('list')">
+            <List :size="16" /><span>列表</span>
+          </button>
+          <button :class="{ selected: view === 'board' }" :aria-pressed="view === 'board'"
+            aria-label="看板" title="看板" @click="setView('board')">
+            <Columns3 :size="16" /><span>看板</span>
+          </button>
+        </div>
+      </template>
+    </ListToolbar>
+    <div v-if="canEdit && selected.length" class="selection-actions task-bulk" role="group" aria-label="批量任务操作">
       <span>已选 {{ selected.length }} 项</span>
-      <AppSelect v-model="bulkStatus" aria-label="批量状态" :disabled="bulkBusy" :options="[{ value: '', label: '选择状态' }, ...states.map(value => ({ value, label: statusNames[value] }))]" />
-      <button :disabled="bulkBusy || !bulkStatus" @click="bulk('status')">修改状态</button>
-      <AppSelect v-model="bulkAssignee" aria-label="批量负责人" :disabled="bulkBusy" :options="[{ value: '', label: '选择负责人' }, { value: 'none', label: '取消分配' }, ...members.map(member => ({ value: member.id, label: member.display_name }))]" />
-      <button :disabled="bulkBusy || !bulkAssignee" @click="bulk('assignee')">分配负责人</button>
-      <button :disabled="bulkBusy" @click="bulk('trash')">移入回收站</button>
-      <button :disabled="bulkBusy" @click="selected = []; bulkFailures = []">取消选择</button>
+      <div class="action-pair">
+        <AppSelect v-model="bulkStatus" aria-label="批量状态" :disabled="bulkBusy"
+          :options="[{ value: '', label: '选择状态' }, ...states.map(value => ({ value, label: statusNames[value] }))]" />
+        <button :disabled="bulkBusy || !bulkStatus" @click="bulk('status')">修改状态</button>
+      </div>
+      <div class="action-pair">
+        <AppSelect v-model="bulkAssignee" aria-label="批量负责人" :disabled="bulkBusy"
+          :options="[{ value: '', label: '选择负责人' }, { value: 'none', label: '取消分配' }, ...members.map(member => ({ value: member.id, label: member.display_name }))]" />
+        <button :disabled="bulkBusy || !bulkAssignee" @click="bulk('assignee')">分配负责人</button>
+      </div>
+      <button class="trash-action" :disabled="bulkBusy" @click="bulk('trash')"><Trash2 :size="16" />移入回收站</button>
+      <button class="icon-button" aria-label="取消选择" title="取消选择" :disabled="bulkBusy"
+        @click="selected = []; bulkFailures = []"><X :size="16" /></button>
     </div>
     <ul v-if="bulkFailures.length" class="error" role="alert"><li v-for="failure in bulkFailures" :key="failure.id">{{ failure.title }}：{{ failure.message }}</li></ul>
     <p v-if="loading" class="muted">正在读取任务…</p>
     <template v-else>
-      <div v-if="view === 'list'" ref="listScroll" class="task-list-scroll">
+      <div v-if="view === 'list'" ref="listScroll" class="task-list-scroll list-table">
         <table class="task-table">
           <thead>
             <tr>
@@ -706,14 +700,23 @@ const taskRuns = computed(() =>
             <tr v-for="task in visible" :key="task.id">
               <td v-if="canEdit" class="selection-col"><input v-model="selected" type="checkbox" :value="task.id" :aria-label="`选择任务 ${task.title}`" :disabled="bulkBusy" /></td>
               <td>
-                <div class="task-title-actions"><PinControl kind="task" :resource-id="task.id" :title="task.title" /><button class="task-name" @click="open(task)">
-                  {{ task.title }}
-                </button><span v-if="task.agent_instructions?.trim()" class="agent-pill" title="已填写 Agent 执行指令">Agent</span></div>
-                <p v-if="task.milestone_id" class="task-milestone"><RouterLink v-if="milestoneNames.has(task.milestone_id)" :to="`/projects/${projectId}/roadmap/${task.milestone_id}`">{{ milestoneNames.get(task.milestone_id) }}</RouterLink><span v-else>里程碑暂不可用</span></p>
-                <p v-if="task.description" class="task-summary">
-                  {{ task.description }}
-                </p>
-                <p class="task-mobile-people">{{ task.assignee_name || '未分配' }}<span v-if="task.claimed_at"> · {{ task.claimed_by_token_id ? 'Token · ' : '' }}{{ task.claimant_name }} 领取</span><span v-if="task.due_at"> · {{ date(task.due_at) }}</span></p>
+                <div class="task-title-actions">
+                  <PinControl kind="task" :resource-id="task.id" :title="task.title" />
+                  <div class="task-title-copy">
+                    <div class="task-label">
+                      <button class="task-name list-title" @click="open(task)">{{ task.title }}</button>
+                      <span v-if="task.agent_instructions?.trim()" class="agent-pill" title="已填写 Agent 执行指令">Agent</span>
+                      <span class="task-mobile-people list-meta">
+                        {{ task.assignee_name || '未分配' }}<span v-if="task.claimed_at"> · {{ task.claimed_by_token_id ? 'Token · ' : '' }}{{ task.claimant_name }} 领取</span><span v-if="task.due_at"> · {{ date(task.due_at) }}</span>
+                      </span>
+                    </div>
+                    <p v-if="task.milestone_id" class="task-milestone list-meta">
+                      <RouterLink v-if="milestoneNames.has(task.milestone_id)" :to="`/projects/${projectId}/roadmap/${task.milestone_id}`">{{ milestoneNames.get(task.milestone_id) }}</RouterLink>
+                      <span v-else>里程碑暂不可用</span>
+                    </p>
+                    <p v-if="task.description" class="task-summary list-meta">{{ task.description }}</p>
+                  </div>
+                </div>
               </td>
               <td class="task-people"><span>{{ task.assignee_name || '未分配' }}</span><small v-if="task.claimed_at">{{ task.claimed_by_token_id ? 'Token · ' : '' }}{{ task.claimant_name || '领取者' }} · {{ date(task.claimed_at) }}</small></td>
               <td>
@@ -726,7 +729,7 @@ const taskRuns = computed(() =>
                   { p0: '高', p1: '普通', p2: '低' }[task.priority]
                 }}</span>
               </td>
-              <td class="task-deadline">
+              <td class="task-deadline list-meta">
                 {{ task.due_at ? date(task.due_at) : '—' }}
               </td>
               <td class="task-budget-col">
@@ -774,7 +777,7 @@ const taskRuns = computed(() =>
                 }}</span
                 ><GripVertical v-if="canEdit" :size="14" />
               </div>
-              <button class="task-card-open" @click="open(task)"><strong>{{ task.title }}</strong></button>
+              <button class="task-card-open" @click="open(task)"><strong class="list-title">{{ task.title }}</strong></button>
               <span v-if="task.milestone_id" class="task-milestone">{{ milestoneNames.get(task.milestone_id) || '里程碑暂不可用' }}</span>
               <p v-if="task.description">{{ task.description }}</p>
               <div class="task-people"><span>{{ task.assignee_name || '未分配' }}</span><small v-if="task.claimed_at">领取：{{ task.claimed_by_token_id ? 'Token · ' : '' }}{{ task.claimant_name }} · {{ date(task.claimed_at) }}</small></div>
@@ -794,13 +797,13 @@ const taskRuns = computed(() =>
         </section>
       </div>
     </template>
-    <DialogRoot :open="formOpen" @update:open="(value) => { if (!value) void close(); }">
+    <DialogRoot :open="formOpen" @update:open="(value) => { if (!value && !busy) returnToList(); }">
       <DialogPortal>
         <DialogOverlay class="drawer-backdrop" />
         <DialogContent class="edit-drawer task-drawer">
           <DialogDescription class="visually-hidden">查看任务信息、实验状态与预算。</DialogDescription>
           <header>
-            <DialogTitle as="h2">
+            <DialogTitle class="dialog-title" as="h2">
               {{ canEdit ? (editing ? '编辑任务' : '新建任务') : '任务详情' }}
             </DialogTitle>
             <DialogClose class="icon-button" aria-label="关闭任务表单" :disabled="busy">
@@ -852,10 +855,10 @@ const taskRuns = computed(() =>
                 rows="6"
                 class="agent-instructions-input"
                 :readonly="!canEdit || busy"
-                placeholder="写给 Agent 直接读取并执行的详细要求：运行命令、参数与环境、分项上报与预算要求、交付标准与验收条件…"
+                placeholder="运行命令、环境与参数、预算、上报要求和验收标准"
               />
               <p class="help agent-instructions-help">
-                Agent 可通过 SDK 读取 <code>task["agent_instructions"]</code> 获取可执行细则与交付要求。
+                SDK 字段 <code>task["agent_instructions"]</code>
                 <span v-if="copyInstructionsStatus" role="status">{{ copyInstructionsStatus }}</span>
               </p>
             </div>
@@ -879,14 +882,11 @@ const taskRuns = computed(() =>
                   v-model="form.budget_usd"
                   type="text"
                   inputmode="decimal"
-                  placeholder="可选；填写子项预算后留空可自动汇总"
+                  placeholder="留空时汇总子项预算"
               /></label>
               <section class="budget-breakdown-editor" aria-label="子项预算拆分">
                 <div class="breakdown-editor-head">
-                  <div>
-                    <h3>子项预算拆分</h3>
-                    <p class="help">按自由标签 <code>component</code> × <code>resource</code> 拆分预算与用量上限。</p>
-                  </div>
+                  <h3>子项预算与用量上限</h3>
                   <button
                     v-if="canEdit"
                     type="button"
@@ -998,7 +998,6 @@ const taskRuns = computed(() =>
                     </div>
                   </div>
                 </div>
-                <p v-else class="help breakdown-empty">暂未拆分预算子项。</p>
               </section>
               <p v-if="editing" class="help">
                 任务 ID：<code>{{ editing.id }}</code>
@@ -1047,15 +1046,17 @@ const taskRuns = computed(() =>
         </DialogContent>
       </DialogPortal>
     </DialogRoot>
-  </section>
+  </main>
 </template>
 
 <style scoped>
-.task-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
-.task-bulk :deep(.app-select-trigger), .task-controls > :deep(.app-select-trigger) { width: auto; min-width: 120px; }
+@container tasks (max-width: 800px) {
+  .task-bulk .action-pair { order: 1; flex: 1 1 252px; }
+  .task-bulk .action-pair :deep(.app-select-trigger) { flex: 1; }
+  .task-bulk .action-pair > button:last-child { width: 96px; }
+}
 .task-mobile-people { display: none; }
-.task-table { min-width: 640px; }
-.task-table th { width: auto; }
+.task-table { overflow-wrap: anywhere; }
 .task-table th.selection-col { width: 40px; }
 .task-table th.task-title-col { width: 34%; }
 .task-table th.task-people-col { width: 20%; }
@@ -1063,7 +1064,7 @@ const taskRuns = computed(() =>
 .task-table th.task-budget-col { width: 10%; }
 .selection-col input, .task-meta input { width: 16px; height: 16px; accent-color: var(--accent); }
 .task-meta input { position: relative; z-index: 1; }
-.task-people { min-width: 115px; font-size: 12px; }
+.task-people { min-width: 115px; }
 .task-people span, .task-people small { display: block; }
 .task-people small { color: var(--muted); margin-top: 4px; }
 .task-release, .task-execution { display: grid; gap: var(--space-3); margin-top: var(--space-6); padding-top: var(--space-4); border-top: 1px solid var(--border); }
@@ -1075,7 +1076,9 @@ const taskRuns = computed(() =>
 .task-conflict table { width: 100%; table-layout: fixed; font-size: 12px; }
 .task-conflict td, .task-conflict th { overflow-wrap: anywhere; white-space: pre-wrap; padding: 6px; vertical-align: top; }
 .task-conflict button { margin: 12px 8px 0 0; }
-.task-title-actions { display: flex; align-items: flex-start; gap: 4px; }
+.task-title-actions { display: flex; align-items: flex-start; gap: var(--space-1); }
+.task-title-copy { flex: 1; min-width: 0; }
+.task-label { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
 .task-title-actions :deep(.pin-control), .task-title-actions :deep(.pin-indicator) { margin: -5px 0 -5px -8px; }
 .task-card { position: relative; }
 .task-card-open { padding: 0; border: 0; background: transparent; white-space: normal; text-align: left; }
@@ -1086,15 +1089,14 @@ const taskRuns = computed(() =>
 
 .task-milestone { margin: 4px 0; color: var(--muted); font-size: 12px; }
 .task-milestone a { color: var(--muted); }
-.task-controls { flex-wrap: wrap; }
 .task-delete-area { margin-top: var(--space-6); padding-top: var(--space-4); border-top: 1px solid var(--border); }
 .delete-task { display: inline-flex; align-items: center; gap: var(--space-2); padding-inline: 8px; border-color: transparent; background: transparent; color: var(--danger, #b83a3a); }
 .delete-task:hover:not(:disabled) { background: #fdf1f2; border-color: transparent; }
 .task-delete-area .help { margin-bottom: 0; }
-.task-filter-summary { display: flex; align-items: center; gap: 12px; margin: -4px 0 12px; color: var(--muted); font-size: 12px; }
+
 .task-drawer { width: min(500px, 100%); }
-.agent-pill { display: inline-flex; align-items: center; font-size: 11px; font-weight: 400; padding: 1px 6px; border-radius: 4px; background: #e9edf2; color: #536575; white-space: nowrap; flex-shrink: 0; margin-top: 2px; }
-.budget-subcount { display: block; margin-top: 2px; font-size: 11px; color: var(--muted); }
+.agent-pill { display: inline-flex; align-items: center; font: var(--font-meta); padding: 1px 6px; border-radius: 4px; background: #e9edf2; color: #536575; white-space: nowrap; flex-shrink: 0; }
+.budget-subcount { display: block; margin-top: 2px; font: var(--font-meta); color: var(--muted); }
 .agent-instructions-block { display: grid; gap: 6px; }
 .agent-instructions-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .agent-instructions-label { display: inline; font-size: 13px; font-weight: 500; color: #37414c; margin: 0; }
@@ -1104,9 +1106,8 @@ const taskRuns = computed(() =>
 .agent-instructions-help { margin: 2px 0 0; }
 .mini-button { min-height: 32px; padding: 5px 10px; font-size: 12px; }
 .budget-breakdown-editor { display: grid; gap: var(--space-3); padding-top: var(--space-5); border-top: 1px solid var(--border); }
-.breakdown-editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.breakdown-editor-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
 .breakdown-editor-head h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--ink); }
-.breakdown-editor-head .help { margin: 4px 0 0; }
 .breakdown-sum-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin: 0; font-size: 12px; color: var(--ink); font-variant-numeric: tabular-nums; }
 .breakdown-sum-bar .text-button { font-size: 12px; }
 .breakdown-rows { display: grid; border-top: 1px solid var(--border); }
@@ -1121,20 +1122,19 @@ const taskRuns = computed(() =>
 .limit-list-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--muted); }
 .limit-list-head .text-button { font-size: 12px; gap: 4px; }
 .limit-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 32px; gap: var(--space-2); align-items: center; }
-.breakdown-empty { margin: 0; }
 @media (max-width: 560px) {
   .breakdown-grid-2, .breakdown-grid-3 { grid-template-columns: 1fr; }
 }
 @media (max-width: 850px) {
   .task-title-actions :deep(.pin-control), .task-title-actions :deep(.pin-indicator) { margin: -9px 0 -9px -8px; }
 }
-@media (max-width: 700px) {
-  .task-table { min-width: 0; }
+@container tasks (max-width: 760px) {
   .task-table th.task-title-col { width: auto; }
   .task-table th.task-status-col { width: 76px; }
   .task-table th.selection-col { width: 34px; }
   .task-people-col, .task-table .task-people, .task-deadline-col, .task-deadline { display: none; }
-  .task-mobile-people { display: block; margin: 5px 0 0; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
-  .filter-field { max-width: none; flex: 1; min-width: 140px; }
+  .task-table tbody td { vertical-align: top; }
+  .task-name { flex-basis: 100%; }
+  .task-mobile-people { display: block; overflow-wrap: anywhere; }
 }
 </style>

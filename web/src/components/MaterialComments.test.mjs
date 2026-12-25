@@ -105,8 +105,11 @@ test('a new comment deep link refreshes the already-open document and reveals th
 });
 test('mobile mention menu stays inside the viewport and returns focus to the composer', async () => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const input = textarea('添加评论'); await caret(input, '请核对 ', 4);
-  await page.getByRole('combobox', { name: '选择要提及的成员' }).click();
+  // Changing the dialog mode replaces the desktop textarea.
+  const drawer = page.locator('.comments-drawer');
+  const input = drawer.getByLabel('添加评论', { exact: true });
+  await caret(input, '请核对 ', 4);
+  await drawer.getByRole('combobox', { name: '选择要提及的成员' }).click();
   const rect = await page.getByRole('listbox').boundingBox();
   assert.ok(rect.x >= 0 && rect.y >= 0 && rect.x + rect.width <= 390 && rect.y + rect.height <= 844);
   await page.getByRole('option', { name: 'Bob (@bob)', exact: true }).click();

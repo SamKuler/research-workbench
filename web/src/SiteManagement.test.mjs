@@ -47,7 +47,7 @@ beforeEach(async () => {
         running_runs: [],
       };
     } else if (url.pathname.startsWith('/api/projects/')) result = listedProjects.find(project => project.id === url.pathname.split('/')[3]);
-    else if (url.pathname === '/api/budget') result = { budget_usd: null, allocated_usd: 0, spent_usd: 0, remaining_usd: null, unreported_runs: 0, unconverted_items: 0, native_costs: { USD: 0, CNY: 0 } };
+    else if (url.pathname === '/api/budget') result = { tasks: [], expenses: [], unallocated_usd: null, budget_usd: null, allocated_usd: 0, spent_usd: 0, remaining_usd: null, unreported_runs: 0, unconverted_items: 0, native_costs: { USD: 0, CNY: 0 } };
     else result = [];
     return route.fulfill({ json: result });
   });
@@ -138,4 +138,52 @@ test('account settings can open project creation in the project workspace', asyn
   await page.getByRole('button', { name: '取消', exact: true }).click();
   await page.getByRole('heading', { name: 'Synthetic alpha', exact: true }).waitFor();
   assert.equal(await page.getByRole('heading', { name: '开始一个研究项目', exact: true }).count(), 0);
+});
+
+test('workspace titles and toolbars stay aligned with and without actions on desktop and mobile', async () => {
+  const baseline = new Map();
+  for (const path of ['alpha/experiments', 'alpha/runs', 'alpha/results', 'alpha/budget', 'alpha/roadmap', 'beta/tasks']) {
+    await page.goto(`${base}/projects/${path}`);
+    const heading = page.getByRole('heading', { level: 1 });
+    await heading.waitFor();
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [1440, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      const box = await heading.evaluate(title => {
+        const rect = title.getBoundingClientRect();
+        const toolbar = title.closest('header').getBoundingClientRect();
+        return { x: rect.x, y: rect.y, textHeight: rect.height, toolbarHeight: toolbar.height };
+      });
+      if (!baseline.has(width)) baseline.set(width, box);
+      else assert.deepEqual(box, baseline.get(width), `${path} at ${width}px`);
+    }
+  }
+});
+
+test('list controls align across pages and clearing a query keeps the search box focused', async () => {
+  const baseline = new Map();
+  for (const path of ['experiments', 'runs', 'results', 'tasks', 'materials', 'references', 'roadmap', 'trash']) {
+    await page.goto(`${base}/projects/alpha/${path}`);
+    const toolbar = page.getByRole('search');
+    const search = toolbar.getByRole('searchbox');
+    await search.waitFor();
+    for (const width of [1440, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      const box = await toolbar.boundingBox();
+      if (!baseline.has(width)) baseline.set(width, box);
+      else assert.deepEqual(box, baseline.get(width), `${path} at ${width}px`);
+      const input = await search.boundingBox();
+      assert.equal(input.x, box.x);
+      assert.equal(input.y, box.y);
+      for (const filter of await toolbar.getByRole('combobox').all()) {
+        const select = await filter.boundingBox();
+        assert.equal(select.height, input.height);
+        assert.ok(select.y >= input.y && select.x + select.width <= box.x + box.width);
+      }
+    }
+    await search.fill('query');
+    await toolbar.getByRole('button', { name: '清除筛选' }).click();
+    await page.waitForFunction(() => document.activeElement?.type === 'search' && document.activeElement.value === '');
+    assert.deepEqual(await toolbar.boundingBox(), baseline.get(320));
+  }
 });

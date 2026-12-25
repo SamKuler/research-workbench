@@ -7,7 +7,7 @@ import PageLoading from './PageLoading.vue';
 import ResultContent from './ResultContent.vue';
 import AppSelect from './ui/AppSelect.vue';
 import type { Result } from '../lib/types';
-const props = withDefaults(defineProps<{ resultId: string; projectId?: string; revision?: number | null; embedded?: boolean; allowVersionSelection?: boolean; autoRefresh?: boolean; refreshKey?: number }>(), { embedded: false, allowVersionSelection: true, autoRefresh: true });
+const props = withDefaults(defineProps<{ resultId: string; projectId?: string; revision?: number | null; embedded?: boolean; hideTitle?: boolean; allowVersionSelection?: boolean; autoRefresh?: boolean; refreshKey?: number }>(), { embedded: false, allowVersionSelection: true, autoRefresh: true });
 const emit = defineEmits<{ loaded: [result: Result | undefined] }>();
 const result = ref<Result>(), error = ref(''), loading = ref(true), selected = ref('latest');
 const versions = ref<Pick<Result, 'revision' | 'created_at' | 'status'>[]>([]), versionsLoading = ref(false), versionsError = ref(''), moreVersions = ref(false);
@@ -107,7 +107,7 @@ onUnmounted(() => { request++; versionRequest++; clearInterval(timer); });
     <PageLoading v-else-if="loading && !result" label="正在读取结果…" compact />
     <template v-if="result">
       <header>
-        <div><strong>{{ result.title }}</strong><small>{{ kindLabels[result.kind || 'classification'] }} · {{ status }} · {{ date(result.created_at) }}</small></div>
+        <div><strong v-if="!hideTitle">{{ result.title }}</strong><small>{{ kindLabels[result.kind || 'classification'] }} · {{ status }} · {{ date(result.created_at) }}</small></div>
         <span class="reference-mode"><Pin v-if="activeRevision" :size="13" /><RefreshCw v-else :size="13" />{{ activeRevision ? `固定 v${result.revision}` : `实时 v${result.revision}` }}</span>
       </header>
       <p v-if="description" class="result-description">{{ description }}</p>
@@ -146,8 +146,8 @@ onUnmounted(() => { request++; versionRequest++; clearInterval(timer); });
 .result-card { border: 0; border-radius: 0; padding: 0; background: transparent; overflow: visible; }
 .result-card > header { flex-wrap: wrap; margin-bottom: var(--space-4); }
 .result-card > header > div { min-width: 0; overflow-wrap: anywhere; }
-.result-card > header strong { font-size: 22px; line-height: 1.4; }
-.result-card.embedded > header strong { font-size: 16px; }
+.result-card > header small:only-child { margin-top: 0; }
+.result-card > header strong { font-size: 16px; font-weight: 600; line-height: 1.4; }
 .result-card.embedded > header { margin-bottom: var(--space-3); }
 .result-description { max-width: 75ch; margin: 0 0 var(--space-5); color: var(--muted); font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
 .result-tools { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-3) var(--space-5); margin-top: var(--space-5); padding-top: var(--space-3); border-top: 1px solid var(--border); font-size: 12px; }

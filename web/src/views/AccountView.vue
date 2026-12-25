@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import PageHeading from '../components/PageHeading.vue';
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import PageLoading from '../components/PageLoading.vue';
@@ -138,7 +139,7 @@ onBeforeUnmount(() => { controller.abort(); clearPasswords(); sessions.value = [
 
 <template>
   <main class="page account-page">
-    <header class="page-heading"><h1>个人设置</h1></header>
+    <PageHeading title="个人设置" />
     <nav class="account-nav" aria-label="个人设置分区">
       <RouterLink to="/account#profile">基本资料</RouterLink>
       <RouterLink to="/account#security">密码</RouterLink>
@@ -182,7 +183,7 @@ onBeforeUnmount(() => { controller.abort(); clearPasswords(); sessions.value = [
         <PageLoading v-if="sessionsLoading" compact label="正在读取登录设备…" />
         <ul v-else-if="sessions.length" class="session-list">
           <li v-for="session in sessions" :key="session.id" class="session-row">
-            <div class="session-info"><strong>{{ session.current ? '当前设备' : '其他设备' }}</strong><p class="session-agent">{{ session.user_agent || '设备信息暂缺' }}</p><p class="help">IP：{{ session.ip_address || '暂无记录' }}<br />登录：{{ accountDate(session.created_at) }}<br />最近活动：{{ accountDate(session.last_seen_at) }}<br />到期：{{ accountDate(session.expires_at) }}</p></div>
+            <div class="session-info"><strong class="list-title">{{ session.current ? '当前设备' : '其他设备' }}</strong><p class="session-agent">{{ session.user_agent || '设备信息暂缺' }}</p><p class="help">IP：{{ session.ip_address || '暂无记录' }}<br />登录：{{ accountDate(session.created_at) }}<br />最近活动：{{ accountDate(session.last_seen_at) }}<br />到期：{{ accountDate(session.expires_at) }}</p></div>
             <button :disabled="!!sessionBusy || passwordBusy" @click="revoke(session)">{{ sessionBusy === session.id ? '正在退出…' : session.current ? '退出当前设备' : '退出设备' }}</button>
           </li>
         </ul>
@@ -210,7 +211,6 @@ onBeforeUnmount(() => { controller.abort(); clearPasswords(); sessions.value = [
 .session-row .help { margin-bottom: 0; }
 @media (max-width: 600px) {
   .account-page button, .account-page input { min-height: 44px; }
-  .account-page input { font-size: 16px; }
   .session-row { flex-direction: column; gap: var(--space-2); }
   .session-row > button { align-self: flex-end; }
 }

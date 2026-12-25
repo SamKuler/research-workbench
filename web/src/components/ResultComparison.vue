@@ -94,13 +94,36 @@ const rows = computed(() => {
     <p v-if="resultIds.length > 6" class="muted">当前展示前 6 份结果。</p>
     <p v-if="!ids.length" class="muted">选择结果后可并排查看。</p>
     <div v-if="rows.length" class="comparison-table" tabindex="0" aria-label="按指标名称与单位比较，可横向滚动">
-      <table><caption>指标对照 · 按指标标识与单位分组</caption><thead><tr><th scope="col">指标</th><th scope="col">单位</th><th v-for="result in metricResults" :key="result.id" scope="col">{{ result.title }}<small>{{ entries[result.id]?.selected === 'latest' ? '实时' : '固定' }} v{{ result.revision }}</small></th></tr></thead>
-        <tbody><tr v-for="row in rows" :key="JSON.stringify([row.key, row.unit])"><th scope="row">{{ row.label }}<small v-if="row.label !== row.key">{{ row.key }}</small></th><td>{{ row.unit || '未标注' }}</td><td v-for="result in metricResults" :key="result.id">{{ row.cells[result.id]?.display ?? '—' }}<small v-if="row.cells[result.id] && row.cells[result.id]!.direction !== 'none'">{{ directionLabels[row.cells[result.id]!.direction] }}</small></td></tr></tbody>
+      <table :style="{ '--columns': metricResults.length + 1 }">
+        <caption>指标对照 · 按指标标识与单位分组</caption>
+        <thead>
+          <tr>
+            <th scope="col">指标<small>单位</small></th>
+            <th v-for="result in metricResults" :key="result.id" scope="col">
+              {{ result.title }}
+              <small>{{ entries[result.id]?.selected === 'latest' ? '实时' : '固定' }} v{{ result.revision }}</small>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in rows" :key="JSON.stringify([row.key, row.unit])">
+            <th scope="row">
+              {{ row.label }}<small v-if="row.label !== row.key">{{ row.key }}</small>
+              <small>{{ row.unit || '未标注' }}</small>
+            </th>
+            <td v-for="result in metricResults" :key="result.id">
+              {{ row.cells[result.id]?.display ?? '—' }}
+              <small v-if="row.cells[result.id] && row.cells[result.id]!.direction !== 'none'">
+                {{ directionLabels[row.cells[result.id]!.direction] }}
+              </small>
+            </td>
+          </tr>
+        </tbody>
       </table>
     </div>
     <div class="comparison-results">
       <article v-for="id in ids" :key="id" class="comparison-result" :aria-busy="entries[id]!.loading">
-        <header><strong>{{ entries[id]!.result?.title || (entries[id]!.error ? '结果不可用' : '正在读取结果') }}</strong><span v-if="entries[id]!.result" class="muted">{{ kindLabels[entries[id]!.result!.kind || 'classification'] }} · {{ entries[id]!.selected === 'latest' ? '实时' : '固定' }} v{{ entries[id]!.result!.revision }}</span></header>
+        <header><strong class="list-title">{{ entries[id]!.result?.title || (entries[id]!.error ? '结果不可用' : '正在读取结果') }}</strong><span v-if="entries[id]!.result" class="muted">{{ kindLabels[entries[id]!.result!.kind || 'classification'] }} · {{ entries[id]!.selected === 'latest' ? '实时' : '固定' }} v{{ entries[id]!.result!.revision }}</span></header>
         <p v-if="entries[id]!.error" class="error" role="status">{{ entries[id]!.result ? `更新失败，保留 v${entries[id]!.result!.revision}：` : '' }}{{ entries[id]!.error }} <button type="button" @click="load(id)">重试</button></p>
         <p v-else-if="entries[id]!.loading && !entries[id]!.result" class="muted" role="status">正在读取所选版本…</p>
         <div class="comparison-controls">
@@ -121,19 +144,22 @@ const rows = computed(() => {
   </section>
 </template>
 <style scoped>
-.result-comparison { min-width: 0; }
+.result-comparison { min-width: 0; container: comparison / inline-size; }
 .comparison-table { overflow-x: auto; margin-bottom: var(--space-6); }
-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
 caption { text-align: left; padding-bottom: var(--space-3); color: var(--muted); font-size: 12px; }
 th, td { text-align: right; padding: var(--space-3); border-bottom: 1px solid var(--border); min-width: 110px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; vertical-align: top; }
-th:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+th:first-child { text-align: left; position: sticky; left: 0; background: var(--canvas); z-index: 1; }
+@container comparison (max-width: 500px) {
+  table { table-layout: fixed; min-width: calc(var(--columns) * 84px); font-size: 12px; }
+  th, td { min-width: 0; padding: 8px 5px; }
+}
 th { font-weight: 500; }
 tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
 small { display: block; font-size: 11px; color: var(--muted); margin-top: var(--space-1); }
 .muted { color: var(--muted); font-size: 12px; }
 .comparison-result { padding-block: var(--space-4); border-top: 1px solid var(--border); min-width: 0; }
 .comparison-result > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4); overflow-wrap: anywhere; }
-.comparison-result > header strong { font-size: 14px; }
 .comparison-controls { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin-top: var(--space-2); font-size: 12px; }
 .comparison-controls details[open] { flex-basis: 100%; }
 .comparison-controls summary { padding-block: var(--space-2); cursor: pointer; color: var(--muted); }

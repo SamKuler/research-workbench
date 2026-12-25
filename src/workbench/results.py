@@ -270,20 +270,21 @@ def group_by_condition(query, pinned_first):
     parent = db.experiments.alias("parent")
     archive = and_(run.experiment_id.is_(None),
                    func.coalesce(run.config["kind"].as_string(), "") == "meeting_archive")
-    order = [parent.c.id.is_(None), archive]
+    order = []
     if pinned_first:
         pin = pinned_at(db.results, "result")
-        order.append(func.max(pin).over(partition_by=parent.c.id).desc())
-    order.extend([parent.c.created_at, parent.c.id])
+        # The UI has two separate groups without a parent: unassigned and historical runs.
+        order.append(func.max(pin).over(partition_by=(parent.c.id, archive)).desc())
+    order.extend([parent.c.id.is_(None), archive, parent.c.created_at, parent.c.id])
     if pinned_first:
         order.append(func.max(pin).over(partition_by=func.coalesce(child.c.id, run.id)).desc())
     return (query.join(db.runs, run.id == r.run_id)
-            .outerjoin(child, and_(child.c.id == run.experiment_id, child.c.project_id == r.project_id,
-                                   child.c.deleted_at.is_(None)))
-            .outerjoin(parent, and_(parent.c.id == child.c.parent_id, parent.c.project_id == r.project_id,
-                                    parent.c.deleted_at.is_(None)))
-            .add_columns(parent.c.id.label("parent_id"), parent.c.title.label("parent_title"),
-                         child.c.id.label("experiment_id"), child.c.title.label("experiment_title"),
+            .outerjoin(child, and_(child.c.id == run.experiment_id, child.c.project_id == r.project_id))
+            .outerjoin(parent, and_(parent.c.id == child.c.parent_id, parent.c.project_id == r.project_id))
+            .add_columns(parent.c.id.label("parent_id"),
+                         case((parent.c.deleted_at.is_(None), parent.c.title)).label("parent_title"),
+                         child.c.id.label("experiment_id"),
+                         case((child.c.deleted_at.is_(None), child.c.title)).label("experiment_title"),
                          run.name.label("run_name"), archive.label("is_archive"))
             .order_by(*order, child.c.created_at, child.c.id,
                       case((parent.c.id.is_(None), run.created_at)).desc(),

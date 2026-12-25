@@ -12,7 +12,7 @@ import ResultCard from './ResultCard.vue';
 
 type Kind = 'metrics' | 'table' | 'chart' | 'text' | 'image' | 'file';
 type Metric = { name: string; value: string | number; unit: string; direction: 'maximize' | 'minimize' | 'none' };
-const props = defineProps<{ open: boolean; projectId: string; runs: Run[]; resultId?: string }>();
+const props = defineProps<{ open: boolean; projectId: string; runs: Run[]; initialRunId?: string; resultId?: string }>();
 const emit = defineEmits<{ 'update:open': [value: boolean]; saved: [value: Result] }>();
 const kinds = [{ value: 'metrics', label: '指标' }, { value: 'table', label: '数据表' }, { value: 'chart', label: '图表' }, { value: 'text', label: '文本' }, { value: 'image', label: '图片' }, { value: 'file', label: '文件' }] as const;
 const kind = ref<Kind>('metrics'), title = ref(''), key = ref(''), runId = ref(''), expectedRevision = ref(0), source = ref<Result>();
@@ -34,7 +34,12 @@ async function load() {
   if (!props.open) return;
   const request = ++generation;
   loading.value = true; error.value = ''; source.value = undefined; conflict.value = false; showLatest.value = false;
-  if (!props.resultId) { runId.value = props.runs[0]?.id ?? ''; loading.value = false; return; }
+  if (!props.resultId) {
+    const initial = props.initialRunId ? props.runs.find(run => run.id === props.initialRunId) : props.runs[0];
+    runId.value = initial?.id ?? '';
+    loading.value = false;
+    return;
+  }
   try {
     const result = await api<Result>(`/results/${encodeURIComponent(props.resultId)}`);
     if (request !== generation) return;
@@ -137,15 +142,14 @@ onBeforeUnmount(() => generation++);
 </script>
 <template>
   <DialogRoot :open="open" @update:open="close"><DialogPortal><DialogOverlay class="result-form-overlay" /><DialogContent class="result-form-dialog" @escape-key-down="saving && $event.preventDefault()" @interact-outside="$event.preventDefault()">
-    <header class="result-form-heading"><div><DialogTitle>{{ resultId ? '更新结果' : '添加实验结果' }}</DialogTitle><DialogDescription>将实验产物归入已有运行，保存后可在研究材料中引用。</DialogDescription></div><DialogClose class="icon-button" :disabled="saving" aria-label="关闭结果编辑"><X :size="18" /></DialogClose></header>
+    <header class="result-form-heading"><div><DialogTitle class="dialog-title">{{ resultId ? '更新结果' : '添加实验结果' }}</DialogTitle><DialogDescription>将实验产物归入已有运行，保存后可在研究材料中引用。</DialogDescription></div><DialogClose class="icon-button" :disabled="saving" aria-label="关闭结果编辑"><X :size="18" /></DialogClose></header>
     <form class="result-form" @submit.prevent="save"><div class="result-form-body" :aria-busy="busy">
       <p v-if="loading" role="status">正在读取完整结果…</p>
       <template v-if="!resultId || source"><fieldset :disabled="busy" class="result-fields">
         <div class="identity-fields"><label>结果标题<input v-model="title" required maxlength="300" /></label><label>结果标识<input v-model="key" required maxlength="200" :disabled="!!resultId" placeholder="例如 ablation_summary" /></label></div>
-        <p class="help">标识在同一运行内唯一；更新时沿用该标识。summary 与 metric: 前缀由自动结果使用。</p>
-        <div class="identity-fields"><label>归属运行<AppSelect v-model="runId" :options="runOptions" required :disabled="!!resultId || !!artifactId" /></label><label>结果类型<AppSelect v-model="kind" :options="kinds" :disabled="!!resultId" /></label></div>
+        <p v-if="!resultId" class="help">同一次运行中的结果标识需唯一。系统保留 summary 和 metric: 前缀。</p>
+        <div class="identity-fields"><label>归属运行<AppSelect v-model="runId" aria-label="归属运行" :options="runOptions" required :disabled="!!resultId || !!artifactId" /></label><label>结果类型<AppSelect v-model="kind" aria-label="结果类型" :options="kinds" :disabled="!!resultId" /></label></div>
         <p v-if="!runs.length" class="help">先接入一次实验运行，再整理结果。<RouterLink :to="`/projects/${projectId}/runs`">查看实验接入</RouterLink></p>
-        <p v-if="resultId" class="help">当前编辑基于 v{{ expectedRevision }}，保存后生成新版本。</p>
         <div v-if="kind === 'metrics'" class="metric-editor"><div v-for="(row, index) in metrics" :key="index" class="metric-row"><label>指标名称<input v-model="row.name" required /></label><label>数值<input v-model="row.value" type="number" step="any" placeholder="缺失" /></label><label>单位<input v-model="row.unit" placeholder="例如 %、秒" /></label><label>优化方向<AppSelect v-model="row.direction" :options="[{ value: 'none', label: '无方向' }, { value: 'maximize', label: '越大越好' }, { value: 'minimize', label: '越小越好' }]" /></label><button type="button" :aria-label="`删除指标 ${row.name || index + 1}`" @click="metrics.splice(index, 1)"><Trash2 :size="15" /></button></div><button type="button" @click="metrics.push({ name: '', value: '', unit: '', direction: 'none' })"><Plus :size="15" />添加指标</button><p class="help">数值留空表示缺失。百分数请填写实际展示值，例如 92.5，并将单位设为 %。</p></div>
         <template v-if="kind === 'table'"><label>录入方式<AppSelect v-model="tableMode" :options="[{ value: 'edit', label: '编辑单元格' }, { value: 'import', label: '导入 CSV / JSON' }]" /></label><ResultTableEditor v-if="tableMode === 'edit'" v-model="table" /><template v-else><label>数据文件<input type="file" accept=".csv,.json,text/csv,application/json" @change="selectFile($event, true)" /></label><p class="help">CSV 使用 UTF-8 编码、首行列名。JSON 支持对象数组或包含 columns、rows 的数据表。保存时由服务端解析并检查列类型。最多 10,000 行、100 列、250,000 个单元格。</p><p v-if="resultId" class="help">导入内容会成为此结果的新版本，历史版本继续保留。</p></template></template>
         <ResultChartEditor v-if="kind === 'chart'" v-model="chart" :project-id="projectId" @source="metadata = { ...metadata, table_source: $event }" />
@@ -154,13 +158,31 @@ onBeforeUnmount(() => generation++);
       </fieldset></template>
       <p v-if="error" class="error" role="alert">{{ error }} <button v-if="resultId && !source" type="button" :disabled="busy" @click="load">重试读取</button></p>
       <div v-if="conflict && resultId" class="conflict-actions"><button type="button" :disabled="busy" @click="showLatest = !showLatest">{{ showLatest ? '收起最新结果' : '查看最新结果' }}</button><button type="button" :disabled="busy" @click="acceptLatestBase">保留此草稿，以最新版本为基础继续</button><ResultCard v-if="showLatest" :result-id="resultId" /></div>
-    </div><footer class="result-form-footer"><span>{{ saving ? '正在保存，请稍候…' : resultId ? `基于 v${expectedRevision} 保存` : '结果将归属于所选实验运行' }}</span><button type="submit" class="primary" :disabled="!canSave || (conflict && !!resultId)">{{ saving ? '正在保存…' : resultId ? '保存新版本' : '保存结果' }}</button></footer></form>
+    </div><footer class="result-form-footer"><span>{{ resultId ? `基于 v${expectedRevision}` : '保存到所选运行' }}</span><button type="submit" class="primary" :disabled="!canSave || (conflict && !!resultId)">{{ saving ? '正在保存…' : resultId ? '保存新版本' : '保存结果' }}</button></footer></form>
   </DialogContent></DialogPortal></DialogRoot>
 </template>
 <style scoped>
 .result-form-overlay { position: fixed; inset: 0; z-index: 120; background: rgb(20 28 36 / 32%); }
 .result-form-dialog { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 121; width: min(940px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); display: flex; flex-direction: column; background: var(--surface); border-radius: 10px; box-shadow: 0 16px 48px rgb(0 0 0 / 16%); }
-.result-form-heading { display: flex; justify-content: space-between; gap: var(--space-4); padding: var(--panel-padding); border-bottom: 1px solid var(--border); }.result-form-heading h2 { margin: 0 0 var(--space-2); font-size: 19px; }.result-form-heading p { margin: 0; color: var(--muted); font-size: 13px; }
-.result-form { display: flex; flex-direction: column; min-height: 0; }.result-form-body { overflow: auto; padding: var(--panel-padding); }.result-fields { display: grid; gap: var(--space-4); margin: 0; padding: 0; border: 0; min-width: 0; }.identity-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }input, textarea { width: 100%; }.help { margin: 0; }.metric-editor { display: grid; gap: var(--space-3); }.metric-editor > button { justify-self: start; }.metric-row { display: grid; grid-template-columns: 1.2fr 1fr .8fr 1.2fr auto; align-items: end; gap: var(--space-2); }.metric-row label { min-width: 0; }.metric-row button { align-self: end; }.conflict-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }.conflict-actions :deep(.result-card) { width: 100%; }.result-form-footer { padding: var(--space-4) var(--panel-padding); border-top: 1px solid var(--border); display: flex; gap: var(--control-gap); justify-content: space-between; align-items: center; }.result-form-footer span { font-size: 12px; color: var(--muted); }
-@media(max-width: 600px) { .identity-fields { grid-template-columns: 1fr; }.metric-row { grid-template-columns: repeat(2, minmax(0, 1fr)); border-bottom: 1px solid var(--border); padding-bottom: var(--space-4); }.metric-row button { justify-self: start; }.result-form-footer { align-items: stretch; flex-direction: column; } }
+.result-form-heading { display: flex; align-items: start; justify-content: space-between; gap: var(--space-4); padding: var(--panel-padding); border-bottom: 1px solid var(--border); }
+.result-form-heading h2 { margin: 0 0 var(--space-2); }
+.result-form-heading p { margin: 0; color: var(--muted); font-size: 13px; }
+.result-form { display: flex; flex-direction: column; min-height: 0; }
+.result-form-body { overflow: auto; overscroll-behavior: contain; padding: var(--panel-padding); }
+.result-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); margin: 0; padding: 0; border: 0; min-width: 0; }
+.identity-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }input, textarea { width: 100%; }
+.help { margin: 0; }
+.metric-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+.metric-editor > button { justify-self: start; }
+.metric-row { display: grid; grid-template-columns: 1.2fr 1fr .8fr 1.2fr auto; align-items: end; gap: var(--space-2); }
+.metric-row label { min-width: 0; }
+.metric-row > button { align-self: end; }
+.conflict-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.conflict-actions :deep(.result-card) { width: 100%; }
+.result-form-footer { flex-shrink: 0; padding: var(--space-4) var(--panel-padding); border-top: 1px solid var(--border); display: flex; gap: var(--control-gap); justify-content: space-between; align-items: center; }
+.result-form-footer span { font-size: 12px; color: var(--muted); }
+@media(max-width: 600px) { .identity-fields { grid-template-columns: minmax(0, 1fr); }
+.metric-row { grid-template-columns: repeat(2, minmax(0, 1fr)); border-bottom: 1px solid var(--border); padding-bottom: var(--space-4); }
+.metric-row > button { justify-self: start; }
+.result-form-footer { flex-wrap: wrap; gap: 6px; } }
 </style>
