@@ -14,7 +14,7 @@ matplotlib.use("Agg")
 from matplotlib.figure import Figure
 from matplotlib.font_manager import FontProperties, findfont, get_font
 from sklearn.metrics import confusion_matrix, f1_score, roc_auc_score
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, case, func, select
 
 from fastapi import APIRouter, Form, HTTPException, Query, Response, UploadFile
 from pydantic import ValidationError
@@ -263,6 +263,33 @@ def finalize_results(conn, run):
         }))
 
 
+def group_by_condition(query, pinned_first):
+    """Keep each experiment and its conditions contiguous before paginating."""
+    r, run = db.results.c, db.runs.c
+    child = db.experiments.alias("condition")
+    parent = db.experiments.alias("parent")
+    archive = and_(run.experiment_id.is_(None),
+                   func.coalesce(run.config["kind"].as_string(), "") == "meeting_archive")
+    order = [parent.c.id.is_(None), archive]
+    if pinned_first:
+        pin = pinned_at(db.results, "result")
+        order.append(func.max(pin).over(partition_by=parent.c.id).desc())
+    order.extend([parent.c.created_at, parent.c.id])
+    if pinned_first:
+        order.append(func.max(pin).over(partition_by=func.coalesce(child.c.id, run.id)).desc())
+    return (query.join(db.runs, run.id == r.run_id)
+            .outerjoin(child, and_(child.c.id == run.experiment_id, child.c.project_id == r.project_id,
+                                   child.c.deleted_at.is_(None)))
+            .outerjoin(parent, and_(parent.c.id == child.c.parent_id, parent.c.project_id == r.project_id,
+                                    parent.c.deleted_at.is_(None)))
+            .add_columns(parent.c.id.label("parent_id"), parent.c.title.label("parent_title"),
+                         child.c.id.label("experiment_id"), child.c.title.label("experiment_title"),
+                         run.name.label("run_name"), archive.label("is_archive"))
+            .order_by(*order, child.c.created_at, child.c.id,
+                      case((parent.c.id.is_(None), run.created_at)).desc(),
+                      case((parent.c.id.is_(None), run.id))))
+
+
 def router(engine, artifact_directory: Path | None = None):
     api = APIRouter()
     results = db.results
@@ -273,7 +300,8 @@ def router(engine, artifact_directory: Path | None = None):
                      kind: str | None = None, search: str | None = None, experiment_id: UUID | None = None,
                      limit: Annotated[int, Query(ge=1, le=1000)] = 200,
                      offset: Annotated[int, Query(ge=0, le=2**63 - 1)] = 0, include_payload: bool = False,
-                     pinned_first: bool = False):
+                     pinned_first: bool = False, group_by_experiment: bool = False,
+                     hide_empty_summaries: bool = False):
         latest_query = select(results.c.id, func.max(results.c.revision).label("revision"))
         with engine.connect() as conn:
             latest = scope(conn, actor, latest_query, results.c.project_id, project_id)
@@ -292,6 +320,11 @@ def router(engine, artifact_directory: Path | None = None):
             if search:
                 query = query.where(results.c.title.icontains(search, autoescape=True) |
                                     results.c.key.icontains(search, autoescape=True))
+            if hide_empty_summaries:
+                query = query.where(~and_(results.c.key == "summary", results.c.kind == "classification",
+                                          func.coalesce(results.c.counts["records"].as_integer(), -1) == 0))
+            if group_by_experiment:
+                query = group_by_condition(query, pinned_first)
             if pinned_first:
                 query = query.order_by(pinned_at(results, "result").desc())
             query = query.order_by(results.c.created_at.desc(), results.c.id).limit(limit).offset(offset)

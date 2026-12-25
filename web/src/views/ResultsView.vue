@@ -5,7 +5,7 @@ import PinControl from '../components/PinControl.vue';
 import PinFeedback from '../components/PinFeedback.vue';
 import { ref, watch, onBeforeUnmount, inject, computed } from 'vue';
 import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
-import { ChartNoAxesCombined, Plus, Search, Download, X, GitCompareArrows, RefreshCw, ArrowLeft, Ellipsis, Pencil, ChartColumn, RotateCw } from 'lucide-vue-next';
+import { Archive, ChevronDown, ChevronRight, ArrowUpRight, ChartNoAxesCombined, Plus, Search, Download, X, GitCompareArrows, RefreshCw, ArrowLeft, Ellipsis, Pencil, ChartColumn, RotateCw } from 'lucide-vue-next';
 import { DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription, DialogClose, DropdownMenuRoot, DropdownMenuTrigger, DropdownMenuPortal, DropdownMenuContent, DropdownMenuItem } from 'reka-ui';
 import { api, date, statusNames } from '../lib/api';
 import { projectRoleKey, canRun } from '../lib/access';
@@ -18,7 +18,12 @@ import AppSelect from '../components/ui/AppSelect.vue';
 import PageLoading from '../components/PageLoading.vue';
 const props = defineProps<{ projectId: string; itemId?: string }>();
 const route = useRoute(), router = useRouter(), detailError = ref('');
-const results = ref<Result[]>([]), artifacts = ref<Artifact[]>([]), runs = ref<Run[]>([]), error = ref(''), contextError = ref(''), loading = ref(true), contextLoading = ref(false), loaded = ref(false);
+type ListedResult = Result & {
+  parent_id: string | null; parent_title: string | null;
+  experiment_id: string | null; experiment_title: string | null;
+  run_name: string; is_archive: boolean;
+};
+const results = ref<ListedResult[]>([]), artifacts = ref<Artifact[]>([]), runs = ref<Run[]>([]), error = ref(''), contextError = ref(''), loading = ref(true), contextLoading = ref(false), loaded = ref(false);
 const search = ref(''), appliedSearch = ref(''), kind = ref(''), runId = ref(''), page = ref(0), hasNext = ref(false), selected = ref<string[]>([]), comparing = ref(false), notice = ref('');
 const composer = ref<{ resultId?: string }>(), aggregate = ref<{ resultId: string; revision: number; outputResultId?: string }>(), detail = ref<{ resultId: string; revision?: number }>(), detailResult = ref<Result>();
 const pins = useProjectPins(() => props.projectId, { onChange: () => { if (page.value) updateListQuery({ page: undefined }); else void loadResults(); } });
@@ -26,7 +31,8 @@ const pageSize = 20, detailReload = ref(0), listReady = ref(false);
 const listState = useListState('results', () => props.projectId, () => listReady.value && !props.itemId);
 let initializedListProject = '';
 const experimentId = computed(() => typeof route.query.experiment_id === 'string' ? route.query.experiment_id : '');
-const filterKeys = ['search', 'kind', 'run', 'page', 'experiment_id'] as const;
+const showEmpty = computed(() => route.query.show_empty === '1');
+const filterKeys = ['show_empty', 'search', 'kind', 'run', 'page', 'experiment_id'] as const;
 onBeforeRouteUpdate((to, from) => {
   if (!from.params.itemId && to.params.itemId) listState.captureScroll();
 });
@@ -34,6 +40,38 @@ const role = inject(projectRoleKey), canManage = computed(() => canRun(role?.val
 const kinds = [{ value: '', label: '全部类型' }, { value: 'classification', label: '评估汇总' }, { value: 'metrics', label: '指标' }, { value: 'table', label: '数据表' }, { value: 'chart', label: '图表' }, { value: 'text', label: '文本' }, { value: 'image', label: '图片' }, { value: 'file', label: '文件' }];
 const runOptions = computed(() => [{ value: '', label: '全部运行' }, ...runs.value.map(run => ({ value: run.id, label: run.name }))]);
 const runNames = computed(() => new Map(runs.value.map(run => [run.id, run.name])));
+type Condition = { id: string; title: string; results: ListedResult[] };
+type ResultGroup = { id: string; title: string; experiment: boolean; conditions: Condition[]; count: number };
+const groups = computed(() => {
+  const list: ResultGroup[] = [];
+  for (const row of results.value) {
+    const id = row.parent_id ?? (row.is_archive ? 'archive' : 'unassigned');
+    let group = list.at(-1);
+    if (!group || group.id !== id) {
+      group = { id, title: row.parent_title ?? (row.is_archive ? '历史预实验' : '未归属实验'),
+        experiment: !!row.parent_id, conditions: [], count: 0 };
+      list.push(group);
+    }
+    const conditionId = row.experiment_id ?? row.run_id;
+    let condition = group.conditions.at(-1);
+    if (!condition || condition.id !== conditionId) {
+      condition = { id: conditionId, title: row.experiment_title ?? row.run_name ?? runNames.value.get(row.run_id) ?? '来源运行', results: [] };
+      group.conditions.push(condition);
+    }
+    condition.results.push(row);
+    group.count++;
+  }
+  return list;
+});
+const collapsed = ref(new Set<string>());
+watch([() => props.projectId, experimentId, appliedSearch, runId, kind, showEmpty], () => {
+  const targeted = appliedSearch.value.trim() || runId.value || showEmpty.value;
+  collapsed.value = new Set(targeted ? [] : ['archive']);
+}, { immediate: true });
+function toggleGroup(id: string) {
+  if (collapsed.value.has(id)) collapsed.value.delete(id);
+  else collapsed.value.add(id);
+}
 const kindName = (value: string) => kinds.find(item => item.value === value)?.label ?? value;
 const isEditable = (result: Result) => result.kind !== 'classification' && result.key !== 'summary' && !result.key?.startsWith('metric:');
 const lineage = computed(() => {
@@ -46,14 +84,18 @@ async function loadResults(quiet = false) {
   const request = ++listGeneration;
   listController?.abort(); listController = new AbortController();
   loading.value = true; error.value = '';
-  const params = new URLSearchParams({ project_id: props.projectId, pinned_first: 'true', limit: String(pageSize + 1), offset: String(page.value * pageSize) });
+  const params = new URLSearchParams({ project_id: props.projectId, pinned_first: 'true', group_by_experiment: 'true', hide_empty_summaries: String(!showEmpty.value), limit: String(pageSize + 1), offset: String(page.value * pageSize) });
   if (kind.value) params.set('kind', kind.value);
   if (runId.value) params.set('run_id', runId.value);
   if (experimentId.value) params.set('experiment_id', experimentId.value);
   if (appliedSearch.value.trim()) params.set('search', appliedSearch.value.trim());
   try {
-    const [data] = await Promise.all([api<Result[]>(`/results?${params}`, { signal: listController.signal }), pins.refresh()]);
+    const [data] = await Promise.all([api<ListedResult[]>(`/results?${params}`, { signal: listController.signal }), pins.refresh()]);
     if (request !== listGeneration) return;
+    if (!data.length && page.value > 0 && !props.itemId) {
+      updateListQuery({ page: undefined });
+      return;
+    }
     results.value = data.slice(0, pageSize); hasNext.value = data.length > pageSize; loaded.value = true; listReady.value = true;
   } catch (reason) { if (request === listGeneration && !(reason instanceof DOMException && reason.name === 'AbortError')) error.value = reason instanceof Error ? reason.message : '读取结果失败'; }
   finally { if (request === listGeneration) loading.value = false; }
@@ -83,7 +125,7 @@ function closeDetail() {
   if (window.history.state?.back === router.resolve(location).fullPath) router.back();
   else void router.push(location);
 }
-function clearFilters() { listState.setFilters({ search: '', kind: '', run: '', page: '1' }); updateListQuery({ search: undefined, kind: undefined, run: undefined, page: undefined }); }
+function clearFilters() { listState.setFilters({ search: '', kind: '', run: '', page: '1' }); updateListQuery({ show_empty: undefined, search: undefined, kind: undefined, run: undefined, page: undefined }); }
 function openRouteDetail() {
   detailError.value = ''; detailResult.value = undefined;
   if (!props.itemId) { detail.value = undefined; return; }
@@ -142,7 +184,7 @@ watch(() => [props.projectId, props.itemId, route.query.search, route.query.kind
   }
 }, { immediate: true });
 watch(() => [props.projectId, props.itemId, route.query.revision], openRouteDetail, { immediate: true });
-watch(() => [props.projectId, appliedSearch.value, kind.value, runId.value, page.value, experimentId.value], () => loadResults(), { immediate: true });
+watch(() => [props.projectId, appliedSearch.value, kind.value, runId.value, page.value, experimentId.value, showEmpty.value], () => loadResults(), { immediate: true });
 const timer = setInterval(() => { if (!document.hidden) void loadResults(true); }, 8000);
 onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneration++; listController?.abort(); clearTimeout(searchTimer); });
 </script>
@@ -166,24 +208,52 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
     <p v-if="contextError" class="error" role="alert">运行与附件读取失败：{{ contextError }} <button @click="loadContext">重试</button></p>
     <p v-if="experimentId" class="help"><RouterLink :to="`/projects/${projectId}/experiments/${experimentId}`">返回所属实验</RouterLink> · 当前展示该实验的结果 <button class="text-button" @click="updateListQuery({experiment_id: undefined, page: undefined}); selected = []">查看全部结果</button></p>
     <div class="result-filters"><label class="search-field"><span>搜索结果</span><div><Search :size="16" aria-hidden="true" /><input v-model="search" type="search" placeholder="搜索标题或标识" /></div></label><label>类型<AppSelect :model-value="kind" :options="kinds" @update:model-value="filter($event, 'kind')" /></label><label>运行<AppSelect :model-value="runId" :options="runOptions" @update:model-value="filter($event, 'run')" /></label></div>
-    <button v-if="appliedSearch || kind || runId" class="text-button clear-result-filters" @click="clearFilters">清除筛选</button>
+    <div class="result-options">
+      <label v-if="!kind || kind === 'classification'" class="empty-summaries">
+        <input type="checkbox" :checked="showEmpty" @change="updateListQuery({ show_empty: showEmpty ? undefined : '1', page: undefined })" />
+        显示空摘要
+      </label>
+      <button v-if="appliedSearch || kind || runId || showEmpty" class="text-button" @click="clearFilters">清除筛选</button>
+    </div>
     <div v-if="selected.length" class="comparison-bar"><span>已选 {{ selected.length }} / 6 份结果</span><button :disabled="selected.length < 2" @click="comparing = true"><GitCompareArrows :size="16" />比较所选</button><button class="text-button" @click="selected = []">清空选择</button></div>
     <p v-if="error" class="error" role="alert">{{ loaded ? '更新失败，当前显示上次读取的结果。' : '' }}{{ error }} <button @click="pins.refresh(); loadResults(); loadContext()">重试</button></p>
     <PageLoading v-if="loading && !loaded" label="正在读取结果…" />
-    <div v-else-if="loaded && !results.length" class="empty"><ChartNoAxesCombined :size="36" /><h2>{{ appliedSearch || kind || runId ? '当前筛选下暂无结果' : '暂无实验结果' }}</h2><p v-if="!appliedSearch && !kind && !runId">通过 SDK 上报，或为已有运行添加结果。</p><RouterLink v-if="!appliedSearch && !kind && !runId && !runs.length" class="button" :to="`/projects/${projectId}/runs`">查看实验接入</RouterLink><button v-else-if="!appliedSearch && !kind && !runId && canManage" class="primary" @click="composer = {}">添加结果</button></div>
+    <div v-else-if="loaded && !results.length" class="empty"><ChartNoAxesCombined :size="36" /><h2>{{ appliedSearch || kind || runId || experimentId ? '当前筛选下暂无结果' : '暂无实验结果' }}</h2><p v-if="!showEmpty && (!kind || kind === 'classification') && runs.length">尚无逐题记录的自动摘要已隐藏。</p><p v-else-if="!appliedSearch && !kind && !runId">通过 SDK 上报，或为已有运行添加结果。</p><RouterLink v-if="!appliedSearch && !kind && !runId && !runs.length" class="button" :to="`/projects/${projectId}/runs`">查看实验接入</RouterLink><button v-else-if="!appliedSearch && !kind && !runId && canManage" class="primary" @click="composer = {}">添加结果</button></div>
     <div v-else-if="loaded" class="result-list" :aria-busy="loading">
-      <div class="result-columns" aria-hidden="true"><span></span><span>结果</span><span>类型</span><span>来源运行</span><span>版本</span><span>更新时间</span><span></span></div>
-      <article v-for="result in results" :key="result.id" class="result-row">
-        <input type="checkbox" :checked="selected.includes(result.id)" :disabled="selected.length >= 6 && !selected.includes(result.id)" :aria-label="`选择 ${result.title} 进行比较`" @change="toggleSelection(result.id, ($event.target as HTMLInputElement).checked)" />
-        <div class="result-summary"><RouterLink class="result-title" :to="detailLocation(result.id)">{{ result.title }}</RouterLink><span v-if="result.status !== 'final'" class="result-status">{{ statusNames[result.status] || result.status }}</span></div>
-        <div class="result-metadata"><span class="kind-label">{{ kindName(result.kind) }}</span><RouterLink class="result-source" :to="`/projects/${projectId}/runs/${result.run_id}`">{{ runNames.get(result.run_id) || '来源运行' }}</RouterLink><span>v{{ result.revision }}</span><time :datetime="result.created_at">{{ date(result.created_at) }}</time></div>
-        <div class="result-actions"><PinControl kind="result" :resource-id="result.id" :title="result.title" /><DropdownMenuRoot><DropdownMenuTrigger class="row-menu-trigger" :aria-label="`${result.title}的更多操作`"><Ellipsis :size="18" /></DropdownMenuTrigger><DropdownMenuPortal><DropdownMenuContent class="results-row-menu" align="end" :side-offset="4" :collision-padding="12">
-          <DropdownMenuItem v-if="canManage && isEditable(result)" class="results-row-menu-item" @select="editResult(result)"><Pencil :size="15" />编辑最新版本</DropdownMenuItem>
-          <DropdownMenuItem v-if="canManage && result.kind === 'table'" class="results-row-menu-item" @select="aggregateResult(result)"><ChartColumn :size="15" />分组统计</DropdownMenuItem>
-          <DropdownMenuItem v-if="canManage && result.kind === 'table' && result.source_config.lineage" class="results-row-menu-item" @select="recalculate(result)"><RotateCw :size="15" />重新计算</DropdownMenuItem>
-          <DropdownMenuItem as-child><a class="results-row-menu-item" :href="`/api/results/${result.id}/export?format=${result.kind === 'table' ? 'csv' : 'json'}&revision=${result.revision}`" :download="`${result.title}-v${result.revision}.${result.kind === 'table' ? 'csv' : 'json'}`"><Download :size="15" />导出 {{ result.kind === 'table' ? 'CSV' : 'JSON' }}</a></DropdownMenuItem>
-        </DropdownMenuContent></DropdownMenuPortal></DropdownMenuRoot></div>
-      </article>
+      <section v-for="group in groups" :key="group.id" class="result-group" :aria-label="group.title">
+        <div class="group-header">
+          <h2>
+            <button class="group-toggle" :aria-expanded="!collapsed.has(group.id)" @click="toggleGroup(group.id)">
+              <component :is="collapsed.has(group.id) ? ChevronRight : ChevronDown" :size="16" />
+              <Archive v-if="group.id === 'archive'" :size="16" />
+              <span>{{ group.title }}</span>
+            </button>
+          </h2>
+          <span class="group-count">{{ page || hasNext ? '本页 ' : '' }}{{ group.conditions.length }} {{ group.experiment ? '个子实验' : '次运行' }} · {{ group.count }} 份结果</span>
+          <RouterLink v-if="group.experiment" class="group-link" :to="`/projects/${projectId}/experiments/${group.id}`">查看实验<ArrowUpRight :size="14" /></RouterLink>
+        </div>
+        <p v-if="collapsed.has(group.id)" class="group-preview">{{ group.conditions.map(c => c.title).join('  ·  ') }}</p>
+        <template v-else>
+          <section v-for="condition in group.conditions" :key="condition.id" class="result-condition" :class="{ 'by-run': !group.experiment }">
+            <div class="condition-heading">
+              <h3><RouterLink :to="`/projects/${projectId}/${group.experiment ? 'experiments' : 'runs'}/${condition.id}`">{{ condition.title }}</RouterLink></h3>
+              <span>{{ condition.results.length }} 份</span>
+            </div>
+            <div class="result-columns" aria-hidden="true"><span></span><span>结果</span><span>类型</span><span v-if="group.experiment">来源运行</span><span>版本</span><span>更新时间</span><span></span></div>
+            <article v-for="result in condition.results" :key="result.id" class="result-row">
+              <input type="checkbox" :checked="selected.includes(result.id)" :disabled="selected.length >= 6 && !selected.includes(result.id)" :aria-label="`选择 ${result.title} 进行比较`" @change="toggleSelection(result.id, ($event.target as HTMLInputElement).checked)" />
+              <div class="result-summary"><RouterLink class="result-title" :to="detailLocation(result.id)">{{ result.title }}</RouterLink><span v-if="result.status !== 'final'" class="result-status">{{ statusNames[result.status] || result.status }}</span></div>
+              <div class="result-metadata"><span class="kind-label">{{ kindName(result.kind) }}</span><RouterLink v-if="group.experiment" class="result-source" :to="`/projects/${projectId}/runs/${result.run_id}`">{{ result.run_name || runNames.get(result.run_id) || '来源运行' }}</RouterLink><span>v{{ result.revision }}</span><time :datetime="result.created_at">{{ date(result.created_at) }}</time></div>
+              <div class="result-actions"><PinControl kind="result" :resource-id="result.id" :title="result.title" /><DropdownMenuRoot><DropdownMenuTrigger class="row-menu-trigger" :aria-label="`${result.title}的更多操作`"><Ellipsis :size="18" /></DropdownMenuTrigger><DropdownMenuPortal><DropdownMenuContent class="results-row-menu" align="end" :side-offset="4" :collision-padding="12">
+                <DropdownMenuItem v-if="canManage && isEditable(result)" class="results-row-menu-item" @select="editResult(result)"><Pencil :size="15" />编辑最新版本</DropdownMenuItem>
+                <DropdownMenuItem v-if="canManage && result.kind === 'table'" class="results-row-menu-item" @select="aggregateResult(result)"><ChartColumn :size="15" />分组统计</DropdownMenuItem>
+                <DropdownMenuItem v-if="canManage && result.kind === 'table' && result.source_config.lineage" class="results-row-menu-item" @select="recalculate(result)"><RotateCw :size="15" />重新计算</DropdownMenuItem>
+                <DropdownMenuItem as-child><a class="results-row-menu-item" :href="`/api/results/${result.id}/export?format=${result.kind === 'table' ? 'csv' : 'json'}&revision=${result.revision}`" :download="`${result.title}-v${result.revision}.${result.kind === 'table' ? 'csv' : 'json'}`"><Download :size="15" />导出 {{ result.kind === 'table' ? 'CSV' : 'JSON' }}</a></DropdownMenuItem>
+              </DropdownMenuContent></DropdownMenuPortal></DropdownMenuRoot></div>
+            </article>
+          </section>
+        </template>
+      </section>
     </div>
     <nav v-if="loaded && (page > 0 || hasNext)" class="result-pagination" aria-label="结果分页"><span>第 {{ page + 1 }} 页 · 每页 {{ pageSize }} 份</span><button :disabled="page === 0 || loading" @click="updateListQuery({ page: page > 1 ? String(page) : undefined })">上一页</button><button :disabled="!hasNext || loading" @click="updateListQuery({ page: String(page + 2) })">下一页</button></nav>
     <p v-if="canManage && loaded && !contextLoading && !runs.length && results.length" class="help">创建实验运行后即可添加结果。<RouterLink :to="`/projects/${projectId}/runs`">查看实验接入</RouterLink></p>
@@ -195,9 +265,27 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
   </section>
 </template>
 <style scoped>
-.clear-result-filters { margin-bottom: var(--space-3); }
+.result-options, .empty-summaries, .group-header, .group-toggle, .group-link, .condition-heading {
+  display: flex; align-items: center; gap: var(--space-2);
+}
+.result-options { justify-content: space-between; margin-bottom: var(--space-4); }
+.empty-summaries { flex-direction: row; cursor: pointer; font-size: 13px; color: var(--muted); }
+.empty-summaries input { width: 15px; height: 15px; min-height: 0; margin: 0; accent-color: var(--accent); }
+.result-group { padding-block: var(--space-3); border-bottom: 1px solid var(--border); }
+.group-header { flex-wrap: wrap; column-gap: var(--space-4); }
+.group-header h2, .condition-heading h3 { margin: 0; min-width: 0; }
+.group-toggle { border: 0; padding: 4px 0; background: transparent; font-size: 16px; font-weight: 600; text-align: left; line-height: 1.5; }
+.group-toggle :deep(svg) { flex-shrink: 0; color: var(--muted); }
+.group-toggle:hover, .group-toggle:hover :deep(svg) { color: var(--accent); }
+.group-link { margin-left: auto; font-size: 13px; gap: 3px; }
+.group-count, .condition-heading span { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.group-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--muted); margin: var(--space-1) 0 var(--space-2) 24px; line-height: 1.65; font-size: 13px; }
+.group-preview, .group-toggle span, .condition-heading h3 { overflow-wrap: anywhere; }
+.condition-heading { background: var(--canvas); padding: var(--space-3); margin-top: var(--space-3); }
+.condition-heading h3 { font-weight: 500; font-size: 14px; }
+.result-condition:last-child .result-row:last-child { border: 0; }
 .heading-actions { display: flex; gap: var(--control-gap); }
-.result-filters { display: grid; grid-template-columns: minmax(180px, 1.5fr) minmax(130px, .7fr) minmax(160px, 1fr); gap: var(--space-3); margin-bottom: var(--space-5); }
+.result-filters { display: grid; grid-template-columns: minmax(180px, 1.5fr) minmax(130px, .7fr) minmax(160px, 1fr); gap: var(--space-3); margin-bottom: var(--space-3); }
 .result-filters label { min-width: 0; }
 .result-filters .search-field { width: auto; min-width: 0; max-width: none; }
 .search-field > div { display: flex; position: relative; align-items: center; }
@@ -244,6 +332,11 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
 .result-detail-heading h2 { font-size: 19px; margin: 0; }
 .result-detail-heading p { font-size: 13px; color: var(--muted); margin: var(--space-2) 0 0; }
 .result-detail-body { padding: var(--panel-padding); overflow: auto; overscroll-behavior: contain; min-height: 0; }
+@media(min-width: 1101px) {
+  .by-run .result-columns, .by-run .result-row {
+    grid-template-columns: 18px minmax(160px, 1fr) 90px 46px 108px 68px;
+  }
+}
 @media(max-width: 1100px) {
   .result-columns { display: none; }
   .result-row { grid-template-columns: 18px minmax(0, 1fr) 68px; gap: var(--space-2) var(--space-3); }
@@ -255,6 +348,9 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
   .result-source { max-width: 100%; }
 }
 @media(max-width: 760px) {
+  .group-header h2 { flex-basis: 100%; }
+  .group-count { margin-left: 24px; }
+  .group-header { row-gap: var(--space-1); }
   .result-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .search-field { grid-column: 1 / -1; }
   .page-heading { flex-wrap: wrap; }

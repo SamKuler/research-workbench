@@ -238,3 +238,52 @@ def test_experiment_result_filter_preserves_latest_revisions_and_pagination(clie
     assert client.get('/api/results', params={**query, 'offset': 1}).json() == []
     assert client.get('/api/runs', params={'project_id': pid, 'experiment_id': root['id'], 'limit': 1, 'offset': 1}).json() == []
     assert client.get('/api/runs/' + unrelated['id']).json()['experiment_id'] is None
+
+
+def test_grouped_results_keep_conditions_together_and_filter_before_pagination(client):
+    pid = project(client)['id']
+    root, first = hierarchy(client, pid)
+    second = experiment(client, pid, title='Other', parent_id=root['id'])
+    standalone = run(client, pid)
+    archived = run(client, pid, config={'kind': 'meeting_archive'})
+
+    def measurement(item, key):
+        return posted(client, f"/api/runs/{item['id']}/results", {
+            'key': key, 'title': key, 'kind': 'metrics', 'payload': {'values': {'score': 0}},
+        })
+
+    a = run(client, pid, experiment_id=first['id'])
+    b = run(client, pid, experiment_id=second['id'])
+    measurement(a, 'before')
+    measurement(b, 'middle')
+    measurement(a, 'after')
+    measurement(archived, 'history')
+    measurement(standalone, 'unassigned')
+    posted(client, f"/api/runs/{b['id']}/records", {'records': [{'sample_id': 'zero', 'native_score': 0}]})
+    query = {'project_id': pid, 'group_by_experiment': True, 'hide_empty_summaries': True}
+    first_page = client.get('/api/results', params={**query, 'limit': 2}).json()
+    assert [r['key'] for r in first_page] == ['after', 'before']
+    assert all(r['parent_id'] == root['id'] and r['experiment_id'] == first['id'] for r in first_page)
+    rest = client.get('/api/results', params={**query, 'offset': 2}).json()
+    assert [r['key'] for r in rest] == ['summary', 'middle', 'unassigned', 'history']
+    assert rest[0]['counts']['records'] == 1 and rest[0]['experiment_title'] == second['title']
+    assert not rest[2]['is_archive'] and rest[3]['is_archive']
+    original = client.get('/api/results', params={'project_id': pid}).json()
+    assert len(original) == 9 and 'experiment_title' not in original[0]
+    assert client.get('/api/results/' + archived['result_id']).status_code == 200
+    assert client.put('/api/pins/result/' + rest[1]['id'], json={'pinned': True}).status_code == 200
+    pinned = client.get('/api/results', params={**query, 'pinned_first': True, 'limit': 2}).json()
+    assert [r['key'] for r in pinned] == ['middle', 'summary']
+
+
+def test_experiment_reads_live_task_instructions_only_from_its_own_project(client):
+    pid = project(client)['id']
+    task = posted(client, '/api/tasks', {'project_id': pid, 'title': 'Agent', 'agent_instructions': 'First'})
+    row = experiment(client, pid, task_id=task['id'])
+    path = '/api/experiments/' + row['id']
+    assert client.get(path).json()['task']['agent_instructions'] == 'First'
+    task_url = '/api/tasks/' + task['id']
+    updated = client.patch(task_url, json={'version': task['version'], 'agent_instructions': 'New'}).json()
+    assert client.get(path).json()['task']['agent_instructions'] == 'New'
+    assert client.delete(task_url, params={'version': updated['version']}).status_code == 204
+    assert client.get(path).json()['task'] is None

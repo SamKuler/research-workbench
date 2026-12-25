@@ -88,7 +88,10 @@ export interface Experiment {
   created_at: string; updated_at: string; version: number; deleted_at: string | null;
   summary: ExperimentSummary;
 }
-export interface ExperimentDetail extends Experiment { children: Experiment[]; }
+export interface ExperimentDetail extends Experiment {
+  children: Experiment[];
+  task: Pick<Task, 'id' | 'title' | 'agent_instructions'> | null;
+}
 export interface Run {
   id: string;
   project_id: string;

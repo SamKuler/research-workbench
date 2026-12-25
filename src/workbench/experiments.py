@@ -101,7 +101,13 @@ def router(engine):
     def enriched(conn, row):
         rows = project_rows(conn, row['project_id'])
         summary = summaries(conn, row['project_id'], rows)
-        return {**row, 'summary': summary[row['id']], 'children': [
+        task = None
+        if row['task_id']:
+            t = db.tasks.c
+            task = conn.execute(select(t.id, t.title, t.agent_instructions).where(
+                t.id == row['task_id'], t.project_id == row['project_id'], t.deleted_at.is_(None),
+            )).mappings().first()
+        return {**row, 'task': dict(task) if task else None, 'summary': summary[row['id']], 'children': [
             {**child, 'summary': summary[child['id']]} for child in rows
             if child['parent_id'] == row['id'] and child['deleted_at'] is None
         ]}

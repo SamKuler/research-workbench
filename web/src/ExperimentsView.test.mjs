@@ -105,3 +105,64 @@ test('failed assignment fetch has a retry state; mobile child arrows remain besi
   assert.equal(await page.getByText('没有匹配的未归属运行。',{exact:true}).count(),0);
   fail=false;runs=[];await page.locator('.assign-dialog').getByRole('button',{name:'重试',exact:true}).click();await page.getByText('没有匹配的未归属运行。',{exact:true}).waitFor();
 });
+
+test('linked instructions copy the task source, update on refresh and disappear after unlinking', async () => {
+  const text = '## 交付\n运行 `python check.py`\n\n记录实际 Token。';
+  const task = { id: 'task', title: '验收', agent_instructions: text };
+  Object.assign(experiments[1], {task_id: task.id, task});
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: async value => { window.copied = value; } },
+  }));
+  await open('child');
+  const copy = page.getByRole('button', {name:'复制指令'});
+  await page.getByRole('heading', {name:'交付'}).waitFor();
+  await copy.click();
+  assert.equal(await page.evaluate(() => window.copied), text);
+  task.agent_instructions = '更新后的验收范围';
+  await page.getByRole('button', {name:'刷新实验'}).click();
+  await page.getByText(task.agent_instructions, {exact:true}).waitFor();
+  await copy.click();
+  assert.equal(await page.evaluate(() => window.copied), task.agent_instructions);
+  experiments[1].task = null;
+  await page.getByRole('button', {name:'刷新实验'}).click();
+  await copy.waitFor({state:'detached'});
+  assert.equal(await page.getByText(task.agent_instructions).count(), 0);
+});
+
+test('results separate experiments, unassigned runs and archives and retain the disclosure on return', async () => {
+  const result = {project_id:'alpha', key:'score', kind:'metrics', revision:1, status:'final',
+    created_at:created, run_id:'run', run_name:'普通运行', source_config:{}};
+  const rows = [
+    {...result, id:'output', title:'有效指标', parent_id:'root', parent_title:'合成检测评测', experiment_id:'child', experiment_title:'合成条件 A'},
+    {...result, id:'ordinary', title:'未分组指标'},
+    {...result, id:'history', title:'早期指标', run_id:'old', run_name:'先导验证', is_archive:true},
+  ];
+  await page.route('**/api/results?*', route => {
+    const query = new URL(route.request().url()).searchParams;
+    const visible = query.get('hide_empty_summaries') === 'true' ? rows : [...rows,
+      {...rows[2], id:'empty', key:'summary', kind:'classification', title:'导入摘要'}];
+    return route.fulfill({json:visible.filter(row => row.title.includes(query.get('search') || ''))});
+  });
+  await page.goto(base+'/projects/alpha/results');
+  const history = page.getByRole('button',{name:'历史预实验'});
+  await history.waitFor();
+  assert.equal(await history.getAttribute('aria-expanded'), 'false');
+  const latest = page.getByRole('region',{name:'合成检测评测'});
+  assert.equal(await latest.getByRole('link',{name:'合成条件 A'}).getAttribute('href'), '/projects/alpha/experiments/child');
+  assert.equal(await page.getByRole('region',{name:'未归属实验'}).locator('.result-title').count(), 1);
+  await history.click();
+  assert.equal(await page.getByRole('link',{name:'导入摘要'}).count(), 0);
+  await latest.getByRole('link',{name:'有效指标'}).click();
+  await page.getByRole('button',{name:'返回结果列表'}).click();
+  await page.getByRole('link',{name:'早期指标'}).waitFor();
+  await page.getByLabel('显示空摘要').check();
+  await page.getByRole('link',{name:'导入摘要'}).waitFor();
+  await page.getByLabel('显示空摘要').uncheck();
+  await page.getByRole('link',{name:'导入摘要'}).waitFor({state:'detached'});
+  await page.getByRole('searchbox').fill('早期');
+  await page.getByRole('link',{name:'早期指标'}).waitFor();
+  for (const width of [390,320]) {
+    await page.setViewportSize({width,height:800});
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+});
