@@ -36,9 +36,19 @@ beforeEach(async () => {
     import ResultCard from '/src/components/ResultCard.vue';
     import ResultComparison from '/src/components/ResultComparison.vue';
     import RunComparison from '/src/components/RunComparison.vue';
+    import RunResults from '/src/components/RunResults.vue';
     import '/src/style.css';
     let app;
-    window.mount = async (kind, props) => { app?.unmount(); window.state = reactive(props); window.loaded=[]; const router=createRouter({history:createMemoryHistory(), routes:[{path:'/:pathMatch(.*)*',component:{render:()=>null}}]}); app=createApp({render:()=>h(kind==='card'?ResultCard:kind==='runs'?RunComparison:ResultComparison,{...window.state,onLoaded:r=>window.loaded.push(r?.id+':'+r?.revision)})}); app.use(router).mount('#app'); await nextTick(); };
+    window.mount = async (kind, props) => {
+      app?.unmount();
+      window.state = reactive(props);
+      window.loaded = [];
+      const router = createRouter({history:createMemoryHistory(), routes:[{path:'/:pathMatch(.*)*',component:{render:()=>null}}]});
+      const component = {card:ResultCard,runs:RunComparison,comparison:ResultComparison,runResults:RunResults}[kind];
+      app = createApp({render:()=>h(component,{...window.state,onLoaded:r=>window.loaded.push(r?.id+':'+r?.revision)})});
+      app.use(router).mount('#app');
+      await nextTick();
+    };
   </script></body></html>` }));
   await page.goto(`${base}/__result_reading.html`);
   await page.waitForFunction(() => !!window.mount);
@@ -47,6 +57,293 @@ beforeEach(async () => {
 const mount = (kind, props) => page.evaluate(({ kind, props }) => window.mount(kind, props), { kind, props });
 const waitResult = title => page.getByText(title, { exact: true }).first().waitFor();
 const choose = async (container, revision) => { await container.getByRole('combobox').click(); await page.getByRole('option', { name: new RegExp(`固定 v${revision} ·`) }).click(); };
+
+const note = (revision, id = 'A') => ({
+  ...fixture(id, revision), title: `笔记 ${id} v${revision}`, kind: 'text',
+  payload: { text: `记录 ${id} v${revision}`, format: 'plain' },
+});
+const resultsPath = '/projects/synthetic-project/results';
+async function mockNotes() {
+  const state = { latest: note(7), posts: [], lists: 0 };
+  const run = { id: state.latest.run_id, name: '合成运行', status: 'completed' };
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/auth/me') return route.fulfill({ json: {ok:true, id:'tester', username:'tester', display_name:'测试', is_admin:false} });
+    if (path === '/api/projects') return route.fulfill({ json: [{id:'synthetic-project',name:'合成项目',role:'editor',external_links:[]}] });
+    if (path.startsWith('/api/results/')) return route.fallback();
+    return route.fulfill({ json: [] });
+  });
+  await page.route('**/api/runs?*', route => route.fulfill({ json: [run] }));
+  await page.route('**/api/results?*', route => {
+    state.lists++;
+    return route.fulfill({ json: [state.latest, note(1, 'B')].map(row => ({ ...row, payload: {}, run_name: run.name })) });
+  });
+  handler = url => {
+    if (url.pathname.endsWith('/versions')) return response([state.latest, note(2)]);
+    if (url.pathname.endsWith('/B')) return response(note(1, 'B'));
+    return response(url.searchParams.has('revision') ? note(Number(url.searchParams.get('revision'))) : state.latest);
+  };
+  await page.route('**/api/runs/synthetic-run/results', route => {
+    const body = route.request().postDataJSON();
+    state.posts.push(body);
+    if (body.expected_revision !== state.latest.revision) return route.fulfill({ status: 409, json: {detail:'冲突'} });
+    state.latest = { ...state.latest, title: body.title, payload: body.payload, revision: state.latest.revision + 1 };
+    return route.fulfill({ json: state.latest });
+  });
+  return state;
+}
+
+test('discarding a result draft requires confirmation for Escape, back navigation and close', async () => {
+  const state = await mockNotes();
+  await page.goto(base + resultsPath);
+  await page.locator('.result-title').first().click();
+  await page.getByRole('button', { name: '编辑最新版本', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const body = dialog.getByLabel('正文', { exact: true });
+  await body.fill('未提交的修改');
+  const detailUrl = page.url();
+  let prompts = 0;
+  page.on('dialog', async event => {
+    prompts++;
+    if (prompts === 3) await event.accept();
+    else await event.dismiss();
+  });
+  await page.keyboard.press('Escape');
+  assert.equal(prompts, 1);
+  assert.equal(await body.inputValue(), '未提交的修改');
+  await page.goBack();
+  await page.waitForURL(detailUrl);
+  assert.equal(prompts, 2);
+  assert.equal(await body.inputValue(), '未提交的修改');
+  await dialog.getByRole('button', { name: '关闭结果编辑' }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(prompts, 3);
+  assert.equal(state.posts.length, 0);
+});
+
+test('a denied result refresh clears stale rows, selection and actions, even when related reads finish later', async () => {
+  await mockNotes();
+  await page.goto(base + resultsPath);
+  await page.locator('.select-result input').first().check();
+  const add = page.getByRole('button', { name: '添加结果' });
+  await page.waitForFunction(() => document.querySelector('.heading-actions .primary:enabled'));
+  let release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/runs?*', async route => {
+    await delayed;
+    await route.fulfill({ json: [{ id: 'late', name: '旧运行', status: 'completed' }] });
+  }, { times: 1 });
+  await page.route('**/api/results?*', route => route.fulfill({ status: 404, json: { detail: 'Resource not found' } }), { times: 1 });
+  const late = page.waitForResponse(res => res.url().includes('/api/runs?'));
+  await page.getByRole('button', { name: '刷新结果' }).click();
+  const retry = page.getByRole('button', { name: '重试', exact: true });
+  await retry.waitFor();
+  release();
+  await late;
+  assert.equal(await page.locator('.result-row, .comparison-bar').count(), 0);
+  assert.equal(await add.isVisible(), false);
+  await retry.click();
+  await page.locator('.result-row').first().waitFor();
+  assert.equal(await page.locator('.select-result input:checked').count(), 0);
+  await add.waitFor();
+  await page.route('**/api/artifacts?*', route => route.fulfill({ status: 403, json: { detail: 'Permission denied' } }));
+  await page.getByRole('button', { name: '刷新结果' }).click();
+  await retry.waitFor();
+  assert.equal(await page.locator('.result-row').count(), 0);
+  assert.equal(await add.isVisible(), false);
+});
+
+test('result type changes keep filter geometry and clear the inapplicable empty-summary setting', async () => {
+  await mockNotes();
+  await page.setViewportSize({width:320,height:720});
+  await page.goto(base + resultsPath + '?show_empty=1');
+  const run = page.getByRole('combobox', { name: '来源运行' });
+  const empty = page.getByRole('checkbox', { name: '显示空摘要' });
+  await page.locator('.result-row').first().waitFor();
+  const before = await run.boundingBox();
+  assert.ok(await empty.isChecked());
+  await page.getByRole('combobox', { name: '结果类型' }).click();
+  await page.getByRole('option', { name: '图表', exact: true }).click();
+  await page.waitForURL(url => url.searchParams.get('kind') === 'chart');
+  assert.deepEqual(await run.boundingBox(), before);
+  assert.ok(await empty.isDisabled());
+  assert.ok(!await empty.isChecked());
+  assert.ok(!new URL(page.url()).searchParams.has('show_empty'));
+});
+
+for (const size of [12, 20]) {
+  test(`failed result pagination retains the page and retries the requested offset (page size ${size})`, async () => {
+    await mockNotes();
+    const offsets = [];
+    let fail = true;
+    await page.route('**/api/results?*', route => {
+      const offset = Number(new URL(route.request().url()).searchParams.get('offset'));
+      offsets.push(offset);
+      if (offset && fail) return route.fulfill({ status: 503, json: { detail: '暂时无法加载' } });
+      const rows = Array.from({length:size}, (_,i) => note(1, i ? 's'+i : 'A'));
+      return route.fulfill({ json: [...rows, note(1, 'B')].slice(offset) });
+    });
+    const run = size === 12;
+    if (run) await mount('runResults', { runId: 'synthetic-run', running: false });
+    else await page.goto(base + resultsPath);
+    const first = page.locator(run ? '.run-result-list strong' : '.result-title').first();
+    await first.waitFor();
+    const previous = page.getByRole('button', { name: '上一页', exact: true });
+    const next = page.getByRole('button', { name: '下一页', exact: true });
+    await next.click();
+    const retry = page.getByRole('alert').getByRole('button');
+    await retry.waitFor();
+    assert.equal(await first.innerText(), '笔记 A v1');
+    assert.ok(await previous.isDisabled());
+    if (!run) assert.equal(new URL(page.url()).searchParams.has('page'), false);
+    fail = false;
+    await retry.click();
+    if (!run) await page.waitForURL(url => url.searchParams.get('page') === '2');
+    await retry.waitFor({state:'hidden'});
+    assert.equal(await first.innerText(), '笔记 B v1');
+    assert.ok(await next.isDisabled());
+    assert.deepEqual(offsets, [0, size, size]);
+  });
+}
+
+test('run tabs catch up on a final revision only when opened and retain an explicitly selected revision', async () => {
+  const state = await mockNotes();
+  await mount('runResults', { runId: 'synthetic-run', running: true });
+  await waitResult('记录 A v7');
+  const tabs = page.getByRole('group', { name: '选择运行结果' });
+  await tabs.getByRole('button', { name: /笔记 B/ }).click();
+  await waitResult('记录 B v1');
+  state.latest = note(8);
+  await page.evaluate(() => { window.state.running = false; });
+  const first = tabs.getByRole('button', { name: /笔记 A v8/ });
+  await first.waitFor();
+  assert.equal(requests.filter(path => path === '/api/results/A').length, 1);
+  await first.click();
+  await waitResult('记录 A v8');
+  const visible = page.locator('.result-card:visible');
+  await visible.getByText('版本历史').click();
+  await choose(visible, 2);
+  await waitResult('记录 A v2');
+  state.latest = note(9);
+  await page.evaluate(() => { window.state.refreshKey = 1; });
+  await tabs.getByRole('button', { name: /笔记 A v9/ }).waitFor();
+  await page.clock.fastForward(10000);
+  assert.equal(await visible.locator('.result-content').innerText(), '记录 A v2');
+  assert.equal(requests.filter(path => path === '/api/results/A').length, 2);
+});
+
+test('a slow run card finishes its read and defers newer revisions until visible', async () => {
+  const state = await mockNotes();
+  let release;
+  const initial = new Promise(resolve => { release = () => resolve(response(note(7))); });
+  handler = url => url.pathname.endsWith('/B') ? response(note(1, 'B')) : requests.length === 1 ? initial : response(state.latest);
+  const started = page.waitForRequest('**/api/results/A');
+  await mount('runResults', { runId: 'synthetic-run', running: true });
+  await started;
+  state.latest = note(8);
+  await page.clock.fastForward(5000);
+  await page.getByRole('button', { name: /笔记 A v8/ }).waitFor();
+  state.latest = note(9);
+  await page.evaluate(() => { window.state.running = false; });
+  const first = page.getByRole('button', { name: /笔记 A v9/ });
+  await first.waitFor();
+  assert.equal(requests.length, 1);
+  await page.getByRole('button', { name: /笔记 B/ }).click();
+  await waitResult('记录 B v1');
+  release();
+  await page.getByText('记录 A v7', { exact: true }).waitFor({ state: 'attached' });
+  assert.deepEqual(requests, ['/api/results/A', '/api/results/B']);
+  await first.click();
+  await waitResult('记录 A v9');
+  assert.deepEqual(requests, ['/api/results/A', '/api/results/B', '/api/results/A']);
+});
+
+test('list editing pauses refresh and retries against the version reviewed even if a newer version already exists', async () => {
+  const state = await mockNotes();
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto(base + resultsPath);
+  const edit = page.getByRole('button', { name: '编辑最新版本：笔记 A v7' });
+  await edit.waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await edit.click();
+  const dialog = page.getByRole('dialog');
+  const body = dialog.getByLabel('正文', { exact: true });
+  const save = dialog.getByRole('button', { name: '保存新版本' });
+  await body.fill('我的草稿');
+  state.latest = note(8);
+  await page.clock.fastForward(16000);
+  assert.equal(state.lists, 1);
+  await save.click();
+  await dialog.getByRole('button', { name: '查看最新结果' }).click();
+  await dialog.getByText('记录 A v8', { exact: true }).waitFor();
+  state.latest = note(9);
+  await page.clock.fastForward(8000);
+  await dialog.getByRole('button', { name: /基于 v8 继续/ }).click();
+  await save.click();
+  await dialog.getByRole('alert').waitFor();
+  assert.deepEqual(state.posts.map(post => post.expected_revision), [7, 8]);
+  assert.equal(await body.inputValue(), '我的草稿');
+  await dialog.getByRole('button', { name: '查看最新结果' }).click();
+  await dialog.getByRole('button', { name: /基于 v9 继续/ }).click();
+  await save.click();
+  await page.getByRole('heading', { name: '笔记 A v9' }).waitFor();
+  await waitResult('我的草稿');
+  assert.equal(state.latest.revision, 10);
+});
+
+test('detail refresh and saving from a fixed revision keep route, title, download and body consistent', async () => {
+  const state = await mockNotes();
+  await page.goto(base + resultsPath + '/A?search=A');
+  await waitResult('记录 A v7');
+  const refresh = page.getByRole('button', { name: '刷新结果', exact: true });
+  state.latest = note(8);
+  await refresh.click();
+  await waitResult('记录 A v8');
+  await page.getByRole('heading', { name: '笔记 A v8' }).waitFor();
+  await page.getByText('版本历史').click();
+  await choose(page.locator('.result-card'), 2);
+  await waitResult('记录 A v2');
+  assert.equal(page.url(), base + resultsPath + '/A?search=A&revision=2');
+  await page.reload();
+  await waitResult('记录 A v2');
+  const beforeRefresh = requests.length;
+  await refresh.click();
+  await page.locator('.result-card[aria-busy="false"]').waitFor();
+  await page.clock.fastForward(16000);
+  assert.deepEqual(requests.slice(beforeRefresh), ['/api/results/A?revision=2']);
+  assert.equal(state.lists, 0);
+  await page.getByRole('button', { name: '编辑最新版本', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const body = dialog.getByLabel('正文', { exact: true });
+  assert.equal(await body.inputValue(), '记录 A v8');
+  await dialog.getByLabel('结果标题', { exact: true }).fill('已修订笔记');
+  await body.fill('更新后内容');
+  const beforeSave = requests.length;
+  await dialog.getByRole('button', { name: '保存新版本' }).click();
+  await waitResult('更新后内容');
+  await page.getByRole('heading', { name: '已修订笔记' }).waitFor();
+  assert.equal(page.url(), base + resultsPath + '/A?search=A');
+  assert.deepEqual(requests.slice(beforeSave), []);
+  assert.equal(await page.locator('.page-heading [download]').getAttribute('download'), '已修订笔记-v9.json');
+  await page.getByRole('button', {name:'返回结果列表'}).click();
+  await page.getByRole('link', { name:'已修订笔记', exact:true }).waitFor();
+});
+
+test('live detail editing keeps its draft through a poll interval and publishes directly from the save response', async () => {
+  await mockNotes();
+  await page.goto(base + resultsPath + '/A');
+  await page.getByRole('button', { name: '编辑最新版本', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('结果标题', { exact: true }).fill('实时笔记');
+  await dialog.getByLabel('正文', { exact: true }).fill('新正文');
+  const reads = requests.length;
+  await page.clock.fastForward(15000);
+  await dialog.getByRole('button', { name: '保存新版本' }).click();
+  await waitResult('新正文');
+  await page.getByRole('heading', { name: '实时笔记' }).waitFor();
+  assert.equal(requests.length, reads);
+  assert.equal(await page.locator('.page-heading [download]').getAttribute('download'), '实时笔记-v8.json');
+});
 
 test('embedded fixed results retain provenance and export the displayed revision without polling', async () => {
   await mount('card', { resultId: 'A', revision: 3, embedded: true, allowVersionSelection: false });

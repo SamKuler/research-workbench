@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription, DialogClose } from 'reka-ui';
 import { Plus, Trash2, X } from 'lucide-vue-next';
 import { api, post, ApiError } from '../lib/api';
+import { useResultDraft } from '../lib/useResultDraft';
 import type { Result } from '../lib/types';
 import AppSelect from './ui/AppSelect.vue';
 const props = defineProps<{ open: boolean; resultId: string; revision?: number; outputResultId?: string }>();
@@ -14,6 +15,9 @@ const output = ref<Result>(), expectedRevision = ref(0), conflict = ref(false);
 let generation = 0;
 const ops = [{ value: 'count', label: '有效样本数' }, { value: 'mean', label: '均值' }, { value: 'std', label: '样本标准差' }, { value: 'min', label: '最小值' }, { value: 'max', label: '最大值' }, { value: 'sum', label: '总和' }, { value: 'median', label: '中位数' }, { value: 'rate', label: '比例' }, { value: 'ci95_low', label: '95% 置信区间下界' }, { value: 'ci95_high', label: '95% 置信区间上界' }];
 const columnOptions = computed(() => columns.value.map(column => ({ value: column.key, label: column.label || column.key })));
+const recipeDraft = () => JSON.stringify([title.value, key.value, groupBy.value, aggregations.value]);
+let initialDraft = '';
+const canDiscard = useResultDraft(saving, () => !!source.value && initialDraft !== recipeDraft());
 function operationOptions(key: string) {
   const type = columns.value.find(column => column.key === key)?.type;
   return ops.map(op => ({ ...op, disabled: op.value !== 'count' && type !== 'number' && !(type === 'boolean' && op.value === 'rate') }));
@@ -43,10 +47,11 @@ async function load() {
     groupBy.value = recipe?.group_by ?? [];
     const column = columns.value.find(column => column.type === 'number') ?? columns.value[0];
     aggregations.value = recipe?.aggregations ?? (column ? [{ column: column.key, op: 'count', as: 'n' }, ...(column.type === 'number' ? [{ column: column.key, op: 'mean', as: 'mean' }] : [])] : []);
+    initialDraft = recipeDraft();
   } catch (reason) { if (request === generation) error.value = reason instanceof Error ? reason.message : '读取数据表失败'; }
   finally { if (request === generation) loading.value = false; }
 }
-function close(value: boolean) { if (!saving.value) emit('update:open', value); }
+function close(value: boolean) { if (value || canDiscard()) emit('update:open', value); }
 async function save() {
   if (saving.value || !source.value) return;
   const request = generation;
@@ -70,6 +75,8 @@ async function acceptLatestOutput() {
   try {
     const current = await api<Result>(`/results/${encodeURIComponent(props.outputResultId)}`);
     if (request !== generation) return;
+    if (current.source_config.lineage == null) throw new Error('最新版本已改为手动表格。请从来源数据表重新生成统计。');
+    if (title.value === output.value?.title) title.value = current.title;
     output.value = current; expectedRevision.value = current.revision; conflict.value = false; error.value = '';
   } catch (reason) { if (request === generation) error.value = reason instanceof Error ? reason.message : '读取输出版本失败'; }
   finally { if (request === generation) loading.value = false; }

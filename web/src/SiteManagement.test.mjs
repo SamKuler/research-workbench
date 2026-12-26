@@ -55,6 +55,76 @@ beforeEach(async () => {
 afterEach(async () => { assert.deepEqual(errors, []); await page.close(); });
 const openAdminMenu = async () => { await page.getByRole('button', { name: '账号菜单：合成账号' }).click(); await page.getByRole('menuitem', { name: '站点管理', exact: true }).click(); await page.getByRole('heading', { name: '账号管理', exact: true }).waitFor(); };
 
+test('team refresh preserves active forms and one-time credentials while reflecting membership and permission changes', async () => {
+  let teammate = '研究员甲';
+  let invites = [], tokens = [];
+  await page.route('**/api/projects/alpha/*', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.split('/').at(-1);
+    const project = listedProjects.find(item => item.id === 'alpha');
+    if (!project) return route.fulfill({ status: 404, json: { detail: 'Resource not found' } });
+    if (path === 'members') return route.fulfill({ json: [
+      { user_id: account.id, display_name: account.display_name, username: account.username, role: project.role },
+      { user_id: 'other', display_name: teammate, username: 'other', role: 'editor' },
+    ] });
+    if (path === 'invites') {
+      if (request.method() === 'POST') {
+        invites = [{ id: 'invite-1', role: 'viewer', expires_at: '2099-01-01' }];
+        return route.fulfill({ json: { invite_token: 'synthetic-invitation' } });
+      }
+      return route.fulfill({ json: invites });
+    }
+    if (path === 'tokens') {
+      if (request.method() === 'POST') {
+        tokens = [{ id: 'token-1', prefix: 'synthetic', ...request.postDataJSON() }];
+        return route.fulfill({ json: { token: 'synthetic-project-token' } });
+      }
+      return route.fulfill({ json: tokens });
+    }
+    return route.fallback();
+  });
+  await page.goto(`${base}/projects/alpha/team`);
+  await page.getByRole('button', { name: '生成邀请链接' }).click();
+  const invite = page.getByRole('textbox', { name: '邀请链接', exact: true });
+  const inviteValue = await invite.inputValue();
+  const name = page.getByRole('textbox', { name: '名称', exact: true });
+  await name.fill('研究项目');
+  await page.getByRole('button', { name: '生成 Token' }).click();
+  const token = page.getByRole('textbox', { name: '新 Token', exact: true });
+  await page.getByRole('button', { name: '撤销 Token' }).waitFor();
+  const refresh = page.getByRole('button', { name: '刷新成员与访问' });
+  await name.fill('下一个凭证的名称');
+  teammate = '研究员乙';
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  assert.equal(await refresh.isEnabled(), true);
+  await refresh.click();
+  await page.getByText(teammate, { exact: true }).waitFor();
+  assert.equal(await name.inputValue(), '下一个凭证的名称');
+  await name.clear();
+  invites[0].consumed_at = '2026-03-05';
+  tokens[0].revoked_at = '2026-03-05';
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.getByRole('cell', { name: '已使用' }).waitFor();
+  await page.getByRole('cell', { name: '已撤销' }).waitFor();
+  assert.equal(await invite.inputValue(), inviteValue);
+  assert.equal(await token.inputValue(), 'synthetic-project-token');
+
+  listedProjects[0].role = 'viewer';
+  await refresh.click();
+  await page.locator('.workspace-header .quiet-tag').filter({ hasText: '查看者' }).waitFor();
+  assert.equal(await invite.count(), 0);
+  assert.equal(await token.count(), 0);
+  assert.equal(await page.getByRole('button', { name: '生成 Token' }).count(), 0);
+  listedProjects[0].role = 'editor';
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.getByRole('heading', { name: '我的实验凭证' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: '生成邀请链接' }).count(), 0);
+  listedProjects.shift();
+  await refresh.click();
+  await page.getByRole('heading', { name: '项目不可访问' }).waitFor();
+  assert.equal(await page.getByText(teammate, { exact: true }).count(), 0);
+});
+
 test('site administration uses its own navigation and returns to the actual previous project', async () => {
   await page.goto(`${base}/projects/beta/tasks`);
   await page.getByRole('heading', { name: '任务', exact: true }).waitFor();
@@ -167,7 +237,7 @@ test('list controls align across pages and clearing a query keeps the search box
     const toolbar = page.getByRole('search');
     const search = toolbar.getByRole('searchbox');
     await search.waitFor();
-    for (const width of [1440, 320]) {
+    for (const width of [1440, 768, 320]) {
       await page.setViewportSize({ width, height: 900 });
       const box = await toolbar.boundingBox();
       if (!baseline.has(width)) baseline.set(width, box);
@@ -180,10 +250,13 @@ test('list controls align across pages and clearing a query keeps the search box
         assert.equal(select.height, input.height);
         assert.ok(select.y >= input.y && select.x + select.width <= box.x + box.width);
       }
+      await search.fill('query');
+      const clear = toolbar.getByRole('button', { name: '清除筛选' });
+      await clear.waitFor();
+      assert.deepEqual(await search.boundingBox(), input, `${path} search at ${width}px`);
+      await clear.click();
+      await page.waitForFunction(() => document.activeElement?.type === 'search' && document.activeElement.value === '');
+      assert.deepEqual(await toolbar.boundingBox(), box);
     }
-    await search.fill('query');
-    await toolbar.getByRole('button', { name: '清除筛选' }).click();
-    await page.waitForFunction(() => document.activeElement?.type === 'search' && document.activeElement.value === '');
-    assert.deepEqual(await toolbar.boundingBox(), baseline.get(320));
   }
 });

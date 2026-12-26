@@ -4,7 +4,7 @@ import { Plus, Trash2 } from 'lucide-vue-next';
 import AppSelect from './ui/AppSelect.vue';
 import type { TableCell as Cell, TableColumn as Column } from '../lib/resultTypes';
 const props = defineProps<{ modelValue: { columns: Column[]; rows: Record<string, Cell>[] } }>();
-const emit = defineEmits<{ 'update:modelValue': [value: typeof props.modelValue] }>();
+const emit = defineEmits<{ 'update:modelValue': [value: typeof props.modelValue]; pending: [value: boolean] }>();
 const page = ref(0), pageSize = 20;
 const pages = computed(() => Math.max(1, Math.ceil(props.modelValue.rows.length / pageSize)));
 const activePage = computed(() => Math.min(page.value, pages.value - 1));
@@ -51,7 +51,12 @@ function removeRow(index: number) {
     <div class="table-scroll" tabindex="0" aria-label="数据表编辑区，可横向滚动">
       <table>
         <thead><tr><th scope="col">行</th><th v-for="(item, index) in modelValue.columns" :key="index" scope="col">
-          <div class="column-heading"><label>列标识<input :value="item.key" required :aria-label="`第 ${index + 1} 列标识`" @change="column(index, 'key', ($event.target as HTMLInputElement).value, $event.target as HTMLInputElement)" /></label><button type="button" :aria-label="`删除列 ${item.key}`" @click="removeColumn(index)"><Trash2 :size="14" /></button></div>
+          <div class="column-heading">
+            <label>列标识<input :value="item.key" required :aria-label="`第 ${index + 1} 列标识`"
+              @input="emit('pending', ($event.target as HTMLInputElement).value !== item.key)" @blur="emit('pending', false)"
+              @change="column(index, 'key', ($event.target as HTMLInputElement).value, $event.target as HTMLInputElement)" /></label>
+            <button type="button" :aria-label="`删除列 ${item.key}`" @click="removeColumn(index)"><Trash2 :size="14" /></button>
+          </div>
           <label>显示名称<input :value="item.label" :aria-label="`${item.key} 显示名称`" @input="column(index, 'label', ($event.target as HTMLInputElement).value)" /></label>
           <AppSelect :model-value="item.type" :options="types" :aria-label="`${item.key} 数据类型`" @update:model-value="column(index, 'type', $event)" />
         </th><th scope="col">操作</th></tr></thead>

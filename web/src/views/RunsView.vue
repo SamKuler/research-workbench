@@ -26,8 +26,19 @@ function togglePanel(value: 'connect' | 'rerun') {
 const role = inject(projectRoleKey);
 const canRecordRate = computed(() => canRun(role?.value));
 const canEditPricing = computed(() => canEditProject(role?.value));
-const editingRate = ref(false), rateValue = ref<number | string>(''), rateBusy = ref(false), rateError = ref(''), comparisonRefresh = ref(0);
+const editingRate = ref(false), rateValue = ref<number | string>(''), rateBusy = ref(false), rateError = ref(''), refreshKey = ref(0);
+const runPage = ref<HTMLElement>();
+const minPageHeight = ref<string>();
+function preserveViewport() {
+  // A shorter result must still leave enough document height for the current scroll offset.
+  const top = runPage.value!.getBoundingClientRect().top;
+  minPageHeight.value = top < 0 ? `calc(100dvh + ${Math.ceil(-top)}px)` : undefined;
+}
 const tasks = ref<Task[]>([]), tasksError = ref('');
+const taskPath = computed(() => {
+  if (!props.itemId) return `/tasks?project_id=${encodeURIComponent(props.projectId)}`;
+  if (current.value?.task_id) return `/tasks/${encodeURIComponent(current.value.task_id)}`;
+});
 const relatedError = ref(''), relatedLoading = ref(false), relatedMore = ref(false);
 const queryText = (key: string) => typeof route.query[key] === 'string' ? route.query[key] as string : '';
 const search = ref(queryText('search')), taskId = computed(() => queryText('task_id'));
@@ -51,7 +62,7 @@ function resultPath(run: Run, scope?: string) {
 }
 const listQuery = computed(() => ({ ...route.query }));
 const listState = useListState('runs', () => props.projectId, () => loaded.value && !props.itemId);
-let request = 0, rateRequest = 0, relatedRequest = 0, tasksRequest = 0;
+let request = 0, rateRequest = 0, relatedRequest = 0, parentRequest = 0, tasksRequest = 0;
 let initializedListProject = '';
 const filterKeys = ['search', 'status', 'task_id', 'page', 'experiment_id', 'unassigned'] as const;
 let controller: AbortController | undefined;
@@ -65,9 +76,10 @@ const related = computed(() => {
 });
 async function loadTasks() {
   const seq = ++tasksRequest;
+  if (!taskPath.value) return;
   try {
-    const data = await api<Task[]>(`/tasks?project_id=${encodeURIComponent(props.projectId)}`);
-    if (seq === tasksRequest) { tasks.value = data; tasksError.value = ''; }
+    const data = await api<Task | Task[]>(taskPath.value);
+    if (seq === tasksRequest) { tasks.value = Array.isArray(data) ? data : [data]; tasksError.value = ''; }
   } catch (reason) {
     if (seq === tasksRequest) {
       tasksError.value = reason instanceof Error ? reason.message : '任务读取失败';
@@ -79,29 +91,46 @@ async function loadRelated(more = false) {
   if (!current.value) return;
   const seq = ++relatedRequest, id = current.value.id;
   relatedLoading.value = true;
-  const offset = more ? relatedRows.value.length : 0;
+  const rows = more ? [...relatedRows.value] : [];
+  const target = more ? rows.length + 50 : relatedRows.value.length;
   try {
-    const data = await api<Run[]>(`/runs/${encodeURIComponent(id)}/related?limit=51&offset=${offset}`);
-    if (seq !== relatedRequest) return;
-    relatedRows.value = more ? [...relatedRows.value, ...data.slice(0, 50)] : data.slice(0, 50);
-    relatedMore.value = data.length > 50;
+    // Replace all open pages together so a pinned comparison keeps its selected run.
+    let hasNext;
+    do {
+      const data = await api<Run[]>(`/runs/${encodeURIComponent(id)}/related?limit=51&offset=${rows.length}`);
+      if (seq !== relatedRequest) return;
+      rows.push(...data.slice(0, 50));
+      hasNext = data.length > 50;
+    } while (hasNext && rows.length < target);
+    relatedRows.value = rows;
+    relatedMore.value = hasNext;
     relatedError.value = '';
   } catch (reason) {
     if (seq === relatedRequest) {
       relatedError.value = reason instanceof Error ? reason.message : '关联运行读取失败';
-      if (unavailable(reason)) { relatedRows.value = []; parent.value = undefined; relatedMore.value = false; }
+      if (unavailable(reason)) { relatedRows.value = []; parentRequest++; parent.value = undefined; relatedMore.value = false; }
     }
   } finally { if (seq === relatedRequest) relatedLoading.value = false; }
 }
 async function loadParent(run: Run) {
   if (!run.parent_run_id) return;
-  const seq = request;
+  const seq = ++parentRequest;
   try {
     const data = await api<Run>(`/runs/${encodeURIComponent(run.parent_run_id)}`);
-    if (seq === request && data.project_id === props.projectId) parent.value = data;
-  } catch { /* The lineage link remains available when the ancestor cannot be read. */ }
+    if (seq === parentRequest && data.project_id === props.projectId) parent.value = data;
+  } catch {
+    if (seq === parentRequest) parent.value = undefined;
+  }
 }
-async function load() {
+function resetRun() {
+  relatedRequest++; parentRequest++; rateRequest++;
+  current.value = undefined; relatedRows.value = []; parent.value = undefined;
+  relatedError.value = ''; relatedMore.value = false; relatedLoading.value = false;
+  editingRate.value = false; rateBusy.value = false; rateError.value = '';
+  minPageHeight.value = undefined;
+  if (panel.value === 'rerun') panel.value = '';
+}
+async function load(manual = false) {
   const seq = ++request;
   controller?.abort();
   controller = new AbortController();
@@ -114,8 +143,11 @@ async function load() {
       if (data.project_id !== props.projectId) throw new ApiError(404, '此运行不属于当前项目。');
       const previous = current.value;
       current.value = data;
-      if (!previous) { void loadParent(data); void loadRelated(); }
-      if (previous && active(previous) && !active(data)) comparisonRefresh.value++;
+      if (!previous || manual || previous.task_id !== data.task_id || (active(previous) && !active(data))) {
+        if (previous) refreshKey.value++;
+        void loadParent(data);
+        void loadRelated();
+      }
     } else {
       const params = new URLSearchParams({ project_id: props.projectId, limit: '51', offset: String((page.value - 1) * 50) });
       if (queryText('search').trim()) params.set('search', queryText('search').trim());
@@ -127,6 +159,7 @@ async function load() {
       if (seq !== request) return;
       runs.value = data.slice(0, 50);
       hasMore.value = data.length > 50;
+      if (manual) refreshKey.value++;
     }
     loaded.value = true;
     error.value = '';
@@ -134,19 +167,14 @@ async function load() {
     if (seq === request) {
       error.value = reason instanceof Error ? reason.message : '运行读取失败';
       if (unavailable(reason)) {
-        if (panel.value === 'rerun') panel.value = '';
-        runs.value = []; current.value = undefined; relatedRows.value = []; parent.value = undefined;
-        loaded.value = false; hasMore.value = false; relatedRequest++; tasksRequest++; tasks.value = [];
+        resetRun();
+        runs.value = []; loaded.value = false; hasMore.value = false;
+        tasksRequest++; tasks.value = []; tasksError.value = '';
       }
     }
   } finally { if (seq === request) { loading.value = false; refreshing.value = false; } }
 }
-async function refresh() {
-  const projectId = props.projectId, itemId = props.itemId;
-  await load();
-  if (projectId !== props.projectId || itemId !== props.itemId) return;
-  if (current.value && !error.value) { comparisonRefresh.value++; void loadRelated(); }
-}
+const refresh = () => load(true);
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 function changeFilters(changes: Record<string, string | undefined>, replace = false) {
   clearTimeout(searchTimer);
@@ -163,7 +191,6 @@ watch(search, value => {
   if (value !== queryText('search')) searchTimer = setTimeout(() => changeFilters({}, true), 300);
 });
 function changePage(value: number) { listState.resetScroll(); void router.push({ query: { ...route.query, page: value > 1 ? String(value) : undefined } }); }
-watch(() => props.projectId, () => { tasks.value = []; tasksError.value = ''; if (!props.itemId) void loadTasks(); }, { immediate: true });
 watch(() => [props.projectId, props.itemId, queryText('search'), status.value, taskId.value, page.value, queryText('experiment_id'), queryText('unassigned')], () => {
   if (!props.itemId && initializedListProject !== props.projectId) {
     initializedListProject = props.projectId;
@@ -181,8 +208,9 @@ watch(() => [props.projectId, props.itemId, queryText('search'), status.value, t
       }
     }
   }
-  request++; controller?.abort(); relatedRequest++; rateRequest++;
-  runs.value = []; current.value = undefined; relatedRows.value = []; parent.value = undefined;
+  request++; controller?.abort();
+  resetRun();
+  runs.value = [];
   loaded.value = false; loading.value = true; error.value = ''; hasMore.value = false;
   if (!props.itemId) {
     const filters = { search: queryText('search'), status: status.value, task_id: taskId.value,
@@ -190,19 +218,20 @@ watch(() => [props.projectId, props.itemId, queryText('search'), status.value, t
     if (Object.entries(filters).some(([key, value]) => listState.filters.value[key] !== value)) listState.resetScroll();
     listState.setFilters(filters);
   }
-  relatedError.value = ''; relatedMore.value = false; relatedLoading.value = false;
-  editingRate.value = false; rateBusy.value = false; rateError.value = '';
   clearTimeout(searchTimer);
-  if (props.itemId || panel.value === 'rerun') panel.value = '';
+  if (props.itemId) panel.value = '';
   search.value = queryText('search');
   void load();
 }, { immediate: true });
-watch(() => props.itemId, (value, old) => { if (!value && old && !tasks.value.length && !tasksError.value) void loadTasks(); });
+watch([taskPath, refreshKey], ([path], [previousPath]) => {
+  if (path !== previousPath) { tasks.value = []; tasksError.value = ''; }
+  void loadTasks();
+}, { immediate: true });
 const timer = setInterval(() => {
   if (document.hidden || refreshing.value || error.value) return;
   if (props.itemId ? active(current.value) : (status.value === 'running' || runs.value.some(active))) void load();
 }, 4000);
-onUnmounted(() => { request++; rateRequest++; relatedRequest++; tasksRequest++; controller?.abort(); clearTimeout(searchTimer); clearInterval(timer); });
+onUnmounted(() => { request++; rateRequest++; relatedRequest++; parentRequest++; tasksRequest++; controller?.abort(); clearTimeout(searchTimer); clearInterval(timer); });
 function editRate() {
   rateValue.value = current.value?.cny_usd_rate ?? '';
   rateError.value = '';
@@ -299,7 +328,7 @@ const snippet = computed(
 );
 </script>
 <template>
-  <main class="page lab-page">
+  <main ref="runPage" class="page lab-page" :style="{ minHeight: current && minPageHeight }">
     <PageHeading :title="current?.name || '实验运行'" :class="{ 'run-detail-heading': itemId }">
       <template v-if="itemId" #back>
         <button class="icon-button" aria-label="全部运行" title="返回运行列表" @click="router.push({ path: `/projects/${projectId}/runs`, query: listQuery })">
@@ -354,18 +383,21 @@ const snippet = computed(
       ><div v-if="current.config.demo" class="notice">
         合成演示数据
       </div>
-      <RunExperimentLink :run="current" @changed="refresh" />
-      <p v-if="current.parent_run_id" class="run-origin">基于运行
-        <RouterLink :to="{ path: `/projects/${projectId}/runs/${current.parent_run_id}`, query: listQuery }">{{ parent?.name || current.parent_run_id }}</RouterLink>
-      </p>
-      <div v-if="current.task_id" class="lab-context">
-        <RouterLink :to="`/projects/${projectId}/tasks/${current.task_id}`">
-          <ListTodo :size="15" />{{ tasks.find(task => task.id === current?.task_id)?.title || '查看关联任务' }}
-        </RouterLink>
+      <div class="run-context">
+        <RunExperimentLink :key="current.id" :run="current" :refresh-key="refreshKey" @changed="refresh" />
+        <p v-if="current.parent_run_id" class="run-origin">基于运行
+          <RouterLink :to="{ path: `/projects/${projectId}/runs/${current.parent_run_id}`, query: listQuery }">{{ parent?.name || current.parent_run_id }}</RouterLink>
+        </p>
+        <div v-if="current.task_id" class="lab-context">
+          <RouterLink v-if="!tasksError || tasks.length" :to="`/projects/${projectId}/tasks/${current.task_id}`">
+            <ListTodo :size="15" />{{ tasks[0]?.title || '查看关联任务' }}
+          </RouterLink>
+          <span v-if="tasksError" class="error" role="alert">关联任务读取失败：{{ tasksError }} <button @click="loadTasks">重试</button></span>
+        </div>
       </div>
       <div class="run-detail">
         <section class="run-state">
-          <div class="section-heading">
+          <div class="run-progress-heading">
             <h2>运行进度</h2>
             <span
               :class="['status', current.is_stale ? 'failed' : current.status]"
@@ -373,15 +405,15 @@ const snippet = computed(
                 current.is_stale ? '等待心跳' : statusNames[current.status]
               }}</span
             >
+            <span v-if="current.stage" class="run-stage">{{ current.stage }}</span>
           </div>
-          <p>{{ current.stage || '阶段信息尚未上报' }}</p>
           <RunProgress :run="current" />
           <dl class="detail-list">
             <div>
               <dt>实际费用</dt>
               <dd>{{ runCost(current) }}</dd>
             </div>
-            <div v-if="(current.estimated_cost_usd ?? 0) > 0 || (current.unpriced_usage_items ?? 0) > 0">
+            <div v-if="(current.estimated_cost_usd ?? 0) > 0 || (current.unpriced_usage_items ?? 0) > 0" class="cost-breakdown">
               <dt>费用来源拆分</dt>
               <dd class="cost-split-cell">
                 <span v-if="(current.reported_cost_usd ?? 0) > 0">实报 {{ money(current.reported_cost_usd) }}</span>
@@ -394,14 +426,14 @@ const snippet = computed(
               <dt>记录汇率</dt>
               <dd>{{ current.cny_usd_rate == null ? '待折算' : `1 CNY = ${current.cny_usd_rate} USD` }} <button v-if="canRecordRate && !editingRate" @click="editRate">记录汇率</button></dd>
             </div>
-            <div v-if="current.input_tokens > 0 || current.output_tokens > 0 || !current.usage_breakdown?.length">
+            <div v-if="current.input_tokens > 0 || current.output_tokens > 0">
               <dt>输入 / 输出 tokens</dt>
               <dd>
                 {{ current.input_tokens.toLocaleString() }} /
                 {{ current.output_tokens.toLocaleString() }}
               </dd>
             </div>
-            <div>
+            <div v-if="!current.finished_at">
               <dt>最近心跳</dt>
               <dd>{{ date(current.heartbeat_at) }}</dd>
             </div>
@@ -425,16 +457,18 @@ const snippet = computed(
           </p>
           <p v-if="current.error" class="error" role="alert">{{ current.error }}</p>
         </section>
-        <section class="run-config">
+        <details class="run-config" :key="`config-${current.id}`">
+          <summary>运行配置与标识</summary>
           <div class="section-heading">
-            <h2>运行配置</h2>
+            <h3>运行配置</h3>
             <CopyButton :text="JSON.stringify(current.config, null, 2)" label="复制配置" icon-only />
           </div>
           <pre><code>{{ JSON.stringify(current.config, null, 2) }}</code></pre>
           <div class="run-id help">运行 ID <code>{{ current.id }}</code>
             <CopyButton :text="current.id" label="复制运行 ID" icon-only />
           </div>
-        </section>
+          <p v-if="current.finished_at" class="help">最近心跳 {{ date(current.heartbeat_at) }}</p>
+        </details>
       </div>
       <section v-if="current.usage_breakdown?.length" class="usage-breakdown-section" aria-labelledby="usage-breakdown-heading">
         <div class="section-heading">
@@ -490,9 +524,10 @@ const snippet = computed(
           </table>
         </div>
       </section>
-      <RunResults :key="current.id" :run-id="current.id" :running="active(current)" :refresh-key="comparisonRefresh" />
+      <RunResults :key="current.id" :run-id="current.id" :running="active(current)" :refresh-key="refreshKey"
+        @before-switch="preserveViewport" />
       <p v-if="relatedError" class="error" role="alert">关联运行读取失败：{{ relatedError }} <button @click="loadRelated()">重试关联运行</button></p>
-      <RunComparison :key="current.id" :runs="related" :current-id="current.id" :refresh-key="comparisonRefresh" />
+      <RunComparison :key="current.id" :runs="related" :current-id="current.id" :refresh-key="refreshKey" />
       <PageLoading v-if="relatedLoading" label="正在读取关联运行…" compact />
       <button v-else-if="relatedMore" @click="loadRelated(true)">加载更多关联运行</button>
     </template>
@@ -570,8 +605,6 @@ const snippet = computed(
   .run-detail-heading button span { display: none; }
 }
 .run-origin, .run-config .help { overflow-wrap: anywhere; }
-.integration-panel .section-heading { flex-wrap: wrap; }
-.integration-panel pre { padding: 14px; }
 .run-config pre { margin-top: 0; }
 .run-config .section-heading { margin-bottom: 6px; }
 .run-id { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -587,7 +620,16 @@ const snippet = computed(
 .run-table td { overflow-wrap: anywhere; padding-block: 12px; }
 .run-table .run-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .run-table td:first-child small { margin-top: 4px; }
-.run-state .run-progress { text-align: right; margin-bottom: 22px; }
+.run-context { display: flex; align-items: center; flex-wrap: wrap; gap: 6px var(--space-5); margin-bottom: var(--space-4); }
+.run-context > * { min-width: 0; margin-block: 0; }
+.run-progress-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 10px; }
+.run-progress-heading h2 { margin: 0; }
+.run-stage { color: var(--muted); font: var(--font-data); overflow-wrap: anywhere; }
+.run-state .run-progress { flex-direction: row; align-items: center; gap: 12px; }
+.run-state .run-progress :deep(progress) { flex: 1; }
+.run-config summary { font: var(--font-action); color: var(--muted); cursor: pointer; padding: 10px 0; }
+.run-config summary:hover { color: var(--accent); }
+.run-config h3 { margin: 0; }
 .run-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .run-mobile-meta, .run-inline-time { display: none; }
 @container runs (700px < width <= 980px) {

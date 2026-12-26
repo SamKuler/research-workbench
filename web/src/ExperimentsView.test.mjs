@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const web = fileURLToPath(new URL('../', import.meta.url));
-let server, browser, page, base, experiments, runs, requests, errors, role, conflict;
+let server, browser, page, base, experiments, runs, requests, errors, role;
 const created = '2026-12-01T01:00:00+00:00';
 const summary = () => ({ runs_total: 0, running: 0, completed: 0, failed: 0, cancelled: 0, stale: 0, cost_usd: 0, cost_cny: 0, total_cost_usd: 0, estimated_cost_usd: 0, unreported_runs: 0, unconverted_runs: 0, target_runs: 1, achieved_runs: 0, percent: 0 });
 const makeExperiment = (id, title, parent_id = null) => ({ id, project_id: 'alpha', title, parent_id, description: '', config: {}, task_id: null, milestone_id: null, budget_usd: null, budget_cny: null, target_runs: 1, due_at: null, created_at: created, updated_at: created, version: 1, deleted_at: null, summary: summary() });
@@ -21,7 +21,7 @@ beforeEach(async () => {
   page = await browser.newPage({ viewport: {width:1440,height:950} });page.setDefaultTimeout(10000);
   experiments = [makeExperiment('root','合成检测评测'), makeExperiment('child','合成条件 A','root')];
   runs = [{ id:'run', project_id:'alpha', experiment_id:null, parent_run_id:null, task_id:null, name:'合成历史运行', status:'completed', stage:'完成', config:{seed:1}, total:20,completed:20,cost_usd:2,cost_cny:0,cost_reported:true,input_tokens:0,output_tokens:0,result_id:'output',created_at:created,heartbeat_at:created,finished_at:created,is_stale:false }];
-  requests=[];errors=[];role='owner';conflict=false;page.on('pageerror',e=>errors.push(e.message));
+  requests=[];errors=[];role='owner';page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/api/**',async route=>{
     const req=route.request(),u=new URL(req.url()),method=req.method(),body=req.postDataJSON();requests.push({path:u.pathname,query:u.searchParams,method,body});
     if(u.pathname==='/api/auth/me') return route.fulfill({json:{ok:true,id:'account',username:'synthetic',display_name:'合成账号',is_admin:false,version:1}});
@@ -34,7 +34,7 @@ beforeEach(async () => {
     }
     if(/^\/api\/experiments\/[^/]+$/.test(u.pathname)) {
       const row=experiments.find(r=>r.id===u.pathname.split('/')[3]);if(!row) return route.fulfill({status:404,json:{detail:'实验不存在'}});
-      if(method==='PATCH') {if(conflict)return route.fulfill({status:409,json:{detail:'version changed'}});Object.assign(row,body,{version:row.version+1});}
+      if(method==='PATCH') {if(body.version!==row.version)return route.fulfill({status:409,json:{detail:'version changed'}});Object.assign(row,body,{version:row.version+1});}
       if(method==='DELETE') {experiments=experiments.filter(e=>e.id!==row.id);return route.fulfill({status:204});}
       return route.fulfill({json:{...row,children:experiments.filter(c=>c.parent_id===row.id)}});
     }
@@ -56,8 +56,63 @@ test('create root and child with task, milestone, budgets and configuration',asy
   const payload=requests.filter(r=>r.path==='/api/experiments'&&r.method==='POST').at(-1).body;assert.equal(payload.parent_id,'new-2');assert.equal(payload.task_id,'task');assert.equal(payload.milestone_id,'milestone');assert.equal(payload.budget_usd,15);assert.equal(payload.budget_cny,25);assert.equal(payload.target_runs,3);assert.deepEqual(payload.config,{temperature:0.3});
   await page.getByRole('button',{name:'Python 接入',exact:true}).click();assert.match(await page.locator('.experiment-code').innerText(),/experiment_id="new-3"/);assert.match(await page.locator('.experiment-code').innerText(),/execute_experiment\(/);
 });
-test('editing preserves deleted links and timestamp precision; stale save retains draft',async()=>{
-  experiments[1].task_id='deleted-task';experiments[1].due_at='2026-12-30T02:13:44.123Z';await open('child');await page.getByRole('button',{name:'编辑',exact:true}).click();await page.getByLabel('名称',{exact:true}).fill('改名条件');conflict=true;await page.getByRole('button',{name:'保存',exact:true}).click();await page.getByRole('alert').filter({hasText:'已被其他成员修改'}).waitFor();assert.equal(await page.getByLabel('名称',{exact:true}).inputValue(),'改名条件');assert.deepEqual(requests.filter(r=>r.method==='PATCH').at(-1).body,{title:'改名条件',version:1});
+test('a reviewed retry uses the newest version and keeps untouched remote edits, links and timestamp precision',async()=>{
+  const child = experiments[1], due = '2026-12-30T02:13:44.123Z';
+  Object.assign(child, {task_id:'deleted-task', due_at:due});
+  await page.setViewportSize({width:320,height:740});
+  await open('child');
+  await page.getByRole('button',{name:'编辑',exact:true}).click();
+  const title = page.getByLabel('名称',{exact:true});
+  await title.fill('改名条件');
+  Object.assign(child, {version:2,title:'协作者改名',budget_usd:15});
+  const save = page.getByRole('button',{name:'保存',exact:true});
+  await save.click();
+  const review = page.getByRole('region',{name:'实验编辑冲突'});
+  await review.getByText('协作者改名',{exact:true}).waitFor();
+  assert(await review.getByText('改名条件',{exact:true}).isVisible());
+  assert.equal(await title.inputValue(),'改名条件');
+  assert(await save.isDisabled());
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  const writes = () => requests.filter(r=>r.method==='PATCH').map(r=>r.body);
+  assert.deepEqual(writes(),[{title:'改名条件',version:1}]);
+  const linked = {id:'task',title:'合成任务',agent_instructions:'关联方的指令'};
+  Object.assign(child,{version:3,description:'后续说明',task_id:linked.id,task:linked});
+  const retry = review.getByRole('button',{name:'保留草稿并重试'});
+  await retry.click();
+  await review.getByText('后续说明',{exact:true}).waitFor();
+  assert.equal(await page.getByLabel('预算（USD）').inputValue(),'15');
+  await retry.click();
+  await page.getByRole('heading',{name:'改名条件',exact:true}).waitFor();
+  assert.deepEqual(writes(),[1,2,3].map(version=>({title:'改名条件',version})));
+  assert.equal(child.description,'后续说明');
+  assert.equal(child.task_id,linked.id);
+  assert(await page.getByRole('link',{name:'合成任务',exact:true}).isVisible());
+  assert.equal(child.due_at,due);
+});
+
+test('a failed conflict read can be retried and adopting the latest configuration sends no extra write', async () => {
+  await open('child');
+  await page.getByRole('button',{name:'编辑配置'}).click();
+  const config = page.getByLabel('JSON 配置');
+  await config.fill('{"seed":4}');
+  Object.assign(experiments[1],{version:2,config:{seed:7}});
+  let fail = true;
+  await page.route('**/api/experiments/child', route => route.request().method()==='GET' && fail
+    ? route.fulfill({status:503,json:{detail:'读取中断'}}) : route.fallback());
+  const save = page.getByRole('button',{name:'保存',exact:true});
+  await save.click();
+  const read = page.getByRole('button',{name:'重新读取最新版本'});
+  await read.waitFor();
+  assert(await save.isDisabled());
+  assert.equal(await config.inputValue(),'{"seed":4}');
+  fail=false;
+  await read.click();
+  const review = page.getByRole('region',{name:'实验编辑冲突'});
+  await review.getByText(/"seed": 7/).waitFor();
+  await review.getByRole('button',{name:/采用最新版本/}).click();
+  await page.locator('.config-section summary').click();
+  assert.deepEqual(JSON.parse(await page.locator('.config-section pre').innerText()),{seed:7});
+  assert.equal(requests.filter(r=>r.method==='PATCH').length,1);
 });
 test('assign a completed run and reach experiment-scoped results at desktop and mobile widths',async()=>{
   await open('child');await page.getByRole('button',{name:'关联已有运行',exact:true}).click();await page.getByRole('button',{name:'关联',exact:true}).click();await page.getByRole('status').filter({hasText:'已关联'}).waitFor();await page.getByRole('button',{name:'关闭运行关联'}).click();await page.getByRole('link',{name:'合成历史运行',exact:true}).waitFor();assert.equal(runs[0].experiment_id,'child');
@@ -134,6 +189,216 @@ test('linked instructions copy the task source, update on refresh and disappear 
   await page.getByRole('button', {name:'刷新实验'}).click();
   await copy.waitFor({state:'detached'});
   assert.equal(await page.getByText(task.agent_instructions).count(), 0);
+});
+
+test('opening a task editor keeps the experiment heading and child actions aligned on mobile', async () => {
+  await page.setViewportSize({width:375,height:840});
+  await open('root');
+  const link = page.getByRole('button',{name:'关联任务',exact:true});
+  await link.waitFor();
+  await page.evaluate(()=>document.fonts.ready);
+  const heading = page.locator('.page-heading');
+  const actions = page.locator('.child-list .row-links').first();
+  const originalHeading = await heading.boundingBox();
+  const originalActions = await actions.boundingBox();
+  for (const action of [link,page.getByRole('button',{name:'新建任务并填写指令'})]) {
+    assert((await action.boundingBox()).height >= 44);
+  }
+  await link.click();
+  await page.getByRole('combobox',{name:'实验关联任务'}).waitFor();
+  assert.deepEqual(await heading.boundingBox(), originalHeading);
+  const editedActions = await actions.boundingBox();
+  assert.equal(editedActions.x, originalActions.x);
+  assert.equal(editedActions.width, originalActions.width);
+});
+
+test('configuration remains expanded and returns to the same position after either editor closes', async () => {
+  experiments[1].config = {conditions:Array.from({length:28},(_,i)=>i)};
+  await page.setViewportSize({width:390,height:680});
+  await open('child');
+  const summary = page.locator('.config-section summary');
+  await summary.click();
+  const content = page.locator('.config-section pre');
+  for (const name of ['编辑配置','编辑']) {
+    const edit = page.getByRole('button',{name,exact:true});
+    await edit.evaluate(el=>el.scrollIntoView({block:'center'}));
+    const position = await page.evaluate(()=>scrollY);
+    const original = await content.boundingBox();
+    await edit.click();
+    await page.getByRole('button',{name:'取消',exact:true}).click();
+    await content.waitFor();
+    assert.equal(await page.evaluate(()=>scrollY),position);
+    assert.deepEqual(await content.boundingBox(),original);
+    assert(await edit.evaluate(el=>el===document.activeElement));
+  }
+});
+
+test('invalid JSON in a collapsed configuration is revealed, focused and editable on mobile', async () => {
+  await page.setViewportSize({width:320,height:640});
+  await open('child');
+  await page.getByRole('button',{name:'编辑',exact:true}).click();
+  const summary = page.locator('.experiment-fields summary');
+  const config = page.getByLabel('JSON 配置');
+  for (const invalid of ['{"seed":','[]']) {
+    if (!(await config.isVisible())) await summary.click();
+    await config.fill(invalid);
+    await summary.click();
+    await page.getByRole('button',{name:'保存',exact:true}).click();
+    await page.getByRole('alert').waitFor();
+    await config.waitFor();
+    assert(await config.evaluate(el=>el===document.activeElement));
+    const bounds = await config.boundingBox();
+    const controls = await page.locator('.editor-controls').boundingBox();
+    assert(bounds.y>=controls.y+controls.height && bounds.y+bounds.height<=640);
+    assert.equal(requests.filter(r=>r.method==='PATCH').length,0);
+  }
+  await config.fill('{"seed":3}');
+  await page.getByRole('button',{name:'保存',exact:true}).click();
+  await page.locator('.config-section summary').waitFor();
+  assert.deepEqual(experiments[1].config,{seed:3});
+});
+
+test('inline experiment editing preserves the filtered row, return focus and page position', async () => {
+  experiments = Array.from({length:24},(_,i)=>makeExperiment('e'+i,'检索对照 '+i,null));
+  await page.setViewportSize({width:390,height:760});
+  await open();
+  const search = page.getByRole('searchbox',{name:'搜索实验'});
+  await search.fill('检索');
+  const edit = page.getByRole('button',{name:'编辑检索对照 12',exact:true});
+  await edit.evaluate(el=>el.scrollIntoView({block:'center'}));
+  const position = await page.evaluate(()=>scrollY);
+  const initialButton = await edit.boundingBox();
+  assert(position > 0);
+  await edit.click();
+  const row = page.getByRole('listitem').filter({has:page.getByRole('link',{name:'检索对照 12',exact:true})});
+  const name = row.getByRole('textbox',{name:'名称',exact:true});
+  await name.fill('临时输入');
+  assert.equal(await page.getByRole('dialog').count(),0);
+  await row.locator('form').evaluate(form=>scrollBy(0,form.getBoundingClientRect().top + 80));
+  const navigation = await page.locator('.workspace-header').boundingBox();
+  const controls = await row.locator('.editor-controls').boundingBox();
+  assert.equal(controls.y, navigation.y + navigation.height);
+  await row.getByRole('button',{name:'取消',exact:true}).click();
+  await page.waitForFunction(y=>scrollY===y,position);
+  assert(await edit.evaluate(el=>el===document.activeElement));
+  assert.equal(await search.inputValue(),'检索');
+  await edit.click();
+  await name.fill('检索修订 12');
+  await row.getByRole('button',{name:'保存',exact:true}).click();
+  await page.getByRole('link',{name:'检索修订 12',exact:true}).waitFor();
+  const savedButton = page.getByRole('button',{name:'编辑检索修订 12',exact:true});
+  const dismiss = page.getByRole('button',{name:'关闭提示',exact:true});
+  await dismiss.waitFor();
+  assert.deepEqual(await savedButton.boundingBox(), initialButton);
+  await dismiss.click();
+  await dismiss.waitFor({state:'hidden'});
+  assert.deepEqual(await savedButton.boundingBox(), initialButton);
+  assert.equal(new URL(page.url()).pathname,'/projects/alpha/experiments');
+  await page.reload();
+  await page.getByRole('link',{name:'检索修订 12',exact:true}).waitFor();
+  await page.waitForFunction(y=>scrollY===y,position);
+});
+
+test('task instruction edits reconcile a concurrent change and immediately show the saved response', async () => {
+  await page.setViewportSize({width:390,height:844});
+  const task = {id:'task', title:'更新索引', version:3, agent_instructions:'旧指令'};
+  Object.assign(experiments[1],{task_id:task.id,task});
+  const writes = [];
+  await page.route('**/api/tasks?*', route => route.fulfill({json:[task]}));
+  await page.route('**/api/tasks/task', route => route.fulfill({json:task}));
+  await page.route('**/api/experiments/child', async route => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    const body = route.request().postDataJSON();
+    writes.push(body);
+    if (body.task_edit.version !== task.version) return route.fulfill({status:409,json:{detail:'任务已修改'}});
+    task.agent_instructions = body.task_edit.agent_instructions;
+    task.version++;
+    return route.fulfill({json:{...experiments[1],task,children:[]}});
+  });
+  await open('child');
+  await page.getByRole('button',{name:'编辑指令'}).click();
+  const editor = page.getByRole('textbox',{name:'Agent 执行指令'});
+  await editor.waitFor();
+  await page.evaluate(()=>document.fonts.ready);
+  const original = await editor.boundingBox();
+  await editor.clear();
+  await page.getByRole('button',{name:'插入模板'}).waitFor();
+  assert.deepEqual(await editor.boundingBox(),original);
+  await editor.press('a');
+  assert.deepEqual(await editor.boundingBox(),original);
+  await editor.fill('新指令');
+  assert.equal(await page.getByRole('dialog').count(),0);
+  assert.equal(await page.getByLabel('名称',{exact:true}).count(),0);
+  task.version++;
+  task.agent_instructions = '协作者的新版';
+  const save = page.getByRole('button',{name:'保存',exact:true});
+  await save.click();
+  await page.getByText(task.agent_instructions,{exact:true}).waitFor();
+  assert.equal(await editor.inputValue(),'新指令');
+  assert(await save.isDisabled());
+  await page.getByRole('button',{name:'保留草稿继续编辑'}).click();
+  await page.route('**/api/experiments?*', route => route.fulfill({status:503,json:{detail:'列表不可用'}}));
+  await save.click();
+  await page.locator('.agent-instructions').getByText('新指令',{exact:true}).waitFor();
+  assert.deepEqual(writes.map(w=>w.task_edit.version),[3,4]);
+  assert.equal(writes[1].task_id, task.id);
+  assert.equal(writes[1].task_edit.agent_instructions,'新指令');
+});
+
+test('a changed linked task and changed instructions require review before retrying the original task', async () => {
+  const original = {id:'task',title:'原任务',version:1,agent_instructions:'旧内容'};
+  const other = {id:'other',title:'新关联任务',version:4,agent_instructions:'另一份指令'};
+  Object.assign(experiments[1],{task_id:original.id,task:original});
+  await page.route('**/api/tasks/task', route=>route.fulfill({json:original}));
+  const writes = [];
+  await page.route('**/api/experiments/child', route=>{
+    if(route.request().method()!=='PATCH') return route.fallback();
+    const body = route.request().postDataJSON();
+    writes.push(body);
+    if (body.version !== experiments[1].version || body.task_edit.version !== original.version)
+      return route.fulfill({status:409,json:{detail:'版本已更新'}});
+    const task = {...original,version:original.version+1,agent_instructions:body.task_edit.agent_instructions};
+    return route.fulfill({json:{...experiments[1],version:body.version+1,task,task_id:body.task_id,children:[]}});
+  });
+  await open('child');
+  await page.getByRole('button',{name:'编辑指令'}).click();
+  const editor = page.getByRole('textbox',{name:'Agent 执行指令'});
+  await editor.fill('本地指令');
+  Object.assign(experiments[1],{task_id:other.id,task:other,version:2});
+  Object.assign(original,{version:3,agent_instructions:'更新后的原指令'});
+  await page.getByRole('button',{name:'保存',exact:true}).click();
+  const review = page.getByRole('region',{name:'实验编辑冲突'});
+  await review.getByText(other.title,{exact:true}).waitFor();
+  assert(await review.getByText(original.title,{exact:true}).isVisible());
+  assert.equal(await editor.inputValue(),'本地指令');
+  const retry = review.getByRole('button',{name:'保留草稿并重试'});
+  assert(await retry.isDisabled());
+  await page.getByRole('button',{name:'保留草稿继续编辑'}).click();
+  await retry.click();
+  await page.locator('.agent-instructions').getByText('本地指令',{exact:true}).waitFor();
+  assert(await page.getByRole('link',{name:'原任务',exact:true}).isVisible());
+  assert.deepEqual(writes,[{version:1,task_id:'task',task_edit:{version:1,agent_instructions:'本地指令'}},
+    {version:2,task_id:'task',task_edit:{version:3,agent_instructions:'本地指令'}}]);
+});
+
+test('a failed run page does not advance the visible page or skip a retry', async () => {
+  const rows = Array.from({length:25},(_,i)=>({...runs[0],id:'run'+i,name:'运行样例 '+i}));
+  let fail = true;
+  await page.route('**/api/runs?*', route => {
+    const offset = Number(new URL(route.request().url()).searchParams.get('offset'));
+    if (offset && fail) return route.fulfill({status:503,json:{detail:'运行暂时不可用'}});
+    return route.fulfill({json:rows.slice(offset,offset+21)});
+  });
+  await open('child');
+  const next = page.getByRole('button',{name:'下一页'});
+  await next.click();
+  await page.getByRole('alert').filter({hasText:'运行暂时不可用'}).waitFor();
+  assert(await page.getByText('第 1 页',{exact:true}).isVisible());
+  assert(await page.getByRole('link',{name:'运行样例 0',exact:true}).isVisible());
+  fail = false;
+  await next.click();
+  await page.getByRole('link',{name:'运行样例 20',exact:true}).waitFor();
+  assert(await page.getByText('第 2 页',{exact:true}).isVisible());
 });
 
 test('results separate experiments, unassigned runs and archives and retain the disclosure on return', async () => {

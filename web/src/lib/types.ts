@@ -90,6 +90,7 @@ export interface Experiment {
   summary: ExperimentSummary;
 }
 export interface ExperimentDetail extends Experiment {
+  parent: Pick<Experiment, 'id' | 'title'> | null;
   children: Experiment[];
   task: Pick<Task, 'id' | 'title' | 'agent_instructions'> | null;
 }

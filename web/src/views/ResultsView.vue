@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ListToolbar from '../components/ListToolbar.vue';
 import PageHeading from '../components/PageHeading.vue';
+import ActionNotice from '../components/ui/ActionNotice.vue';
 import { useListState } from '../lib/useListState';
 import { useProjectPins } from '../lib/projectPins';
 import ResultDownload from '../components/ResultDownload.vue';
@@ -10,9 +11,9 @@ import PinControl from '../components/PinControl.vue';
 import PinFeedback from '../components/PinFeedback.vue';
 import { ref, watch, onBeforeUnmount, inject, computed } from 'vue';
 import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router';
-import { Activity, Archive, ChevronDown, ChevronLeft, ChevronRight, File, FileText, Gauge, Image, Table2, ChartLine, FoldVertical, UnfoldVertical, ArrowUpRight, ChartNoAxesCombined, Plus, Download, X, GitCompareArrows, RefreshCw, ArrowLeft, Ellipsis, Pencil, ChartColumn, RotateCw } from 'lucide-vue-next';
+import { Activity, Archive, CornerDownRight, ChevronDown, ChevronLeft, ChevronRight, File, FileText, Gauge, Image, Table2, ChartLine, FoldVertical, UnfoldVertical, ArrowUpRight, ChartNoAxesCombined, Plus, Download, X, GitCompareArrows, RefreshCw, ArrowLeft, Ellipsis, Pencil, ChartColumn, RotateCw } from 'lucide-vue-next';
 import { DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription, DialogClose, DropdownMenuRoot, DropdownMenuTrigger, DropdownMenuPortal, DropdownMenuContent, DropdownMenuItem } from 'reka-ui';
-import { api, date, statusNames } from '../lib/api';
+import { api, ApiError, date, statusNames } from '../lib/api';
 import { projectRoleKey, canRun } from '../lib/access';
 import type { Result, Artifact, Run } from '../lib/types';
 import ResultCard from '../components/ResultCard.vue';
@@ -22,6 +23,7 @@ import ResultAggregate from '../components/ResultAggregate.vue';
 import AppSelect from '../components/ui/AppSelect.vue';
 import PageLoading from '../components/PageLoading.vue';
 const props = defineProps<{ projectId: string; itemId?: string }>();
+const emit = defineEmits<{ accessChanged: [] }>();
 const route = useRoute(), router = useRouter(), detailError = ref('');
 type ListedResult = Result & {
   parent_id: string | null; parent_title: string | null;
@@ -30,23 +32,28 @@ type ListedResult = Result & {
 };
 const results = ref<ListedResult[]>([]), artifacts = ref<Artifact[]>([]), runs = ref<Run[]>([]), error = ref(''), contextError = ref(''), loading = ref(true), contextLoading = ref(false), loaded = ref(false);
 const search = ref(''), appliedSearch = ref(''), kind = ref(''), runId = ref(''), page = ref(0), hasNext = ref(false), selected = ref<string[]>([]), comparing = ref(false), notice = ref('');
-const composer = ref<{ resultId?: string }>(), aggregate = ref<{ resultId: string; revision: number; outputResultId?: string }>(), detail = ref<{ resultId: string; revision?: number }>(), detailResult = ref<Result>();
+const composer = ref<{ resultId?: string }>(), aggregate = ref<{ resultId: string; revision: number; outputResultId?: string }>();
+const detail = ref<{ resultId: string; revision?: number }>(), detailResult = ref<Result>();
+const detailCard = ref<InstanceType<typeof ResultCard>>(), editing = computed(() => !!(composer.value || aggregate.value));
+let savedResult: Result | undefined;
 const pins = useProjectPins(() => props.projectId, {
   onChange(pin) {
-    if (pin.pinned_at && page.value && !props.itemId) updateListQuery({ page: undefined });
-    else void loadResults();
+    if (props.itemId) return;
+    void loadResults(pin.pinned_at ? 0 : page.value);
   },
 });
 const pageSize = 20, detailReload = ref(0), listReady = ref(false);
+const routePage = ref(0), failedPage = ref<number>(), unavailable = ref(false);
 const listState = useListState('results', () => props.projectId, () => listReady.value && !props.itemId);
 let initializedListProject = '';
 const experimentId = computed(() => typeof route.query.experiment_id === 'string' ? route.query.experiment_id : '');
-const showEmpty = computed(() => route.query.show_empty === '1');
+const supportsEmpty = computed(() => !kind.value || kind.value === 'classification');
+const showEmpty = computed(() => supportsEmpty.value && route.query.show_empty === '1');
 const filterKeys = ['show_empty', 'search', 'kind', 'run', 'page', 'experiment_id'] as const;
 onBeforeRouteUpdate((to, from) => {
   if (!from.params.itemId && to.params.itemId) listState.captureScroll();
 });
-const role = inject(projectRoleKey), canManage = computed(() => canRun(role?.value));
+const role = inject(projectRoleKey), canManage = computed(() => !unavailable.value && canRun(role?.value));
 const kinds = [
   { value: '', label: '全部类型' },
   ...Object.entries(kindLabels).map(([value, label]) => ({ value, label })),
@@ -108,7 +115,7 @@ const collapsed = computed(() => {
 function toggleGroup(id: string) {
   groupOverrides.value.set(id, !collapsed.value.has(id));
 }
-const allCollapsed = computed(() => groups.value.every(group => collapsed.value.has(group.id)));
+const allCollapsed = computed(() => groups.value.length > 0 && groups.value.every(group => collapsed.value.has(group.id)));
 function togglePage() {
   const hide = !allCollapsed.value;
   for (const group of groups.value) groupOverrides.value.set(group.id, hide);
@@ -119,25 +126,52 @@ const lineage = computed(() => {
   return value?.result_id && value.revision ? value : undefined;
 });
 let listGeneration = 0, contextGeneration = 0, searchTimer: ReturnType<typeof setTimeout> | undefined, listController: AbortController | undefined;
-async function loadResults(quiet = false) {
-  if (quiet && loading.value) return;
-  const request = ++listGeneration;
-  listController?.abort(); listController = new AbortController();
-  loading.value = true; error.value = '';
-  const params = new URLSearchParams({ project_id: props.projectId, pinned_first: 'true', group_by_experiment: 'true', hide_empty_summaries: String(!showEmpty.value), limit: String(pageSize + 1), offset: String(page.value * pageSize) });
+const listParams = computed(() => {
+  const params = new URLSearchParams({ project_id: props.projectId, pinned_first: 'true', group_by_experiment: 'true', hide_empty_summaries: String(!showEmpty.value), limit: String(pageSize + 1) });
   if (kind.value) params.set('kind', kind.value);
   if (runId.value) params.set('run_id', runId.value);
   if (experimentId.value) params.set('experiment_id', experimentId.value);
   if (appliedSearch.value.trim()) params.set('search', appliedSearch.value.trim());
+  return params.toString();
+});
+function clearList() {
+  results.value = []; loaded.value = false; listReady.value = false; hasNext.value = false;
+  failedPage.value = undefined; error.value = '';
+}
+function clearUnavailable(reason: unknown) {
+  if (!(reason instanceof ApiError) || ![401, 403, 404].includes(reason.status)) return false;
+  listGeneration++; listController?.abort(); contextGeneration++;
+  clearList();
+  runs.value = []; artifacts.value = []; selected.value = []; comparing.value = false;
+  composer.value = undefined; aggregate.value = undefined; notice.value = '';
+  loading.value = contextLoading.value = false; contextError.value = '';
+  unavailable.value = true;
+  error.value = '结果或关联资源已不可访问，请检查项目权限或筛选条件。';
+  if (props.itemId) {
+    detailResult.value = undefined;
+    detailError.value = error.value;
+  }
+  emit('accessChanged');
+  return true;
+}
+async function loadResults(target = routePage.value): Promise<void> {
+  const request = ++listGeneration;
+  listController?.abort(); listController = new AbortController();
+  loading.value = true;
+  const params = new URLSearchParams(listParams.value);
+  params.set('offset', String(target * pageSize));
   try {
     const [data] = await Promise.all([api<ListedResult[]>(`/results?${params}`, { signal: listController.signal }), pins.refresh()]);
     if (request !== listGeneration) return;
-    if (!data.length && page.value > 0 && !props.itemId) {
-      updateListQuery({ page: undefined });
-      return;
-    }
+    if (!data.length && target > 0) return loadResults(0);
+    page.value = target; failedPage.value = undefined; unavailable.value = false; error.value = '';
     results.value = data.slice(0, pageSize); hasNext.value = data.length > pageSize; loaded.value = true; listReady.value = true;
-  } catch (reason) { if (request === listGeneration && !(reason instanceof DOMException && reason.name === 'AbortError')) error.value = reason instanceof Error ? reason.message : '读取结果失败'; }
+    if (target !== routePage.value) updateListQuery({ page: target ? String(target + 1) : undefined });
+  } catch (reason) {
+    if (request !== listGeneration || clearUnavailable(reason)) return;
+    failedPage.value = loaded.value && target !== page.value ? target : undefined;
+    error.value = reason instanceof Error ? reason.message : '读取结果失败';
+  }
   finally { if (request === listGeneration) loading.value = false; }
 }
 async function loadContext() {
@@ -147,7 +181,10 @@ async function loadContext() {
     const [nextRuns, nextArtifacts] = await Promise.all([api<Run[]>(`/runs?project_id=${encodeURIComponent(props.projectId)}${experimentId.value ? '&experiment_id=' + encodeURIComponent(experimentId.value) : ''}`), api<Artifact[]>(`/artifacts?project_id=${encodeURIComponent(props.projectId)}`)]);
     if (request !== contextGeneration) return;
     runs.value = nextRuns; artifacts.value = nextArtifacts;
-  } catch (reason) { if (request === contextGeneration) contextError.value = reason instanceof Error ? reason.message : '读取运行和附件失败'; }
+  } catch (reason) {
+    if (request !== contextGeneration || clearUnavailable(reason)) return;
+    contextError.value = reason instanceof Error ? reason.message : '读取运行和附件失败';
+  }
   finally { if (request === contextGeneration) contextLoading.value = false; }
 }
 function updateListQuery(values: Record<string, string | undefined>) {
@@ -156,13 +193,16 @@ function updateListQuery(values: Record<string, string | undefined>) {
 }
 function filter(value: string, field: 'kind' | 'run' | 'show_empty') {
   clearTimeout(searchTimer);
-  updateListQuery({ search: search.value || undefined, [field]: value || undefined, page: undefined });
+  updateListQuery({ search: search.value || undefined, [field]: value || undefined, page: undefined,
+    ...(field === 'kind' && value && value !== 'classification' && { show_empty: undefined }) });
 }
 function toggleSelection(id: string, checked: boolean) { if (checked && selected.value.length < 6) selected.value = [...selected.value, id]; else if (!checked) selected.value = selected.value.filter(value => value !== id); }
 function detailLocation(resultId: string, revision?: number) {
   return { path: `/projects/${props.projectId}/results/${resultId}`, query: { ...route.query, revision: revision ? String(revision) : undefined } };
 }
-function openDetail(resultId: string, revision?: number) { void router.push(detailLocation(resultId, revision)); }
+function selectRevision(revision?: number) {
+  void router.replace(detailLocation(props.itemId!, revision));
+}
 function closeDetail() {
   const location = { path: `/projects/${props.projectId}/results`, query: { ...route.query, revision: undefined } };
   if (window.history.state?.back === router.resolve(location).fullPath) router.back();
@@ -174,6 +214,8 @@ function clearFilters() {
   updateListQuery({ show_empty: undefined, search: undefined, kind: undefined, run: undefined, page: undefined });
 }
 function openRouteDetail() {
+  const initial = savedResult;
+  savedResult = undefined;
   detailError.value = ''; detailResult.value = undefined;
   if (!props.itemId) { detail.value = undefined; return; }
   const value = route.query.revision;
@@ -184,13 +226,23 @@ function openRouteDetail() {
     return;
   }
   detail.value.revision = revision;
+  if (!revision && initial?.id === props.itemId && initial.project_id === props.projectId) detailResult.value = initial;
 }
 function saved(result: Result) {
   notice.value = `已保存“${result.title}” v${result.revision}`;
-  composer.value = undefined; aggregate.value = undefined; detailReload.value++;
-  void loadResults(); void loadContext(); openDetail(result.id);
+  composer.value = undefined; aggregate.value = undefined;
+  if (detail.value?.resultId === result.id && !detail.value.revision) {
+    detailResult.value = result;
+    detailReload.value++;
+  } else {
+    savedResult = result;
+    void router.push(detailLocation(result.id));
+  }
 }
-function editResult(result: Result) { composer.value = { resultId: result.id }; }
+function editResult(result: Result) {
+  if (!runs.value.length && !contextLoading.value) void loadContext();
+  composer.value = { resultId: result.id };
+}
 function recalculate(result: Result) { aggregate.value = { resultId: result.id, revision: result.revision, outputResultId: result.id }; }
 function aggregateResult(result: Result) { aggregate.value = { resultId: result.id, revision: result.revision }; }
 watch(search, value => {
@@ -199,8 +251,17 @@ watch(search, value => {
   searchTimer = setTimeout(() => updateListQuery({ search: value || undefined, page: undefined }), 300);
 });
 watch([() => props.projectId, experimentId], () => {
-  clearTimeout(searchTimer); search.value = ''; appliedSearch.value = ''; kind.value = ''; runId.value = ''; page.value = 0; results.value = []; runs.value = []; artifacts.value = []; loaded.value = false; listReady.value = false; selected.value = []; composer.value = undefined; aggregate.value = undefined; comparing.value = false; notice.value = '';
-  void loadContext();
+  contextGeneration++; contextLoading.value = false; contextError.value = '';
+  clearList(); unavailable.value = false;
+  clearTimeout(searchTimer); search.value = ''; appliedSearch.value = ''; kind.value = ''; runId.value = ''; page.value = 0;
+  runs.value = []; artifacts.value = []; selected.value = []; notice.value = '';
+}, { immediate: true });
+watch([() => props.projectId, experimentId, () => props.itemId], () => {
+  composer.value = undefined; aggregate.value = undefined; comparing.value = false;
+});
+watch([() => props.projectId, experimentId, () => !!props.itemId], () => {
+  if (!props.itemId) void loadContext();
+  else { contextGeneration++; contextLoading.value = false; }
 }, { immediate: true });
 watch([() => props.projectId, () => props.itemId, () => route.query.search, () => route.query.kind,
   () => route.query.run, () => route.query.page, experimentId, showEmpty], () => {
@@ -221,10 +282,10 @@ watch([() => props.projectId, () => props.itemId, () => route.query.search, () =
   search.value = appliedSearch.value = typeof route.query.search === 'string' ? route.query.search : '';
   kind.value = typeof route.query.kind === 'string' && kinds.some(item => item.value === route.query.kind) ? route.query.kind : '';
   runId.value = typeof route.query.run === 'string' ? route.query.run : '';
-  const routePage = typeof route.query.page === 'string' && /^[1-9]\d*$/.test(route.query.page) ? Number(route.query.page) : 1;
-  page.value = Number.isSafeInteger(routePage) ? routePage - 1 : 0;
+  const pageNumber = typeof route.query.page === 'string' && /^[1-9]\d*$/.test(route.query.page) ? Number(route.query.page) : 1;
+  routePage.value = Number.isSafeInteger(pageNumber) ? pageNumber - 1 : 0;
   if (!props.itemId) {
-    const filters = { search: appliedSearch.value, kind: kind.value, run: runId.value, page: String(page.value + 1), show_empty: showEmpty.value ? '1' : '' };
+    const filters = { search: appliedSearch.value, kind: kind.value, run: runId.value, page: String(routePage.value + 1), show_empty: showEmpty.value ? '1' : '' };
     if (Object.entries(filters).some(([key, value]) => key in listState.filters.value && listState.filters.value[key] !== value)) {
       listReady.value = false;
       listState.resetScroll();
@@ -233,8 +294,19 @@ watch([() => props.projectId, () => props.itemId, () => route.query.search, () =
   }
 }, { immediate: true });
 watch([() => props.projectId, () => props.itemId, () => route.query.revision], openRouteDetail, { immediate: true });
-watch(() => [props.projectId, appliedSearch.value, kind.value, runId.value, page.value, experimentId.value, showEmpty.value], () => loadResults(), { immediate: true });
-const timer = setInterval(() => { if (!document.hidden) void loadResults(true); }, 8000);
+watch([listParams, routePage, () => props.itemId], ([params, target, item], [previousParams]) => {
+  if (item) {
+    listGeneration++; listController?.abort(); clearList();
+    return;
+  }
+  if (params !== previousParams) clearList();
+  if (!loaded.value || target !== page.value) void loadResults(target);
+  else listReady.value = true;
+}, { immediate: true });
+const timer = setInterval(() => {
+  if (!document.hidden && !props.itemId && !editing.value && !comparing.value && !loading.value &&
+      !unavailable.value && failedPage.value === undefined) void loadResults();
+}, 8000);
 onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneration++; listController?.abort(); clearTimeout(searchTimer); });
 </script>
 <template>
@@ -244,6 +316,7 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
         <button class="icon-button" title="返回结果列表" aria-label="返回结果列表" @click="closeDetail"><ArrowLeft :size="18" /></button>
       </template>
       <template v-if="detailResult">
+        <button class="icon-button" aria-label="刷新结果" title="刷新结果" :disabled="detailCard?.loading" @click="detailCard?.refresh()"><RefreshCw :size="17" /></button>
         <PinControl kind="result" :resource-id="detailResult.id" :title="detailResult.title" />
         <CopyButton :text="revisionLink" :label="`复制固定版本链接 v${detailResult.revision}`" icon-only />
         <template v-if="canManage">
@@ -255,23 +328,22 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
           <button v-if="detailResult.kind === 'table' && lineage" class="icon-button"
             title="重新计算" aria-label="重新计算" @click="recalculate(detailResult)"><RotateCw :size="16" /></button>
         </template>
-        <ResultDownload :result="detailResult" :class="{ 'compact-action': lineage }" />
+        <ResultDownload :result="detailResult" class="compact-action" />
       </template>
     </PageHeading>
     <PageHeading v-else title="结果与图表">
-      <button class="icon-button" aria-label="刷新结果" title="刷新结果" :disabled="loading" @click="loadResults(); loadContext()"><RefreshCw :size="17" /></button>
+      <button class="icon-button" aria-label="刷新结果" title="刷新结果" :disabled="loading" @click="loadResults(failedPage); loadContext()"><RefreshCw :size="17" /></button>
       <button v-if="canManage" class="primary" :disabled="contextLoading || !runs.length" @click="composer = {}">
         <Plus :size="17" />添加结果
       </button>
     </PageHeading>
-    <PinFeedback />
-    <p v-if="notice" role="status" class="save-notice">
-      {{ notice }} <button class="icon-button" @click="notice = ''" aria-label="关闭保存提示"><X :size="15" /></button>
-    </p>
+    <PinFeedback v-if="!unavailable" />
+    <ActionNotice v-model="notice" />
     <template v-if="detail">
       <p v-if="detailError" class="error" role="alert">{{ detailError }}</p>
-      <ResultCard v-else hide-title :key="`${detail.resultId}:${detail.revision ?? 'latest'}:${detailReload}`" :result-id="detail.resultId"
-        :project-id="projectId" :revision="detail.revision" @loaded="detailResult = $event" />
+      <ResultCard v-else ref="detailCard" hide-title :key="`${detail.resultId}:${detail.revision ?? 'latest'}:${detailReload}`" :result-id="detail.resultId"
+        :project-id="projectId" :revision="detail.revision" :initial-result="detailResult" :select-revision="selectRevision"
+        :auto-refresh="!editing" @loaded="detailResult = $event" />
       <p v-if="lineage" class="result-lineage">统计来源 <RouterLink :to="detailLocation(lineage.result_id!, lineage.revision)">来源数据表 v{{ lineage.revision }}</RouterLink></p>
     </template>
     <template v-else>
@@ -286,12 +358,12 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
           @update:model-value="filter($event, 'kind')" />
         <AppSelect aria-label="来源运行" :model-value="runId" :options="runOptions" :class="{ 'is-filtered': runId }"
           @update:model-value="filter($event, 'run')" />
-        <label v-if="!kind || kind === 'classification'" class="empty-summaries">
-          <input type="checkbox" :checked="showEmpty" @change="filter(showEmpty ? '' : '1', 'show_empty')" />
+        <label class="empty-summaries" :title="supportsEmpty ? undefined : '仅适用于分类结果'">
+          <input type="checkbox" :checked="showEmpty" :disabled="!supportsEmpty" @change="filter(showEmpty ? '' : '1', 'show_empty')" />
           显示空摘要
         </label>
-        <template v-if="groups.length" #actions>
-          <button class="filter-toggle" @click="togglePage">
+        <template #actions>
+          <button class="filter-toggle" :disabled="!groups.length" @click="togglePage">
             <UnfoldVertical v-if="allCollapsed" :size="16" /><FoldVertical v-else :size="16" />
             {{ allCollapsed ? '展开本页' : '折叠本页' }}
           </button>
@@ -302,7 +374,10 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
         <button class="primary" :disabled="selected.length < 2" @click="comparing = true"><GitCompareArrows :size="16" />比较所选</button>
         <button class="icon-button" aria-label="清空选择" title="清空选择" @click="selected = []"><X :size="16" /></button>
       </div>
-      <p v-if="error" class="error" role="alert">{{ loaded ? '更新失败，当前显示上次读取的结果。' : '' }}{{ error }} <button @click="loadResults(); loadContext()">重试</button></p>
+      <p v-if="error && failedPage === undefined" class="error" role="alert">
+        <template v-if="loaded">更新失败，当前显示上次读取的结果。</template>
+        {{ error }} <button :disabled="loading" @click="loadResults(); loadContext()">重试</button>
+      </p>
       <PageLoading v-if="loading && !loaded" label="正在读取结果…" />
       <div v-else-if="loaded && !results.length" class="empty">
         <ChartNoAxesCombined :size="36" />
@@ -330,6 +405,7 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
           <template v-else>
             <section v-for="condition in group.conditions" :key="condition.id" class="result-condition" :class="{ 'by-run': !group.experiment }">
               <div class="condition-heading">
+                <CornerDownRight :size="15" aria-hidden="true" />
                 <h3>
                   <span v-if="condition.deleted" class="list-title">{{ condition.title }}</span>
                   <RouterLink v-else class="list-title" :to="`/projects/${projectId}/${group.experiment ? 'experiments' : 'runs'}/${condition.id}`">{{ condition.title }}</RouterLink>
@@ -360,6 +436,8 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
                 </div>
                 <div class="result-actions lab-actions">
                   <PinControl kind="result" :resource-id="result.id" :title="result.title" />
+                  <button v-if="canManage && isEditable(result)" class="icon-button" title="编辑最新版本"
+                    :aria-label="`编辑最新版本：${result.title}`" @click="editResult(result)"><Pencil :size="16" /></button>
                   <ResultDownload :result="result" icon-only />
                   <DropdownMenuRoot>
                     <DropdownMenuTrigger class="icon-button" title="更多操作" :aria-label="`${result.title}的更多操作`">
@@ -367,9 +445,6 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
                     </DropdownMenuTrigger>
                     <DropdownMenuPortal>
                       <DropdownMenuContent class="results-row-menu" align="end" :side-offset="4" :collision-padding="12">
-                        <DropdownMenuItem v-if="canManage && isEditable(result)" class="results-row-menu-item" @select="editResult(result)">
-                          <Pencil :size="15" />编辑最新版本
-                        </DropdownMenuItem>
                         <DropdownMenuItem v-if="canManage && result.kind === 'table'" class="results-row-menu-item" @select="aggregateResult(result)">
                           <ChartColumn :size="15" />分组统计
                         </DropdownMenuItem>
@@ -396,9 +471,13 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
         </section>
       </div>
       <nav v-if="loaded && (page > 0 || hasNext)" class="lab-pages result-pagination" aria-label="结果分页">
+        <div v-if="failedPage !== undefined" class="error" role="alert">
+          第 {{ failedPage + 1 }} 页读取失败。{{ error }}
+          <button type="button" :disabled="loading" @click="loadResults(failedPage)">重试</button>
+        </div>
         <span>第 {{ page + 1 }} 页 · 每页 {{ pageSize }} 份</span>
-        <button class="icon-button" title="上一页" aria-label="上一页" :disabled="page === 0 || loading" @click="updateListQuery({ page: page > 1 ? String(page) : undefined })"><ChevronLeft :size="16" /></button>
-        <button class="icon-button" title="下一页" aria-label="下一页" :disabled="!hasNext || loading" @click="updateListQuery({ page: String(page + 2) })"><ChevronRight :size="16" /></button>
+        <button class="icon-button" title="上一页" aria-label="上一页" :disabled="page === 0 || loading" @click="loadResults(page - 1)"><ChevronLeft :size="16" /></button>
+        <button class="icon-button" title="下一页" aria-label="下一页" :disabled="!hasNext || loading" @click="loadResults(page + 1)"><ChevronRight :size="16" /></button>
       </nav>
     <p v-if="canManage && loaded && !contextLoading && !runs.length && results.length" class="help">创建实验运行后即可添加结果。<RouterLink :to="`/projects/${projectId}/runs`">查看实验接入</RouterLink></p>
     <details v-if="artifacts.length" class="project-artifacts"><summary>项目附件 · {{ artifacts.length }}</summary><div class="artifact-list"><a v-for="artifact in artifacts" :key="artifact.id" :href="artifact.mime === 'image/png' || artifact.mime === 'image/jpeg' ? artifact.url : `/api/artifacts/${artifact.id}/content?download=true`" target="_blank" rel="noopener" class="artifact-item"><img v-if="artifact.mime === 'image/png' || artifact.mime === 'image/jpeg'" :src="artifact.url" :alt="artifact.name" loading="lazy" /><Download v-else :size="20" /><span>{{ artifact.name }}<small>{{ (artifact.size / 1024).toFixed(1) }} KiB</small></span></a></div></details>
@@ -415,7 +494,9 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
   gap: var(--space-2);
 }
 .empty-summaries { flex: none; flex-direction: row; min-height: var(--control-height); cursor: pointer; color: var(--muted); font-weight: 400; }
+.empty-summaries:has(input:disabled) { cursor: default; opacity: .6; }
 .empty-summaries input, .select-result input { margin: 0; }
+.result-pagination .error { flex: 1 0 100%; min-width: 0; }
 .comparison-bar {
   position: sticky;
   top: var(--workspace-sticky-offset);
@@ -440,19 +521,22 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
 .group-count, .condition-heading > span { color: var(--muted); font-size: 12px; flex: none; }
 .group-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--muted); margin: 0 0 4px 24px; line-height: 1.65; font-size: 13px; }
 .group-preview, .group-toggle span, .condition-heading h3 { overflow-wrap: anywhere; }
-.condition-heading { background: var(--canvas); padding: 9px 12px; border-radius: 6px; }
+.condition-heading { background: var(--canvas); padding: 9px 12px; border-block: 1px solid var(--divider); }
+.condition-heading > svg { flex-shrink: 0; color: var(--muted); }
+.condition-heading .list-title { color: var(--ink); }
+.condition-heading a.list-title:hover { color: var(--accent); }
 .condition-heading h3 { font: inherit; }
 .condition-heading a, .group-link, .result-title, .result-source { text-decoration: none; }
 .result-row {
   display: grid;
-  grid-template-columns: 30px minmax(0, 1.8fr) 96px minmax(0, 1fr) 107px 100px;
+  grid-template-columns: 30px minmax(0, 1.8fr) 96px minmax(0, 1fr) 107px 132px;
   gap: 12px;
   align-items: center;
   padding: 10px 6px;
   min-height: 58px;
   scroll-margin-top: calc(var(--workspace-sticky-offset) + 68px);
 }
-.by-run .result-row { grid-template-columns: 30px minmax(0, 1fr) 96px 107px 100px; }
+.by-run .result-row { grid-template-columns: 30px minmax(0, 1fr) 96px 107px 132px; }
 .result-row + .result-row { border-top: 1px solid var(--divider); }
 .result-row:hover { background: #f7fafc; }
 .result-row.selected { background: #edf7fa; }
@@ -508,7 +592,6 @@ onBeforeUnmount(() => { clearInterval(timer); listGeneration++; contextGeneratio
   .result-symbol { width: 22px; height: 24px; }
   .result-row { padding-block: 8px 3px; }
 }
-.save-notice { display: flex; align-items: center; gap: var(--space-2); color: var(--accent); overflow-wrap: anywhere; }
 .project-artifacts { margin-top: var(--section-gap); border-top: 1px solid var(--border); padding-top: var(--space-4); }
 .project-artifacts summary { cursor: pointer; font-weight: 500; }
 .artifact-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: var(--space-3); margin-top: var(--space-4); }

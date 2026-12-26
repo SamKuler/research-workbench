@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch, onUnmounted, computed } from 'vue';
+import { ref, watch, watchEffect, onUnmounted, computed } from 'vue';
 import { ExternalLink, RefreshCw, Pin } from 'lucide-vue-next';
 import { api, ApiError, date, statusNames } from '../lib/api';
 import { kindLabels } from '../lib/resultTypes';
@@ -7,12 +7,25 @@ import PageLoading from './PageLoading.vue';
 import ResultContent from './ResultContent.vue';
 import AppSelect from './ui/AppSelect.vue';
 import type { Result } from '../lib/types';
-const props = withDefaults(defineProps<{ resultId: string; projectId?: string; revision?: number | null; embedded?: boolean; hideTitle?: boolean; allowVersionSelection?: boolean; autoRefresh?: boolean; refreshKey?: number }>(), { embedded: false, allowVersionSelection: true, autoRefresh: true });
+const props = withDefaults(defineProps<{
+  resultId: string; projectId?: string; revision?: number | null; initialResult?: Result;
+  embedded?: boolean; hideTitle?: boolean; allowVersionSelection?: boolean;
+  selectRevision?: (revision?: number) => void; autoRefresh?: boolean; refreshKey?: number;
+}>(), { embedded: false, allowVersionSelection: true, autoRefresh: true });
 const emit = defineEmits<{ loaded: [result: Result | undefined] }>();
-const result = ref<Result>(), error = ref(''), loading = ref(true), selected = ref('latest');
+const result = ref(props.initialResult), error = ref(''), loading = ref(!props.initialResult);
+const localRevision = ref<number>(), history = ref<HTMLDetailsElement>();
 const versions = ref<Pick<Result, 'revision' | 'created_at' | 'status'>[]>([]), versionsLoading = ref(false), versionsError = ref(''), moreVersions = ref(false);
-let request = 0, versionRequest = 0;
-const activeRevision = computed(() => props.revision ?? (selected.value === 'latest' ? null : Number(selected.value)));
+let request = 0, versionRequest = 0, lastRefreshKey = props.refreshKey;
+const activeRevision = computed(() => props.revision ?? localRevision.value);
+const selected = computed({
+  get: () => activeRevision.value ? String(activeRevision.value) : 'latest',
+  set(value: string) {
+    const revision = value === 'latest' ? undefined : Number(value);
+    if (props.selectRevision) props.selectRevision(revision);
+    else localRevision.value = revision;
+  },
+});
 const versionOptions = computed(() => {
   const options = versions.value.map(version => ({ value: String(version.revision), label: `固定 v${version.revision} · ${date(version.created_at)}` }));
   if (selected.value !== 'latest' && !options.some(option => option.value === selected.value)) options.unshift({ value: selected.value, label: `固定 v${selected.value}` });
@@ -52,15 +65,20 @@ const sourceFields = computed(() => {
   return fields;
 });
 const detailUrl = computed(() => result.value ? `/projects/${result.value.project_id}/results/${result.value.id}${activeRevision.value ? `?revision=${result.value.revision}` : ''}` : '');
+function refreshIfNeeded() {
+  if (!loading.value && !activeRevision.value && props.refreshKey !== undefined && props.refreshKey !== lastRefreshKey) void load();
+}
 async function load() {
   const seq = ++request;
   const { resultId, projectId } = props;
+  lastRefreshKey = props.refreshKey;
   const revision = activeRevision.value;
   loading.value = true;
   try {
     const data = await api<Result>(`/results/${resultId}${revision ? `?revision=${revision}` : ''}`);
     if (seq !== request) return;
     if (projectId && data.project_id !== projectId) throw new Error('此结果不属于当前项目，请检查链接中的项目。');
+    if (history.value?.open && data.revision !== result.value?.revision) void loadVersions(true);
     result.value = data;
     error.value = '';
     emit('loaded', data);
@@ -68,7 +86,12 @@ async function load() {
     if (seq !== request) return;
     error.value = reason instanceof ApiError && reason.status === 404 ? '结果已删除或当前不可用。' : reason instanceof Error ? reason.message : '结果读取失败';
     if (reason instanceof ApiError && [401, 403, 404].includes(reason.status)) { result.value = undefined; emit('loaded', undefined); }
-  } finally { if (seq === request) loading.value = false; }
+  } finally {
+    if (seq === request) {
+      loading.value = false;
+      refreshIfNeeded();
+    }
+  }
 }
 async function loadVersions(reset = false) {
   if (versionsLoading.value && !reset) return;
@@ -87,19 +110,25 @@ async function loadVersions(reset = false) {
   } finally { if (seq === versionRequest) versionsLoading.value = false; }
 }
 function historyOpened(event: Event) { if ((event.target as HTMLDetailsElement).open) void loadVersions(true); }
+defineExpose({ refresh: load, loading });
 watch(() => [props.resultId, props.revision, props.projectId], () => {
   versionRequest++;
-  selected.value = 'latest'; versions.value = []; versionsLoading.value = false; versionsError.value = ''; moreVersions.value = false;
+  localRevision.value = undefined; versions.value = []; versionsLoading.value = false; versionsError.value = ''; moreVersions.value = false;
 });
 watch(() => [props.resultId, props.projectId, activeRevision.value], () => {
   request++;
   result.value = undefined; error.value = '';
   emit('loaded', undefined);
   void load();
-}, { immediate: true });
-watch(() => props.refreshKey, () => { if (!activeRevision.value) void load(); });
-const timer = setInterval(() => { if (props.autoRefresh && !activeRevision.value && !loading.value && !document.hidden) void load(); }, 5000);
-onUnmounted(() => { request++; versionRequest++; clearInterval(timer); });
+}, { immediate: !props.initialResult });
+if (props.initialResult) emit('loaded', props.initialResult);
+watch(() => props.refreshKey, refreshIfNeeded);
+watchEffect(onCleanup => {
+  if (!props.autoRefresh || activeRevision.value) return;
+  const timer = setInterval(() => { if (!loading.value && !document.hidden) void load(); }, 5000);
+  onCleanup(() => clearInterval(timer));
+});
+onUnmounted(() => { request++; versionRequest++; });
 </script>
 <template>
   <section class="result-card" :class="{ embedded }" :aria-busy="loading">
@@ -115,7 +144,7 @@ onUnmounted(() => { request++; versionRequest++; clearInterval(timer); });
       <ResultContent :result="result" :embedded="embedded" />
       <div class="result-tools">
         <RouterLink v-if="embedded" class="detail-link" :to="detailUrl">打开详情<ExternalLink :size="13" /></RouterLink>
-        <details v-if="!revision && allowVersionSelection" class="result-history" @toggle="historyOpened">
+        <details v-if="allowVersionSelection && (!revision || selectRevision)" ref="history" class="result-history" @toggle="historyOpened">
           <summary>版本历史</summary>
           <label>查看版本<AppSelect v-model="selected" :options="versionOptions" :disabled="versionsLoading" /></label>
           <p v-if="versionsError" class="error" role="alert">{{ versionsError }} <button type="button" @click="loadVersions(!versions.length)">重试</button></p>

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE_PATH || 'playwright');
 const web = fileURLToPath(new URL('../', import.meta.url));
-let server, browser, page, base, rows, requests, errors, listFailure, detailFailure, held, role;
+let server, browser, page, base, rows, tasks, experiments, requests, errors, listFailure, detailFailure, held, role;
 const created = '2026-12-01T01:00:00+00:00';
 const runStatuses = ['running', 'completed', 'failed', 'cancelled'];
 const makeRun = index => ({ id: `run-${index}`, project_id: 'alpha', name: `实验 ${String(index).padStart(3, '0')}`, task_id: index % 2 ? 'task-b' : 'task-a', parent_run_id: index === 1 ? 'run-0' : null, status: 'completed', stage: '完成', completed: 100, total: 100, cost_usd: 1.25, cost_cny: 3, cost_reported: true, cny_usd_rate: null, input_tokens: 300, output_tokens: 200, config: { seed: index }, created_at: created, heartbeat_at: created, finished_at: created, result_id: `result-${index}`, is_stale: false, error: null });
@@ -21,12 +21,19 @@ after(async () => { await browser?.close(); if (server && server.exitCode === nu
 beforeEach(async () => {
   page = await browser.newPage({ viewport: { width: 1440, height: 950 } }); page.setDefaultTimeout(10000);
   rows = Array.from({ length: 126 }, (_, index) => makeRun(index)); requests = []; errors = []; listFailure = 0; detailFailure = 0; held = undefined; role = 'owner';
+  tasks = [{ id: 'task-a', title: '任务甲' }, { id: 'task-b', title: '任务乙' }];
+  experiments = [{ id: 'root', title: '评测' }, { id: 'first', parent_id: 'root', title: '条件甲' }, { id: 'second', parent_id: 'root', title: '条件乙' }];
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/api/**', async route => {
     const req = route.request(), u = new URL(req.url()); requests.push({ path: u.pathname, search: u.search, method: req.method() });
     if (u.pathname === '/api/auth/me') return route.fulfill({ json: { ok: true, id: 'account', username: 'synthetic', display_name: '合成账号', is_admin: false, version: 1 } });
     if (u.pathname === '/api/projects') return route.fulfill({ json: ['alpha', 'beta'].map(id => ({ id, name: `合成项目 ${id}`, role, description: '', external_links: [], created_at: created, budget_usd: null })) });
-    if (u.pathname === '/api/tasks') return route.fulfill({ json: [{ id: 'task-a', title: '任务甲' }, { id: 'task-b', title: '任务乙' }] });
+    if (u.pathname === '/api/tasks') return route.fulfill({ json: tasks });
+    if (u.pathname.startsWith('/api/tasks/')) {
+      const task = tasks.find(item => item.id === u.pathname.split('/')[3]);
+      return task ? route.fulfill({ json: task }) : route.fulfill({ status: 404, json: { detail: '任务不存在' } });
+    }
+    if (u.pathname === '/api/experiments') return route.fulfill({ json: experiments });
     if (u.pathname === '/api/runs') {
       const status = u.searchParams.get('status');
       if (status && !runStatuses.includes(status)) return route.fulfill({ status: 422, json: { detail: '运行状态必须为 running、completed、failed 或 cancelled' } });
@@ -84,6 +91,185 @@ test('historical detail uses one run and bounded related pages; polls stop, manu
   await page.clock.runFor(16000); await new Promise(resolve => setTimeout(resolve, 100)); assert.equal(requests.filter(r => /\/runs|\/results/.test(r.path)).length, count);
   await page.getByRole('button', { name: '刷新运行' }).click(); await assertSoon(() => requests.filter(r => r.path === '/api/runs/run-1').length === 2); assert.equal(listRequests().length, 0);
   await page.getByRole('button', { name: '准备重跑' }).click(); assert.match(await page.locator('.rerun-panel code').innerText(), /parent_run_id="run-1"/);
+});
+
+test('manual list refresh updates task choices without changing the filter', async () => {
+  await open('?task_id=task-b');
+  const filter = page.getByRole('combobox', { name: '关联任务' });
+  await filter.filter({ hasText: '任务乙' }).waitFor();
+  tasks[1].title = '新版任务乙';
+  tasks.push({ id: 'task-c', title: '任务丙' });
+  await page.getByRole('button', { name: '刷新运行' }).click();
+  await filter.filter({ hasText: '新版任务乙' }).waitFor();
+  assert.equal(new URLSearchParams(listRequests().at(-1).search).get('task_id'), 'task-b');
+  await filter.click();
+  await page.getByRole('option', { name: '任务丙' }).waitFor();
+});
+
+test('manual detail refresh updates relations and retains a pinned comparison from a later page', async () => {
+  rows[0].status = rows[90].status = 'running';
+  rows[1].experiment_id = 'first';
+  await open('/run-1');
+  await page.getByRole('link', { name: '任务乙', exact: true }).waitFor();
+  await page.getByRole('link', { name: '条件甲', exact: true }).waitFor();
+  await page.getByRole('link', { name: '实验 000', exact: true }).waitFor();
+  await page.getByRole('button', { name: '加载更多关联运行' }).click();
+  await select('对照运行', '实验 090 · 运行中');
+  const side = page.locator('.comparison-side').last();
+  await side.getByRole('button', { name: '固定当前版本' }).click();
+  await side.getByRole('spinbutton', { name: '对照结果版本' }).waitFor();
+  tasks[1].title = '复核任务';
+  experiments[0].title = '复核实验';
+  experiments[1].title = '复核条件';
+  rows[0].status = 'failed';
+  rows[90].status = 'cancelled';
+  await page.getByRole('button', { name: '刷新运行' }).click();
+  for (const name of ['复核任务', '复核实验', '复核条件']) await page.getByRole('link', { name, exact: true }).waitFor();
+  const comparison = side.getByRole('combobox');
+  await comparison.filter({ hasText: '实验 090 · 已取消' }).waitFor();
+  assert.equal(await side.getByRole('spinbutton', { name: '对照结果版本' }).inputValue(), '1');
+  await comparison.click();
+  await page.getByRole('option', { name: '实验 000 · 失败', exact: true }).waitFor();
+  assert.equal(requests.filter(r => r.path === '/api/tasks').length, 0);
+});
+
+test('polling accepts a slow parent and manual refresh preserves drafts and an in-flight assignment', async () => {
+  rows[1].experiment_id = 'first';
+  rows[1].status = 'running';
+  let releaseParent, releaseSave;
+  await page.route('**/api/runs/run-0', route => { releaseParent = () => route.fulfill({ json: rows[0] }); }, { times: 1 });
+  await page.route('**/api/runs/run-1/experiment', route => {
+    releaseSave = () => {
+      rows[1].experiment_id = route.request().postDataJSON().experiment_id;
+      return route.fulfill({ json: rows[1] });
+    };
+  });
+  await page.clock.install();
+  await open('/run-1');
+  await page.getByRole('button', { name: '设置归属' }).click();
+  await select('运行所属子实验', '评测 / 条件乙');
+  await page.getByRole('button', { name: '记录汇率' }).click();
+  const rate = page.getByRole('spinbutton', { name: /汇率/ });
+  await rate.fill('0.138');
+  rows[1].stage = '上报进度';
+  await page.clock.runFor(4500);
+  await page.getByText('上报进度', { exact: true }).waitFor();
+  await releaseParent();
+  await page.locator('.run-origin').getByRole('link', { name: '实验 000' }).waitFor();
+  assert.equal(requests.filter(r => r.path === '/api/experiments').length, 1);
+  experiments[1].title = '调整条件甲';
+  await page.getByRole('button', { name: '刷新运行' }).click();
+  await page.getByRole('link', { name: '调整条件甲' }).waitFor();
+  assert.equal(await page.getByRole('combobox', { name: '运行所属子实验' }).innerText(), '评测 / 条件乙');
+  await page.getByRole('button', { name: '保存归属' }).click();
+  await assertSoon(() => releaseSave);
+  experiments[1].title = '再次调整条件甲';
+  await page.getByRole('button', { name: '刷新运行' }).click();
+  await page.getByRole('link', { name: '再次调整条件甲' }).waitFor();
+  await releaseSave();
+  await page.getByRole('link', { name: '条件乙', exact: true }).waitFor();
+  assert.equal(await rate.inputValue(), '0.138');
+  assert.equal(rows[1].experiment_id, 'second');
+});
+
+test('refresh removes unavailable links, keeps a recoverable selection and drops drafts on loss of run access', async () => {
+  rows[1].experiment_id = 'first';
+  await open('/run-1');
+  const refresh = page.getByRole('button', { name: '刷新运行' });
+  const task = page.getByRole('link', { name: '任务乙', exact: true });
+  await task.waitFor();
+  await page.getByRole('button', { name: '设置归属' }).click();
+  await select('运行所属子实验', '评测 / 条件乙');
+  const removedTask = tasks.pop(), removedExperiment = experiments.pop();
+  await refresh.click();
+  await page.getByRole('alert').filter({ hasText: '任务不存在' }).waitFor();
+  assert.equal(await task.count(), 0);
+  const choice = page.getByRole('combobox', { name: '运行所属子实验' });
+  await choice.filter({ hasText: '子实验已移至回收站' }).waitFor();
+  const save = page.getByRole('button', { name: '保存归属' });
+  assert(await save.isDisabled());
+  tasks.push(removedTask);
+  experiments.push(removedExperiment);
+  await refresh.click();
+  await task.waitFor();
+  await choice.filter({ hasText: '条件乙' }).waitFor();
+  assert(await save.isEnabled());
+  await page.getByRole('button', { name: '记录汇率' }).click();
+  await page.getByRole('spinbutton', { name: /汇率/ }).fill('0.138');
+  detailFailure = 403;
+  await refresh.click();
+  await page.getByRole('alert').filter({ hasText: '运行权限已变更' }).waitFor();
+  detailFailure = 0;
+  await refresh.click();
+  await task.waitFor();
+  await page.getByRole('button', { name: '设置归属' }).waitFor();
+  await page.getByRole('button', { name: '记录汇率' }).waitFor();
+});
+
+test('run result switches keep the selector steady and restore the previous table without refetching', async () => {
+  rows = [{ ...makeRun(0), task_id:null, result_id:null }];
+  const table = { ...makeResult(0), title:'模型数据', id:'table', key:'table', kind:'table', payload:{
+    columns:[{key:'name',label:'模型',type:'string'}],
+    rows:Array.from({length:100}, (_,i)=>({name:'Model '+i})),
+  }};
+  const summary = { ...makeResult(0), id:'score', title:'评测分数', kind:'metrics', key:'accuracy', payload:{values:{accuracy:0.8}} };
+  let tableReads = 0, release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/results?*', route => route.fulfill({json:[table,summary]}));
+  await page.route('**/api/results/table', route => { tableReads++; return route.fulfill({json:table}); });
+  await page.route('**/api/results/score', async route => { await pending; return route.fulfill({json:summary}); });
+  await page.setViewportSize({width:390,height:780});
+  await open('/run-0');
+  const choices = page.getByRole('group',{name:'选择运行结果'});
+  const search = page.getByRole('searchbox',{name:'搜索表格内容'});
+  const scroll = page.locator('.run-results .table-scroll');
+  await search.fill('Model');
+  await scroll.evaluate(el => el.scrollTop = 230);
+  await choices.evaluate(el => window.scrollBy(0,el.getBoundingClientRect().top - 48));
+  const top = () => choices.evaluate(el => el.getBoundingClientRect().top);
+  const anchor = await top();
+  assert(Math.abs(anchor - 48) <= 1);
+  await choices.getByRole('button',{name:/评测分数/}).click();
+  await page.locator('.run-results .page-loading').waitFor();
+  assert(Math.abs(await top() - anchor) <= 1);
+  release();
+  await page.locator('.run-results .result-card:visible header strong').filter({hasText:'评测分数'}).waitFor();
+  assert(Math.abs(await top() - anchor) <= 1);
+  await choices.getByRole('button',{name:/模型数据/}).click();
+  assert.equal(await search.inputValue(),'Model');
+  assert.equal(await scroll.evaluate(el => el.scrollTop),230);
+  assert.equal(tableReads,1);
+  assert(Math.abs(await top() - anchor) <= 1);
+});
+
+test('only the visible result polls and a hidden result catches up on refresh when shown', async () => {
+  rows = [{ ...makeRun(0), status:'running', task_id:null, result_id:null }];
+  const results = ['first','second'].map(id => ({ ...makeResult(0), id, title:id, key:id }));
+  const reads = {first:0, second:0};
+  await page.route('**/api/results?*', route => route.fulfill({json:results}));
+  for (const item of results) {
+    await page.route('**/api/results/'+item.id, route => {
+      reads[item.id]++;
+      return route.fulfill({json:item});
+    });
+  }
+  await page.clock.install();
+  await open('/run-0');
+  const choices = page.getByRole('group',{name:'选择运行结果'});
+  const heading = page.locator('.run-results .result-card:visible header strong');
+  await heading.filter({hasText:'first'}).waitFor();
+  assert.equal(reads.second,0);
+  await choices.getByRole('button',{name:/second/}).click();
+  await heading.filter({hasText:'second'}).waitFor();
+  await page.clock.runFor(5500);
+  await assertSoon(() => reads.second >= 2);
+  assert.equal(reads.first,1);
+  const before = reads.second;
+  await page.getByRole('button',{name:'刷新运行'}).click();
+  await assertSoon(() => reads.second > before);
+  assert.equal(reads.first,1);
+  await choices.getByRole('button',{name:/first/}).click();
+  await assertSoon(() => reads.first === 2);
 });
 
 test('active run polling is scoped, pauses while hidden and stops after completion', async () => {
