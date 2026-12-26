@@ -16,6 +16,7 @@ import {
   ArrowUpRight,
   Pencil,
   Plus,
+  RefreshCw,
   Ellipsis,
   Trash2,
   X,
@@ -35,7 +36,7 @@ import {
   DropdownMenuItem,
 } from 'reka-ui';
 import { api, ApiError, date, patch, post } from '../lib/api';
-import { projectRoleKey, canEditProject } from '../lib/access';
+import { projectRoleKey, canEditProject, type AccessibleProject } from '../lib/access';
 import { materialPath, materialKindLabel } from '../lib/materials';
 import type { Document, DocumentSummary } from '../lib/types';
 import AppSelect from '../components/ui/AppSelect.vue';
@@ -45,9 +46,11 @@ import DocumentToSlides from '../components/DocumentToSlides.vue';
 const props = defineProps<{ projectId: string }>(),
   route = useRoute(),
   router = useRouter();
+const emit = defineEmits<{ 'project-updated': [project: AccessibleProject] }>();
 const pins = useProjectPins(() => props.projectId);
+const accessDenied = ref(false);
 const role = inject(projectRoleKey),
-  canEdit = computed(() => canEditProject(role?.value));
+  canEdit = computed(() => !accessDenied.value && canEditProject(role?.value));
 const documents = ref<DocumentSummary[]>([]),
   loaded = ref(false),
   loading = ref(false),
@@ -92,27 +95,57 @@ watch([kind, archived, search, sort], () => {
 });
 let request = 0;
 let disposed = false;
-async function load() {
+const editing = computed(() => busy.value || Boolean(renaming.value || history.value || conversion.value));
+watch(editing, active => {
+  if (active && loading.value) {
+    request++;
+    loading.value = false;
+  }
+}, { flush: 'sync' });
+async function load(refreshAccess = false) {
   const seq = ++request;
   loading.value = true;
   try {
-    const list = await api<DocumentSummary[]>(
-      `/documents?project_id=${props.projectId}&include_archived=true&include_content=false`,
-    );
+    const [list, project] = await Promise.all([
+      api<DocumentSummary[]>(`/documents?project_id=${props.projectId}&include_archived=true&include_content=false`),
+      refreshAccess ? api<AccessibleProject>(`/projects/${props.projectId}`) : undefined,
+    ]);
     if (seq !== request) return;
+    if (project) emit('project-updated', project);
+    accessDenied.value = false;
     documents.value = list;
+    const ids = new Set(list.map(doc => doc.id));
+    for (const id of selected.value) if (!ids.has(id)) selected.value.delete(id);
+    batchFailures.value = batchFailures.value.filter(item => ids.has(item.id));
+    if (!canEdit.value) clearSelection();
     loaded.value = true;
     error.value = '';
   } catch (e: any) {
-    if (seq === request) error.value = e.message;
+    if (seq !== request) return;
+    if (e instanceof ApiError && [403, 404].includes(e.status)) {
+      accessDenied.value = true;
+      documents.value = [];
+      loaded.value = false;
+      clearSelection();
+      notice.value = '';
+      error.value = '当前账号已无法访问此项目。';
+    } else error.value = e.message;
   } finally {
     if (seq === request) loading.value = false;
   }
 }
+function refresh() {
+  if (document.hidden || loading.value || editing.value) return;
+  void pins.refresh();
+  void load(true);
+}
+document.addEventListener('visibilitychange', refresh);
+window.addEventListener('focus', refresh);
 watch(
   () => props.projectId,
   () => {
     loaded.value = false;
+    accessDenied.value = false;
     documents.value = [];
     history.value = undefined;
     conversion.value = undefined;
@@ -134,6 +167,8 @@ watch(
 onBeforeUnmount(() => {
   disposed = true;
   request++;
+  document.removeEventListener('visibilitychange', refresh);
+  window.removeEventListener('focus', refresh);
 });
 const filtered = computed(() =>
   documents.value
@@ -204,8 +239,6 @@ async function runBatch(action: BatchAction, items: DocumentSummary[], refresh =
     : action === 'archive' ? '内容与历史版本会保留，可随时恢复。' : '材料将返回当前材料列表。';
   if (!window.confirm(`将选中的 ${targets.length} 份材料${verb}？${detail}`)) return;
   const projectId = props.projectId;
-  request++;
-  loading.value = false;
   busy.value = batchRunning.value = true;
   batchAction.value = action;
   batchProgress.value = { done: 0, total: targets.length };
@@ -398,6 +431,7 @@ function generated(doc: Document) {
 <template>
   <main class="page materials-page">
     <PageHeading title="研究材料">
+      <button class="icon-button" :disabled="loading || editing" aria-label="刷新研究材料" title="刷新研究材料" @click="refresh"><RefreshCw :size="17" /></button>
       <DropdownMenuRoot v-if="canEdit"
         ><DropdownMenuTrigger class="primary" :disabled="busy"
           ><Plus :size="16" />新建材料</DropdownMenuTrigger
@@ -426,7 +460,7 @@ function generated(doc: Document) {
     </PageHeading>
     <PinFeedback />
     <p v-if="error" class="error" role="alert">
-      {{ error }} <button @click="load">刷新</button>
+      {{ error }} <button :disabled="loading || editing" @click="refresh">刷新</button>
     </p>
     <p v-if="notice" class="help" role="status">{{ notice }}</p>
     <ListToolbar v-model="search" label="搜索研究材料" placeholder="搜索标题"

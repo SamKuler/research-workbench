@@ -12,6 +12,7 @@ const props = defineProps<{ editor: Editor; editable: boolean; hasCitations?: bo
 const emit = defineEmits<{ 'insert-result': []; 'insert-reference': []; 'insert-bibliography': []; 'upload-image': [] }>();
 type Panel = 'table' | 'image' | 'outline' | 'search' | 'link' | 'math';
 const panel = ref<Panel>();
+const expanded = ref(false);
 const revision = ref(0);
 const query = ref(''), replacement = ref(''), caseSensitive = ref(false);
 const link = ref(''), error = ref('');
@@ -22,7 +23,6 @@ const headingOptions = [{ value: 'paragraph', label: '正文' }, ...[1, 2, 3, 4,
 const alignmentOptions = [{ value: 'left', label: '左对齐' }, { value: 'center', label: '居中' }, { value: 'right', label: '右对齐' }];
 const mathOptions = [{ value: 'inlineMath', label: '行内公式' }, { value: 'blockMath', label: '独立公式' }];
 const textFormats = [
-  { name: 'bold', label: '粗体', icon: Bold, run: () => props.editor.chain().focus().toggleBold().run() },
   { name: 'italic', label: '斜体', icon: Italic, run: () => props.editor.chain().focus().toggleItalic().run() },
   { name: 'underline', label: '下划线', icon: Underline, run: () => props.editor.chain().focus().toggleUnderline().run() },
   { name: 'strike', label: '删除线', icon: Strikethrough, run: () => props.editor.chain().focus().toggleStrike().run() },
@@ -157,7 +157,7 @@ defineExpose({ openMath });
 </script>
 
 <template>
-  <div class="document-tools" :data-revision="revision">
+  <div class="document-tools" :class="{ expanded }" :data-revision="revision">
     <div class="tool-row" role="group" aria-label="文档工具">
       <template v-if="editable">
         <button type="button" aria-label="撤销" title="撤销" :disabled="!editor.can().undo()" @mousedown.prevent @click="editor.chain().focus().undo().run()"><Undo2 :size="16" /></button>
@@ -165,26 +165,30 @@ defineExpose({ openMath });
         <span class="tool-divider" aria-hidden="true" />
         <div class="heading-select"><AppSelect aria-label="段落样式" :model-value="heading" :options="headingOptions" @update:model-value="setHeading" /></div>
         <span class="tool-divider" aria-hidden="true" />
-        <button v-for="format in textFormats" :key="format.name" type="button" :aria-label="format.label" :title="format.label" :aria-pressed="editor.isActive(format.name)" @mousedown.prevent @click="format.run"><component :is="format.icon" :size="16" /></button>
-        <span class="tool-divider" aria-hidden="true" />
-        <button v-for="format in blockFormats" :key="format.name" type="button" :aria-label="format.label" :title="format.label" :aria-pressed="editor.isActive(format.name)" @mousedown.prevent @click="format.run"><component :is="format.icon" :size="16" /></button>
-        <button type="button" :aria-pressed="editor.isActive('codeBlock')" @mousedown.prevent @click="editor.chain().focus().toggleCodeBlock().run()">代码块</button>
-        <span class="tool-divider" aria-hidden="true" />
-        <button v-for="alignment in alignments" :key="alignment.value" type="button" :aria-label="alignment.label" :title="alignment.label" :aria-pressed="editor.isActive({ textAlign: alignment.value })" @mousedown.prevent @click="editor.chain().focus().setTextAlign(alignment.value).run()"><component :is="alignment.icon" :size="16" /></button>
-        <span class="tool-divider" aria-hidden="true" />
-        <button type="button" @mousedown.prevent @click="editor.chain().focus().unsetAllMarks().clearNodes().run()">清除格式</button>
+        <button type="button" aria-label="粗体" title="粗体" :aria-pressed="editor.isActive('bold')" @mousedown.prevent @click="editor.chain().focus().toggleBold().run()"><Bold :size="16" /></button>
+        <button type="button" class="more-tools" :aria-label="expanded ? '收起更多工具' : '更多工具'" :aria-expanded="expanded" @mousedown.prevent @click="expanded = !expanded">{{ expanded ? '收起' : '更多' }}</button>
+        <div class="extra-tool">
+          <button v-for="format in textFormats" :key="format.name" type="button" :aria-label="format.label" :title="format.label" :aria-pressed="editor.isActive(format.name)" @mousedown.prevent @click="format.run"><component :is="format.icon" :size="16" /></button>
+          <span class="tool-divider" aria-hidden="true" />
+          <button v-for="format in blockFormats" :key="format.name" type="button" :aria-label="format.label" :title="format.label" :aria-pressed="editor.isActive(format.name)" @mousedown.prevent @click="format.run"><component :is="format.icon" :size="16" /></button>
+          <button type="button" :aria-pressed="editor.isActive('codeBlock')" @mousedown.prevent @click="editor.chain().focus().toggleCodeBlock().run()">代码块</button>
+          <span class="tool-divider" aria-hidden="true" />
+          <button v-for="alignment in alignments" :key="alignment.value" type="button" :aria-label="alignment.label" :title="alignment.label" :aria-pressed="editor.isActive({ textAlign: alignment.value })" @mousedown.prevent @click="editor.chain().focus().setTextAlign(alignment.value).run()"><component :is="alignment.icon" :size="16" /></button>
+          <span class="tool-divider" aria-hidden="true" />
+          <button type="button" @mousedown.prevent @click="editor.chain().focus().unsetAllMarks().clearNodes().run()">清除格式</button>
+        </div>
       </template>
     </div>
     <div class="tool-row secondary-tools" role="group" aria-label="插入与导航">
       <template v-if="editable">
-        <button type="button" :aria-expanded="panel === 'link'" @click="togglePanel('link')">链接</button>
-        <button type="button" :aria-expanded="panel === 'table'" @click="togglePanel('table')">表格</button>
-        <button type="button" :aria-expanded="panel === 'image'" @click="togglePanel('image')">图片</button>
-        <button type="button" :aria-expanded="panel === 'math'" @click="openMath()">公式</button>
+        <button type="button" class="extra-tool" :aria-expanded="panel === 'link'" @click="togglePanel('link')">链接</button>
+        <button type="button" class="extra-tool" :aria-expanded="panel === 'table'" @click="togglePanel('table')">表格</button>
+        <button type="button" class="extra-tool" :aria-expanded="panel === 'image'" @click="togglePanel('image')">图片</button>
+        <button type="button" class="extra-tool" :aria-expanded="panel === 'math'" @click="openMath()">公式</button>
         <span class="tool-divider" aria-hidden="true" />
         <button type="button" class="tool-accent" @mousedown.prevent @click="emit('insert-result')">实验结果</button>
         <button type="button" class="tool-accent" @mousedown.prevent @click="emit('insert-reference')">文献引用</button>
-        <button type="button" :disabled="!hasCitations" @mousedown.prevent @click="emit('insert-bibliography')">生成参考文献</button>
+        <button type="button" class="extra-tool" :disabled="!hasCitations" @mousedown.prevent @click="emit('insert-bibliography')">生成参考文献</button>
       </template>
       <span v-if="editable" class="tool-spacer" aria-hidden="true" />
       <button type="button" :aria-expanded="panel === 'outline'" @click="togglePanel('outline')">目录</button>
@@ -244,7 +248,9 @@ defineExpose({ openMath });
 
 <style scoped>
 .document-tools { border-bottom: 1px solid var(--border); background: var(--surface); padding: 8px var(--page-padding-x, 16px); }
-.tool-row { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
+.tool-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+.more-tools { display: none; }
+.tool-row > div.extra-tool { display: contents; }
 .tool-row:empty { display: none; }
 .tool-row button { min-width: 32px; min-height: 32px; padding: 5px 8px; border: 1px solid transparent; border-radius: 5px; background: transparent; font-size: 13px; font-weight: 400; color: #39424d; }
 .tool-row button:hover:not(:disabled), .tool-row button[aria-pressed='true'], .tool-row button[aria-expanded='true'] { color: var(--accent); background: #eaf2f5; border-color: transparent; }
@@ -274,10 +280,17 @@ defineExpose({ openMath });
 .math-form textarea { font-family: ui-monospace, monospace; resize: vertical; }
 .math-form > button { justify-self: start; }
 .math-preview { overflow: auto; padding: 8px; min-height: 40px; }
-@media (max-width: 600px) {
-  .tool-row button { min-height: 44px; min-width: 44px; }
-  .tool-spacer { display: none; }
-  .tool-panel { padding-right: 38px; }
+@container material (max-width: 900px) {
+  .document-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
+  .tool-row button { min-height: var(--control-height); min-width: var(--control-height); }
+  .heading-select { flex-basis: 96px; }
+  .heading-select :deep(.app-select-trigger) { min-height: var(--control-height); }
+  .more-tools { display: inline-flex; }
+  .tool-spacer, .tool-divider, .document-tools:not(.expanded) .extra-tool { display: none; }
+  .secondary-tools { margin-top: 0; padding-top: 0; border: 0; }
+  .tool-panel { flex: 1 0 100%; min-width: 0; }
+}
+@container material (max-width: 600px) {
   .tool-form .grow { flex-basis: 100%; }
   .image-form label:not(.grow) { flex: 1 1 100px; }
 }

@@ -25,6 +25,7 @@ interface MaterialComment {
   can_resolve: boolean;
 }
 const props = withDefaults(defineProps<{
+  workspace: HTMLElement | null;
   documentId: string;
   version: number;
   kind: 'doc' | 'deck';
@@ -105,10 +106,17 @@ const replies = ref<Record<string, string>>({});
 const replyOpen = ref<Record<string, boolean>>({});
 const edits = ref<Record<string, { body: string; version: number }>>({});
 const deleteId = ref<string>();
-const narrowQuery = window.matchMedia('(max-width: 700px)');
-const narrow = ref(narrowQuery.matches);
-const changeViewport = () => { narrow.value = narrowQuery.matches; };
-narrowQuery.addEventListener('change', changeViewport);
+const sidebarWidth = 340;
+const narrow = ref(false);
+watch(() => props.workspace, (workspace, _, onCleanup) => {
+  if (!workspace) return;
+  // Keep the slide editor's 720px desktop layout when docking comments.
+  const observer = new ResizeObserver(([entry]) => {
+    narrow.value = entry.contentRect.width - sidebarWidth < 720;
+  });
+  observer.observe(workspace);
+  onCleanup(() => observer.disconnect());
+}, { immediate: true });
 let session = 0;
 let loadRequest = 0;
 const locked = computed(() => busy.value || loading.value);
@@ -245,7 +253,6 @@ watch(() => props.open, open => { if (open) void load(); });
 onBeforeUnmount(() => {
   session++;
   loadRequest++;
-  narrowQuery.removeEventListener('change', changeViewport);
 });
 </script>
 
@@ -255,7 +262,8 @@ onBeforeUnmount(() => {
       <DialogOverlay v-if="narrow" class="comments-overlay" />
       <DialogContent as-child :aria-describedby="undefined" @open-auto-focus="!narrow && $event.preventDefault()"
         @interact-outside="!narrow && $event.preventDefault()">
-        <aside class="material-comments" :class="{ 'comments-drawer': narrow }" :aria-busy="locked">
+        <aside class="material-comments" :class="{ 'comments-drawer': narrow }"
+          :style="narrow ? undefined : { width: `${sidebarWidth}px` }" :aria-busy="locked">
           <header class="comments-heading">
             <DialogTitle class="dialog-title" as="h2">评论</DialogTitle>
             <div class="heading-actions">
@@ -339,7 +347,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.material-comments { width: 340px; max-width: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--border); }
+.material-comments { max-width: 100%; min-width: 0; min-height: 0; display: flex; flex-shrink: 0; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; background: var(--surface); border-left: 1px solid var(--border); }
 .comments-heading { display: flex; align-items: center; justify-content: space-between; padding: var(--space-3) var(--space-4) var(--space-2); gap: var(--space-2); }
 .comments-heading h2 { margin: 0; }
 .heading-actions { display: flex; gap: 2px; }
@@ -348,7 +356,7 @@ onBeforeUnmount(() => {
 .comments-filter { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 var(--space-4) var(--space-3); border-bottom: 1px solid var(--border); }
 .comments-filter label { display: flex; flex-direction: row; align-items: center; gap: 6px; font-weight: 400; }
 .comments-filter input { width: 16px; min-height: 16px; margin: 0; accent-color: var(--accent); }
-.comments-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.comments-scroll { flex: 1 0 8rem; overflow-y: auto; }
 .comments-empty { margin: 0; padding: 24px 16px; color: var(--muted); }
 .comments-error { margin: 0; padding: 12px 16px; color: var(--danger); overflow-wrap: anywhere; border-bottom: 1px solid var(--border); }
 .comment-thread { padding: var(--space-4); border-bottom: 1px solid var(--border); }
@@ -386,6 +394,9 @@ onBeforeUnmount(() => {
 .new-reference button:hover:not(:disabled) { background: var(--control-hover); border-color: transparent; }
 .comments-overlay { position: fixed; inset: 0; z-index: 120; background: rgb(20 28 36 / 32%); }
 .comments-drawer { position: fixed; right: 0; top: 0; bottom: 0; width: min(380px, 100vw); max-height: 100dvh; z-index: 121; box-shadow: -8px 0 32px rgb(0 0 0 / 12%); }
+@media (max-height: 600px) {
+  .comments-scroll { flex-basis: auto; overflow: visible; }
+}
 @media (max-width: 700px) {
   .comment-actions button, .reply-button, .thread-status button, .heading-actions button { min-height: 40px; }
   .new-comment { padding-bottom: max(16px, env(safe-area-inset-bottom)); }

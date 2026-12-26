@@ -80,6 +80,7 @@ const saving = ref(false);
 const creating = ref(false);
 const dirty = ref(false);
 const historyOpen = ref(false);
+const workspace = ref<HTMLElement | null>(null);
 const commentsPanel = ref<InstanceType<typeof MaterialComments>>();
 const commentsOpen = ref(false);
 const commentSelection = ref<CommentAnchor>();
@@ -647,6 +648,7 @@ onBeforeUnmount(() => {
 
 <template>
   <section
+    ref="workspace"
     :class="[
       'editor-workspace',
       'slides-workspace',
@@ -659,9 +661,9 @@ onBeforeUnmount(() => {
         <ArrowLeft :size="16" />研究材料
       </RouterLink>
       <template v-if="itemId">
-        <nav class="deck-navigation" aria-label="演示稿导航">
-          <RouterLink :to="`/projects/${projectId}/materials`" class="button"
-            ><ArrowLeft :size="16" />研究材料</RouterLink
+        <nav class="deck-navigation material-navigation" aria-label="演示稿导航">
+          <RouterLink :to="`/projects/${projectId}/materials`" class="button nav-action" aria-label="研究材料" title="研究材料"
+            ><ArrowLeft :size="16" /><span>研究材料</span></RouterLink
           >
           <AppSelect
             class="deck-switch"
@@ -672,20 +674,24 @@ onBeforeUnmount(() => {
           />
           <button
             type="button"
-            class="focus-toggle"
+            class="focus-toggle nav-action"
+            :aria-label="focused ? '退出专注' : '专注编辑'"
+            :title="focused ? '退出专注' : '专注编辑'"
             :aria-pressed="focused"
             @click="focused = !focused"
           >
-            <component :is="focused ? Minimize2 : Maximize2" :size="16" />{{
-              focused ? "退出专注" : "专注编辑"
-            }}
+            <component :is="focused ? Minimize2 : Maximize2" :size="16" />
+            <span>{{ focused ? "退出专注" : "专注编辑" }}</span>
           </button>
           <button
             v-if="canCreate"
+            class="nav-action"
+            aria-label="新建演示稿"
+            title="新建演示稿"
             :disabled="creating || loading"
             @click="createDeck"
           >
-            <Plus :size="16" />新建演示稿
+            <Plus :size="16" /><span>新建演示稿</span>
           </button>
         </nav>
         <p v-if="current?.archived_at" class="muted" role="status">
@@ -704,46 +710,51 @@ onBeforeUnmount(() => {
             @input="onTitleInput"
             @keydown.enter="commitTitle"
           />
-          <RouterLink v-if="sourceDocument" class="source-document"
-            :to="materialPath(projectId, sourceDocument.id, 'doc')">
-            来源：{{ sourceDocument.title }} · v{{ sourceDocument.version }}
-          </RouterLink>
-          <span class="save-state" aria-live="polite">
-            {{
-              !canEdit
-                ? "只读"
-                : saving
-                  ? "保存中…"
-                  : titleBlank
-                    ? "标题不能为空"
-                    : dirty
-                      ? "有未保存修改"
-                      : "已保存"
-            }}
-          </span>
-          <button
-            v-if="canEdit"
-            type="button"
-            class="primary"
-            :disabled="!dirty || saving || restoring || titleBlank"
-            @click="save"
-          >
-            <Save :size="16" />保存
-          </button>
-          <button
-            type="button"
-            class="button"
-            :disabled="!editorReady"
-            @click="send({ type: 'export' })"
-          >
-            <Download :size="16" />导出 PPTX
-          </button>
-          <button type="button" :disabled="!current || loading || restoring" @click="restoreError = ''; historyOpen = true">
-            <History :size="16" />历史
-          </button>
-          <button type="button" :disabled="!editorReady || loading || restoring" :aria-expanded="commentsOpen" @click="openComments">
-            <MessageSquare :size="16" />评论
-          </button>
+          <div class="deck-details">
+            <RouterLink v-if="sourceDocument" class="source-document"
+              :title="sourceDocument.title"
+              :to="materialPath(projectId, sourceDocument.id, 'doc')">
+              <span>来源：{{ sourceDocument.title }}</span> · v{{ sourceDocument.version }}
+            </RouterLink>
+            <span class="save-state" aria-live="polite">
+              {{
+                !canEdit
+                  ? "只读"
+                  : saving
+                    ? "保存中…"
+                    : titleBlank
+                      ? "标题不能为空"
+                      : dirty
+                        ? "有未保存修改"
+                        : "已保存"
+              }}
+            </span>
+          </div>
+          <div class="document-actions">
+            <button
+              v-if="canEdit"
+              type="button"
+              class="primary"
+              :disabled="!dirty || saving || restoring || titleBlank"
+              @click="save"
+            >
+              <Save :size="16" />保存
+            </button>
+            <button
+              type="button"
+              class="button"
+              :disabled="!editorReady"
+              @click="send({ type: 'export' })"
+            >
+              <Download :size="16" />导出 PPTX
+            </button>
+            <button type="button" :disabled="!current || loading || restoring" @click="restoreError = ''; historyOpen = true">
+              <History :size="16" />历史
+            </button>
+            <button type="button" :disabled="!editorReady || loading || restoring" :aria-expanded="commentsOpen" @click="openComments">
+              <MessageSquare :size="16" />评论
+            </button>
+          </div>
         </header>
         <p v-if="commentNotice" class="muted" role="status">{{ commentNotice }}</p>
         <div
@@ -831,7 +842,7 @@ onBeforeUnmount(() => {
         </div>
       </template>
     </div>
-    <MaterialComments v-if="current && current.id === itemId" :key="current.id" ref="commentsPanel" :open="commentsOpen" @open-request="commentsOpen = true"
+    <MaterialComments v-if="current && current.id === itemId" :key="current.id" ref="commentsPanel" :workspace="workspace" :open="commentsOpen" @open-request="commentsOpen = true"
       :document-id="current.id" :version="current.version" kind="deck" :readonly="!canEdit" :selection="commentSelection"
       @close="commentsOpen = false" @clear-selection="commentSelection = undefined" @navigate-anchor="navigateComment" />
     <HistoryPanel v-if="current && current.id === itemId" v-model:open="historyOpen"
@@ -841,13 +852,25 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.deck-details {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: inherit;
+}
 .source-document {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
   max-width: 240px;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
   color: var(--muted);
+}
+.source-document span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .slides-workspace {
   display: block;
@@ -865,47 +888,23 @@ onBeforeUnmount(() => {
   height: 100dvh;
 }
 .slides-workspace.with-comments { display: flex; flex-direction: row; }
-.slides-workspace :deep(.material-comments:not(.comments-drawer)) { flex: 0 0 340px; height: 100%; }
+.slides-workspace :deep(.material-comments:not(.comments-drawer)) { height: 100%; }
 .slides-main {
-  flex: 1;
   display: flex;
   flex-direction: column;
   height: 100%;
-  min-width: 0;
   min-height: 0;
-  padding: 0;
-}
-.deck-navigation {
-  display: flex;
-  align-items: center;
-  gap: var(--control-gap);
-  padding: var(--space-2) var(--page-padding-x);
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
-.deck-navigation :deep(.deck-switch) {
-  min-width: 0;
-  max-width: 280px;
-  flex: 1;
-}
-.focus-toggle {
-  margin-left: auto;
-}
-.save-state {
-  color: var(--muted);
-  font-size: 12px;
+  overflow-y: auto;
 }
 .editor-toolbar {
   min-height: 41px;
   flex-shrink: 0;
-  border-width: 1px 0;
-  border-radius: 0;
-  padding: var(--space-1) var(--page-padding-x);
 }
 .slide-stage {
   position: relative;
   flex: 1;
-  min-height: 0;
+  /* The mobile editor reserves 280px for its header and slide controls. */
+  min-height: 448px;
 }
 .slide-frame {
   display: block;
@@ -928,22 +927,15 @@ onBeforeUnmount(() => {
 .editor-loading p {
   margin: 0;
 }
+.slides-main > .muted,
 .slides-main > .error {
   flex-shrink: 0;
   margin: var(--space-2) var(--page-padding-x);
 }
-@media (max-width: 700px) {
-  .deck-navigation {
-    flex-wrap: wrap;
-    gap: var(--space-2);
-  }
-  .deck-navigation :deep(.deck-switch) {
-    order: 3;
-    max-width: none;
-    flex-basis: 100%;
-  }
-  .deck-navigation > button:last-child {
-    display: none;
+@media (max-height: 600px) {
+  .deck-navigation, .document-header {
+    padding-block: var(--space-1);
+    row-gap: var(--space-1);
   }
 }
 </style>

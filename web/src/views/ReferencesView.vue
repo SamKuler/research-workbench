@@ -117,7 +117,7 @@ async function runBatch(action: 'trash' | 'reading_status') {
     selected.value = response.results.filter(item => ['conflict', 'error'].includes(item.status)).map(item => item.id);
     const changed = response.results.find(item => item.id === current.value?.id);
     if (changed?.reference) accept(changed.reference);
-    if (changed?.status === 'trashed') { accept(); batchBusy.value = false; await navigate(); }
+    if (changed?.status === 'trashed') { accept(); batchBusy.value = false; await navigate(); return; }
     await loadList();
   } catch (e: any) { if (!disposed && props.projectId === project) listError.value = e.message; }
   finally { batchBusy.value = false; }
@@ -156,17 +156,49 @@ function accept(entry?: Reference) {
   baseline.value = JSON.stringify(draft.value);
 }
 
-async function loadList() {
+async function loadList(refreshDetail = false) {
   const session = ++listSession;
+  const opened = detailSession;
   listLoading.value = true;
   listError.value = '';
   try {
     const entries = await api<Reference[]>(`/references?project_id=${encodeURIComponent(props.projectId)}`);
-    if (session === listSession && !disposed) { references.value = entries; selected.value = selected.value.filter(id => entries.some(entry => entry.id === id)); listReady.value = true; }
+    if (session !== listSession || disposed) return;
+    references.value = entries;
+    selected.value = selected.value.filter(id => entries.some(entry => entry.id === id));
+    listReady.value = true;
+    if (refreshDetail && opened === detailSession && props.itemId && !isNew.value && !loading.value && !busy.value) {
+      syncOpenReference(entries.find(entry => entry.id === props.itemId));
+    }
   } catch (e: any) {
     if (session === listSession && !disposed) listError.value = e.message;
   } finally {
     if (session === listSession && !disposed) listLoading.value = false;
+  }
+}
+
+function refreshReferences() {
+  void pins.refresh();
+  void loadList(true);
+}
+
+const conflictMessage = '这条文献已被其他人更新。当前草稿已保留，可先复制草稿，再重新载入最新内容。';
+function syncOpenReference(latest?: Reference) {
+  detailSession++;
+  if (!dirty.value) {
+    accept(latest);
+    conflict.value = false;
+    error.value = latest ? '' : '此文献已移入回收站，或当前账号无权访问。';
+    message.value = '';
+  } else if (!latest || latest.version !== current.value?.version) {
+    conflict.value = true;
+    error.value = latest ? conflictMessage : '此文献已移入回收站。请先复制草稿，再离开此页。';
+  }
+  if (latest) void loadUsages(latest.id, detailSession);
+  else {
+    usages.value = [];
+    usagesLoading.value = false;
+    usagesError.value = '';
   }
 }
 
@@ -207,7 +239,10 @@ watch(() => props.projectId, () => {
   void loadList();
 }, { immediate: true });
 watch([search, status], () => { listState.setFilters({ search: search.value, status: status.value }); if (listReady.value) listState.resetScroll(); });
-watch(() => [props.projectId, props.itemId], loadDetail, { immediate: true, flush: 'sync' });
+watch([() => props.projectId, () => props.itemId], ([projectId, id], [previousProject, previousId]) => {
+  void loadDetail();
+  if (projectId === previousProject && previousId && !id) void loadList();
+}, { immediate: true, flush: 'sync' });
 
 function canLeave() {
   if (busy.value) {
@@ -257,9 +292,7 @@ async function save() {
   } catch (e: any) {
     if (session !== detailSession || disposed) return;
     conflict.value = e instanceof ApiError && e.status === 409;
-    error.value = conflict.value
-      ? '这条文献已被其他人更新。当前草稿已保留，可先复制草稿，再重新载入最新内容。'
-      : e.message;
+    error.value = conflict.value ? conflictMessage : e.message;
   } finally {
     if (session === detailSession && !disposed) saving.value = false;
   }
@@ -276,7 +309,6 @@ async function remove() {
     await api(`/references/${id}?version=${current.value.version}`, { method: 'DELETE' });
     if (session !== detailSession || disposed) return;
     references.value = references.value.filter((entry) => entry.id !== id);
-    void loadList();
     accept();
     deleting.value = false;
     await navigate();
@@ -340,10 +372,11 @@ onBeforeRouteLeave(canLeave);
         <button class="icon-button" title="返回列表" aria-label="返回列表" :disabled="busy" @click="navigate()"><ArrowLeft :size="18" /></button>
       </template>
       <template v-if="dirty || !canEdit" #meta>{{ canEdit ? '有未保存的修改' : '只读' }}</template>
+      <button v-if="!isNew" class="icon-button" aria-label="刷新文献" title="刷新文献" :disabled="listLoading || loading || busy" @click="refreshReferences"><RefreshCw :size="17" /></button>
       <PinControl v-if="current" kind="reference" :resource-id="current.id" :title="current.title" />
     </PageHeading>
     <PageHeading v-else title="文献库">
-      <button class="icon-button" aria-label="刷新文献列表" title="刷新文献列表" :disabled="listLoading || busy" @click="pins.refresh(); loadList()"><RefreshCw :size="17" /></button>
+      <button class="icon-button" aria-label="刷新文献列表" title="刷新文献列表" :disabled="listLoading || loading || busy" @click="refreshReferences"><RefreshCw :size="17" /></button>
       <button v-if="canEdit" class="compact-action" :disabled="busy" :aria-expanded="importOpen" :title="importOpen ? '收起导入' : '导入文献'"
         :aria-label="importOpen ? '收起导入' : '导入文献'" @click="importOpen = !importOpen">
         <Upload :size="16" /><span>{{ importOpen ? '收起导入' : '导入文献' }}</span>
@@ -353,7 +386,8 @@ onBeforeRouteLeave(canLeave);
       </button>
     </PageHeading>
     <PinFeedback />
-    <ReferenceImport v-if="importOpen && canEdit" :key="projectId" :project-id="projectId" @busy="importBusy = $event" @imported="loadList" />
+    <div v-if="listError" class="error" role="alert">{{ listError }} <button class="text-button" :disabled="loading || busy" @click="refreshReferences">重试</button></div>
+    <ReferenceImport v-if="importOpen && canEdit" :key="projectId" :project-id="projectId" @busy="importBusy = $event" @imported="refreshReferences" />
     <ListToolbar v-if="!hasDetail || !narrow" v-model="search" label="搜索标题、作者或笔记" :active="!!status" @clear="search = ''; status = ''">
       <AppSelect v-model="status" aria-label="阅读状态" :class="{ 'is-filtered': status }"
         :options="[{ value: '', label: '全部状态' }, ...readingOptions]" />
@@ -386,7 +420,6 @@ onBeforeRouteLeave(canLeave);
         <div v-if="references.length" class="list-caption">
           {{ filtered.length }} 篇文献<span v-if="filtered.length !== references.length"> · 共 {{ references.length }} 篇</span>
         </div>
-        <div v-if="listError" class="error" role="alert">{{ listError }} <button class="text-button" @click="pins.refresh(); loadList()">重试</button></div>
         <p v-if="listLoading && !references.length" class="reference-empty" role="status">正在加载文献…</p>
         <p v-else-if="!filtered.length && !listError" class="reference-empty">{{ search || status ? '没有匹配的文献。' : '暂无文献。' }}</p>
         <ul v-else class="reference-rows">

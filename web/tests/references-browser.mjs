@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -33,7 +33,8 @@ const citation={referenceId:first.id,snapshot:Object.fromEntries(['version','tit
 const document=await request('/documents',{project_id:project,title:'Citing material',kind:'doc',content:{type:'doc',content:[{type:'paragraph',content:[{type:'referenceCitation',attrs:citation}]}]}});
 const harness=`import {createApp, computed, h} from 'vue'; import {createRouter,createWebHistory,RouterView,RouterLink,useRoute} from 'vue-router';import References from '/src/views/ReferencesView.vue';import {projectRoleKey} from '/src/lib/access.ts';import '/src/style.css';const Detail={setup(){const route=useRoute();return()=>h('div',[h('h1','Citing material'),h(RouterLink,{to:'/projects/'+route.params.projectId+'/references'},()=> 'Back to references')])}};const router=createRouter({history:createWebHistory(),routes:[{path:'/projects/:projectId/references/:itemId?',component:References,props:true},{path:'/projects/:projectId/materials/:kind/:itemId',component:Detail}]});const app=createApp({render:()=>h(RouterView)});app.provide(projectRoleKey,computed(()=> 'owner'));app.use(router).mount('#app');window.testRouter=router;`;
 const portProbe=createNetServer();await new Promise(resolve=>portProbe.listen(0,'127.0.0.1',resolve));const frontendPort=portProbe.address().port;await new Promise(resolve=>portProbe.close(resolve));
-const server=await createServer({root,configFile:false,plugins:[vue(),{name:'reference-harness',resolveId(id){if(id==='/src/__reference_harness.ts')return id;},load(id){if(id==='/src/__reference_harness.ts')return harness;},configureServer(server){server.middlewares.use((req,res,next)=>{if(req.url?.startsWith('/projects/')){res.setHeader('Content-Type','text/html');res.end('<!doctype html><div id="app"></div><script type="module" src="/src/__reference_harness.ts"></script>');}else next();});}}],server:{host:'127.0.0.1',port:frontendPort,strictPort:true,proxy:{'/api':backendUrl}}});await server.listen();
+const cacheDir = `${directory}/vite-cache`;
+const server=await createServer({root,cacheDir,configFile:false,plugins:[vue(),{name:'reference-harness',resolveId(id){if(id==='/src/__reference_harness.ts')return id;},load(id){if(id==='/src/__reference_harness.ts')return harness;},configureServer(server){server.middlewares.use((req,res,next)=>{if(req.url?.startsWith('/projects/')){res.setHeader('Content-Type','text/html');res.end('<!doctype html><div id="app"></div><script type="module" src="/src/__reference_harness.ts"></script>');}else next();});}}],server:{host:'127.0.0.1',port:frontendPort,strictPort:true,proxy:{'/api':backendUrl}}});await server.listen();
 const base=`http://127.0.0.1:${server.httpServer.address().port}`;
 const browser=await chromium.launch({headless:true,channel:process.env.PLAYWRIGHT_CHANNEL || 'chrome'});
 const page=await browser.newPage({viewport:{width:1280,height:800},extraHTTPHeaders:{Authorization:`Bearer ${token}`}});
@@ -135,11 +136,54 @@ try {
   assert.ok(bounds.actions.top>=bounds.notes.bottom, `save actions overlap reading notes at ${width}px`);
   await notes.fill(`Saved notes at ${width}px`);
   const save=page.getByRole('button',{name:'保存文献',exact:true});assert.equal(await save.isEnabled(),true);
-  await save.click();await page.waitForFunction(()=>document.querySelector('.form-footer .primary')?.disabled);
+  await save.click();
+  await page.getByText('已保存',{exact:true}).waitFor();
+  await page.locator('button[aria-label^="刷新文献"]:enabled').waitFor();
   assert.equal((await request(`/references/${first.id}`)).notes,`Saved notes at ${width}px`);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  }
+ await page.setViewportSize({width:1280,height:800});
+ const refresh=page.getByRole('button',{name:'刷新文献列表',exact:true});
+ const notes=page.getByRole('textbox',{name:'阅读笔记',exact:true});
+ const previous=await request(`/references/${first.id}`);
+ const updated=await request(`/references/${first.id}`,{version:previous.version,title:'Revised DOI',notes:'New server notes'},'PUT');
+ const renamed=await request(`/documents/${document.id}`,{version:document.version,title:'Renamed material'},'PATCH');
+ await refresh.click();
+ await page.getByRole('checkbox',{name:'选择 Revised DOI',exact:true}).waitFor();
+ await page.getByRole('link',{name:renamed.title,exact:true}).waitFor();
+ assert.equal(await notes.inputValue(),updated.notes);
+
+ const latest=await request(`/references/${first.id}`,{version:updated.version,title:'Latest DOI',notes:'Concurrent notes'},'PUT');
+ await request(`/documents/${document.id}`,{version:renamed.version,title:'Latest material'},'PATCH');
+ const { promise: gate, resolve: release } = Promise.withResolvers();
+ await page.route('**/api/references?project_id=*',async route=>{ await gate; await route.continue(); },{times:1});
+ await refresh.click();
+ await notes.fill('Draft written during refresh');
+ release();
+ await page.getByRole('checkbox',{name:'选择 Latest DOI',exact:true}).waitFor();
+ await page.getByRole('link',{name:'Latest material',exact:true}).waitFor();
+ assert.equal(await notes.inputValue(),'Draft written during refresh');
+ const saveResponse=page.waitForResponse(response=>response.url().endsWith(`/references/${first.id}`) && response.request().method()==='PUT');
+ await page.getByRole('button',{name:'保存文献',exact:true}).click();
+ assert.equal((await saveResponse).status(),409);
+ assert.equal((await request(`/references/${first.id}`)).notes,latest.notes);
+ await page.getByRole('button',{name:'重新载入',exact:true}).click();
+ await page.waitForFunction(value=>document.querySelector('.notes-label textarea')?.value===value,latest.notes);
+
+ await page.setViewportSize({width:390,height:844});
+ await page.route('**/api/references?project_id=*',route=>route.fulfill({status:503,json:{detail:'暂时无法读取文献'}}),{times:1});
+ await page.getByRole('button',{name:'刷新文献',exact:true}).click();
+ const retry=page.getByRole('alert').getByRole('button',{name:'重试',exact:true});
+ await retry.waitFor();
+ assert.equal(await notes.inputValue(),latest.notes);
+ const mobile=await request(`/references/${first.id}`,{version:latest.version,notes:'Updated for mobile'},'PUT');
+ await retry.click();
+ await retry.waitFor({state:'hidden'});
+ await page.waitForFunction(value=>document.querySelector('.notes-label textarea')?.value===value,mobile.notes);
+ await request(`/references/${first.id}`,{version:mobile.version,title:'Updated on return'},'PUT');
+ await page.getByRole('button',{name:'返回列表',exact:true}).click();
+ await page.getByRole('checkbox',{name:'选择 Updated on return',exact:true}).waitFor();
  assert.deepEqual(errors,[]);
- console.log('PASS: real temporary API + browser import preview/default skip/update conflicts; selected/all BibTeX/RIS downloads; batch conflict retry + trash; backlinks; filter + internal scroll return; mobile detail return + cross-material scroll; no JS errors');
+ console.log('PASS: real temporary API + browser import preview/default skip/update conflicts; selected/all BibTeX/RIS downloads; batch conflict retry + trash; refresh detail and backlinks; concurrent draft protection; filter + internal scroll return; mobile retry, return and cross-material scroll; no JS errors');
  console.log(`SCREENSHOT=${directory}/references-desktop.png`);
-} finally { await browser.close(); await server.close(); backend.kill('SIGTERM'); await once(backend,'exit'); /* Keep screenshot for visual inspection; fixtures are isolated in OS tmp. */ }
+} finally { await browser.close(); await server.close(); backend.kill('SIGTERM'); await once(backend,'exit'); await rm(cacheDir, { recursive: true, force: true }); /* Keep screenshot for visual inspection; fixtures are isolated in OS tmp. */ }

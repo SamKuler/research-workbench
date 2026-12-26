@@ -18,7 +18,7 @@ import {createRouter,createWebHistory} from 'vue-router';
 import MaterialComments from '/src/components/MaterialComments.vue'; import '/src/style.css';
 window.state=reactive({open:true});
 window.router=createRouter({history:createWebHistory(),routes:[{path:'/projects/:projectId/documents/:documentId',component:{render:()=>null}}]});
-const app=createApp({render:()=>h(MaterialComments,{documentId:'doc',version:1,kind:'doc',open:window.state.open,
+const app=createApp({render:()=>h(MaterialComments,{workspace:document.getElementById('app'),documentId:'doc',version:1,kind:'doc',open:window.state.open,
 'onOpen-request':()=>window.state.open=true,onClose:()=>window.state.open=false})});app.use(window.router);await window.router.isReady();app.mount('#app');`;
 before(async () => {
   cacheDir = await mkdtemp(join(tmpdir(), 'comments-vite-'));

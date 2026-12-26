@@ -24,6 +24,7 @@ const emit = defineEmits<{
 }>();
 const versions = ref<VersionSummary[]>([]);
 const mode = ref<'preview' | 'compare'>('preview');
+const compared = ref(false);
 const selected = ref<number>();
 const detail = shallowRef<VersionDetail>();
 const editor = shallowRef<Editor>();
@@ -64,6 +65,8 @@ function clearPreview() {
   previewLoading.value = false;
 }
 async function selectVersion(version: number) {
+  if (version === selected.value && !previewError.value) return;
+  compared.value = false;
   clearPreview();
   selected.value = version;
   const request = previewRequest;
@@ -152,10 +155,10 @@ onBeforeUnmount(() => {
         <p v-else-if="!versions.length" class="history-status">暂无已保存版本。</p>
         <div v-if="versions.length && !loading && !error" class="history-modes" role="group" aria-label="历史记录视图">
           <button type="button" :aria-pressed="mode === 'preview'" :disabled="busy" @click="mode = 'preview'">版本预览</button>
-          <button type="button" :aria-pressed="mode === 'compare'" :disabled="busy" @click="mode = 'compare'">版本比较</button>
+          <button type="button" :aria-pressed="mode === 'compare'" :disabled="busy" @click="mode = 'compare'; compared = true">版本比较</button>
         </div>
-        <HistoryVersionDiff v-if="mode === 'compare' && versions.length && !loading && !error" class="history-comparison"
-          :document-id="documentId" :versions="versions" :initial-version="selected" />
+        <HistoryVersionDiff v-if="compared && versions.length && !loading && !error" v-show="mode === 'compare'"
+          class="history-comparison" :document-id="documentId" :versions="versions" :initial-version="selected" />
         <div v-show="mode === 'preview'" v-if="versions.length && !loading && !error" class="history-layout">
           <nav class="history-list" aria-label="已保存版本">
             <button v-for="entry in versions" :key="entry.version" type="button"

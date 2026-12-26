@@ -135,6 +135,13 @@ beforeEach(async () => {
     if (u.pathname === '/api/pins') {
       return route.fulfill({ json: [] });
     }
+    if (u.pathname === '/api/projects/alpha/members') {
+      return route.fulfill({ json: [{ user_id: 'bob', username: 'bob', display_name: 'Bob' }] });
+    }
+    if (u.pathname.endsWith('/comments')) {
+      if (method === 'POST') mutations.push({ method, body: req.postDataJSON() });
+      return route.fulfill({ json: [] });
+    }
     if (u.pathname === '/api/documents' && method === 'GET') {
       const includeArchived = u.searchParams.get('include_archived') === 'true';
       const list = docs.filter(d => includeArchived || !d.archived_at);
@@ -189,6 +196,46 @@ beforeEach(async () => {
   });
 });
 
+test('material refresh keeps filters and active drafts, prunes deleted selections and updates access on return', async () => {
+  await page.goto(`${base}/projects/alpha/materials`);
+  await page.getByRole('checkbox', { name: '选择：未命名演示稿', exact: true }).check();
+  const search = page.getByRole('searchbox', { name: '搜索研究材料' });
+  await search.fill('研究');
+  docs = docs.filter(doc => doc.id !== 'deck-1');
+  docs[0].title = '研究现状';
+  const refresh = page.getByRole('button', { name: '刷新研究材料', exact: true });
+  await refresh.click();
+  await page.getByRole('link', { name: '研究现状', exact: true }).waitFor();
+  assert.equal(await search.inputValue(), '研究');
+  assert.equal(await page.getByRole('group', { name: '材料批量操作' }).count(), 0);
+
+  await page.getByRole('button', { name: '更多操作：研究现状', exact: true }).click();
+  await page.getByRole('menuitem', { name: '重命名', exact: true }).click();
+  const draft = page.getByRole('textbox', { name: '材料标题', exact: true });
+  await draft.fill('研究笔记草稿');
+  docs[0].title = '研究现状修订';
+  role = 'viewer';
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  assert.equal(await draft.inputValue(), '研究笔记草稿');
+  await page.getByRole('button', { name: '取消', exact: true }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.getByRole('link', { name: '研究现状修订', exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: '新建材料' }).count(), 0);
+  assert.equal(await page.locator('.workspace-header .quiet-tag').innerText(), '查看者');
+
+  role = 'editor';
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.getByRole('button', { name: '新建材料' }).waitFor();
+  await page.route('**/api/projects/alpha', route => route.fulfill({ status: 404, json: { detail: 'Resource not found' } }), { times: 1 });
+  await refresh.click();
+  await page.getByRole('alert').waitFor();
+  assert.equal(await page.locator('.material-row').count(), 0);
+  assert.equal(await page.getByRole('button', { name: '新建材料' }).count(), 0);
+  await refresh.click();
+  await page.getByRole('link', { name: '研究现状修订', exact: true }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test('materials list renames active doc and deck via dialog, blocks blank input, handles 409, and hides rename on archived items', async () => {
   await page.goto(`${base}/projects/alpha/materials`);
   await page.getByRole('link', { name: '未命名研究文档', exact: true }).waitFor();
@@ -236,10 +283,16 @@ test('materials list renames active doc and deck via dialog, blocks blank input,
 });
 
 test('document editor prevents blank-title 422 autosave pause, shows hover cue, and saves renamed title on Enter or autosave', async () => {
+  await page.setViewportSize({ width: 414, height: 896 });
   await page.goto(`${base}/projects/alpha/materials/doc/doc-1`);
   const titleInput = page.getByRole('textbox', { name: '文档标题', exact: true });
   await titleInput.waitFor();
   assert.equal(await titleInput.inputValue(), '未命名研究文档');
+  const body = page.locator('.document-paper [contenteditable="true"]');
+  await body.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const initialBody = await body.boundingBox();
+  assert.equal(initialBody.x, (await titleInput.boundingBox()).x);
 
   // Hovering an editable title reveals a subtle bottom border affordance
   await titleInput.hover();
@@ -251,6 +304,7 @@ test('document editor prevents blank-title 422 autosave pause, shows hover cue, 
   // Clearing the title shows validation status, disables Save, and does NOT fire a doomed 422 PUT after autosave delay
   await titleInput.fill('   ');
   await page.getByText('标题不能为空', { exact: true }).waitFor();
+  assert.deepEqual(await body.boundingBox(), initialBody);
   const saveButton = page.getByRole('button', { name: '保存', exact: true });
   assert.equal(await saveButton.isDisabled(), true);
   await page.waitForTimeout(1450);
@@ -371,7 +425,92 @@ test('slides editor supports editable title on desktop and narrow mobile viewpor
   assert.deepEqual(errors, []);
 });
 
-test('real slide-editor iframe stays in sync with outer deck title and supports Enter/Escape/blank guard', async () => {
+test('compact document tools leave editable text in view and keep formatting and insert panels usable', async () => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto(`${base}/projects/alpha/materials/doc/doc-1`);
+  const editor = page.locator('.document-paper [contenteditable="true"]');
+  await editor.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const body = await editor.boundingBox();
+  assert.ok(body.y + 100 <= 568, `First lines start at ${body.y}px`);
+  const heading = page.getByRole('combobox', { name: '段落样式' });
+  const bold = page.getByRole('button', { name: '粗体' });
+  assert.equal((await heading.boundingBox()).height, (await bold.boundingBox()).height);
+  await editor.selectText();
+  await bold.click();
+  assert.equal(await editor.locator('strong').innerText(), '正文内容');
+  const more = page.getByRole('button', { name: '更多工具' });
+  await more.click();
+  await page.getByRole('button', { name: '表格', exact: true }).click();
+  await page.getByRole('button', { name: '插入 3 × 3 表格' }).click();
+  assert.equal(await editor.locator('table tr').count(), 3);
+  await page.getByRole('button', { name: '关闭工具面板' }).click();
+  await more.click();
+  assert.equal(await editor.locator('table tr').count(), 3);
+  assert.deepEqual(errors, []);
+});
+
+test('short comment drawers submit the selected document text or slide together with a mention', async () => {
+  for (const [path, height, anchor] of [
+    ['doc/doc-1', 270, { kind: 'text', quote: '正文内容' }],
+    ['deck/deck-1', 320, { kind: 'slide', slide_id: 's1' }],
+  ]) {
+    await page.setViewportSize({ width: 390, height });
+    await page.goto(`${base}/projects/alpha/materials/${path}`);
+    if (anchor.kind === 'text') await page.locator('.document-paper [contenteditable="true"]').selectText();
+    await page.getByRole('button', { name: '评论', exact: true }).click();
+    await page.getByRole('button', { name: '移除评论引用' }).waitFor();
+    const input = page.getByLabel('添加评论', { exact: true });
+    await input.fill('核对 ');
+    await page.getByRole('combobox', { name: '选择要提及的成员' }).click();
+    await page.getByRole('option', { name: 'Bob (@bob)' }).click();
+    await page.getByRole('button', { name: '发送', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('.new-comment textarea')?.value === '');
+    assert.deepEqual(mutations.at(-1).body.anchor, anchor);
+    assert.equal(mutations.at(-1).body.body, '核对 @bob');
+    await page.getByRole('button', { name: '关闭评论' }).click();
+  }
+  assert.deepEqual(errors, []);
+});
+
+test('slide comments follow workspace width across project navigation, focus and resize without losing drafts', async () => {
+  await page.setViewportSize({ width: 1150, height: 720 });
+  await page.goto(`${base}/projects/alpha/materials/deck/deck-1`);
+  await page.getByRole('button', { name: '专注编辑' }).click();
+  await page.getByRole('button', { name: '评论', exact: true }).click();
+  const sidebar = page.locator('.material-comments:not(.comments-drawer)');
+  await sidebar.getByLabel('添加评论', { exact: true }).fill('保留草稿');
+  await page.getByRole('button', { name: '退出专注' }).click();
+  const drawer = page.locator('.comments-drawer');
+  await drawer.waitFor();
+  for (const viewport of [{ width: 851, height: 720 }, { width: 701, height: 610 }]) {
+    await page.setViewportSize(viewport);
+    await drawer.getByRole('button', { name: '关闭评论' }).click();
+    await page.getByRole('button', { name: '新建演示稿' }).click({ trial: true });
+    await page.getByRole('button', { name: '评论', exact: true }).click();
+    await drawer.waitFor();
+    assert.ok((await page.locator('.deck-switch').boundingBox()).width >= 160);
+    assert.equal(await drawer.getByLabel('添加评论', { exact: true }).inputValue(), '保留草稿');
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+  assert.equal(await sidebar.getByLabel('添加评论', { exact: true }).inputValue(), '保留草稿');
+  assert.equal((await sidebar.boundingBox()).width, 340);
+  assert.ok((await page.locator('.slide-frame').boundingBox()).width >= 720);
+  await page.getByRole('button', { name: '新建演示稿' }).click({ trial: true });
+  assert.deepEqual(errors, []);
+});
+
+test('a viewer can leave slide focus after resizing to a phone', async () => {
+  role = 'viewer';
+  await page.goto(`${base}/projects/alpha/materials/deck/deck-1`);
+  await page.getByRole('button', { name: '专注编辑' }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: '退出专注' }).click();
+  assert.equal(await page.getByRole('button', { name: '专注编辑' }).getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(errors, []);
+});
+
+async function useSlideEditor() {
   assert.ok(
     existsSync(resolve(slideEditorDist, 'index.html')),
     'slide-editor/dist is missing; run `npm --prefix slide-editor run build` before running this integration test',
@@ -389,7 +528,28 @@ test('real slide-editor iframe stays in sync with outer deck title and supports 
       return route.fulfill({ status: 404 });
     }
   });
+}
 
+test('a short slide workspace with a long source title scrolls to the real mobile canvas and back to focus controls', async () => {
+  await useSlideEditor();
+  docs[1].content.source_document = { id: 'doc-1', version: 1, title: '研究进展'.repeat(40) };
+  await page.setViewportSize({ width: 390, height: 350 });
+  await page.goto(`${base}/projects/alpha/materials/deck/deck-1`);
+  const frame = page.frameLocator('iframe.slide-frame');
+  await frame.getByText('编辑', { exact: true }).click({ timeout: 15000 });
+  const canvas = frame.locator('.mobile-editor .viewport-wrapper');
+  await canvas.waitFor();
+  assert.ok((await canvas.boundingBox()).height >= 140);
+  await frame.getByText('新幻灯片', { exact: true }).click({ trial: true });
+  await page.getByRole('button', { name: '专注编辑' }).click();
+  await frame.getByText('退出编辑', { exact: true }).click();
+  await frame.getByText('播放', { exact: true }).click({ trial: true });
+  await page.getByRole('button', { name: '退出专注' }).click();
+  assert.deepEqual(errors, []);
+});
+
+test('real slide-editor iframe stays in sync with outer deck title and supports Enter/Escape/blank guard', async () => {
+  await useSlideEditor();
   await page.goto(`${base}/projects/alpha/materials/deck/deck-1`);
   const outerTitle = page.getByRole('textbox', { name: '演示稿标题', exact: true });
   await outerTitle.waitFor();

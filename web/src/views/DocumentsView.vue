@@ -75,6 +75,7 @@ const materialOptions = computed(() => {
 });
 const historyOpen = ref(false);
 const documentTools = ref<InstanceType<typeof DocumentTools>>();
+const workspace = ref<HTMLElement | null>(null);
 const commentsPanel = ref<InstanceType<typeof MaterialComments>>();
 const commentsOpen = ref(false);
 const commentSelection = ref<CommentAnchor>();
@@ -737,7 +738,7 @@ onBeforeRouteUpdate((to, from) => {
 onBeforeRouteLeave(canLeave);
 </script>
 <template>
-  <section class="editor-workspace documents-workspace" :class="{ 'with-comments': commentsOpen }">
+  <section ref="workspace" class="editor-workspace documents-workspace" :class="{ 'with-comments': commentsOpen }">
     <div class="document-main">
       <p v-if="titleError || error" class="error" role="alert">
         {{ titleError || error }}
@@ -756,9 +757,9 @@ onBeforeRouteLeave(canLeave);
         <p v-if="loading && editor" class="document-loading" role="status">
           正在打开文档…
         </p>
-        <nav class="document-navigation" aria-label="文档导航">
-          <RouterLink :to="`/projects/${projectId}/materials`" class="button"
-            ><ArrowLeft :size="16" />研究材料</RouterLink
+        <nav class="document-navigation material-navigation" aria-label="文档导航">
+          <RouterLink :to="`/projects/${projectId}/materials`" class="button nav-action" aria-label="研究材料" title="研究材料"
+            ><ArrowLeft :size="16" /><span>研究材料</span></RouterLink
           >
           <AppSelect
             class="document-switch"
@@ -768,8 +769,8 @@ onBeforeRouteLeave(canLeave);
             aria-label="切换研究材料"
             @update:model-value="switchMaterial"
           />
-          <button v-if="canCreate" :disabled="creating" @click="createDoc">
-            <Plus :size="16" />新建文档
+          <button v-if="canCreate" class="nav-action" aria-label="新建文档" title="新建文档" :disabled="creating" @click="createDoc">
+            <Plus :size="16" /><span>新建文档</span>
           </button>
         </nav>
         <p v-if="current?.archived_at" class="muted" role="status">
@@ -788,7 +789,8 @@ onBeforeRouteLeave(canLeave);
               @input="markChanged"
               @keydown.enter="commitTitle"
               :readonly="!canEdit || restoring"
-            /><span class="save-state" aria-live="polite">{{
+            />
+            <span class="save-state" aria-live="polite">{{
               saving
                 ? "保存中…"
                 : saveConflict
@@ -802,25 +804,27 @@ onBeforeRouteLeave(canLeave);
                         : dirty
                           ? "有未保存修改"
                           : message || "已保存"
-            }}</span
-            ><button
-              v-if="canEdit"
-              class="primary"
-              @click="save"
-              title="保存（Ctrl / ⌘ S）"
-              aria-keyshortcuts="Control+S Meta+S"
-              :disabled="saving || restoring || !dirty || saveConflict || titleBlank"
-            >
-              <Save :size="16" />{{ saving ? "保存中…" : saveFailed ? "重试保存" : "保存" }}
-            </button>
-            <button type="button" :disabled="loading || restoring" @click="restoreError = ''; historyOpen = true">
-              <History :size="16" />历史
-            </button>
-            <DocumentTransfer v-if="current && editor" :project-id="projectId" :document-id="current.id"
-              :title="title" :content="draftContent" :editable="canEdit" @imported="importedDocument" />
-            <button type="button" :disabled="loading || restoring" :aria-expanded="commentsOpen" @click="openComments">
-              <MessageSquare :size="16" />评论
-            </button>
+            }}</span>
+            <div class="document-actions">
+              <button
+                v-if="canEdit"
+                class="primary"
+                @click="save"
+                title="保存（Ctrl / ⌘ S）"
+                aria-keyshortcuts="Control+S Meta+S"
+                :disabled="saving || restoring || !dirty || saveConflict || titleBlank"
+              >
+                <Save :size="16" />{{ saveFailed ? "重试保存" : "保存" }}
+              </button>
+              <button type="button" :disabled="loading || restoring" @click="restoreError = ''; historyOpen = true">
+                <History :size="16" />历史
+              </button>
+              <DocumentTransfer v-if="current && editor" :project-id="projectId" :document-id="current.id"
+                :title="title" :content="draftContent" :editable="canEdit" @imported="importedDocument" />
+              <button type="button" :disabled="loading || restoring" :aria-expanded="commentsOpen" @click="openComments">
+                <MessageSquare :size="16" />评论
+              </button>
+            </div>
           </header>
           <p v-if="commentNotice" class="draft-warning" role="status">{{ commentNotice }}</p>
           <p v-if="draftError" class="draft-warning" role="alert">{{ draftError }}</p>
@@ -885,7 +889,7 @@ onBeforeRouteLeave(canLeave);
         </div>
       </div>
     </div>
-    <MaterialComments v-if="current && current.id === itemId" :key="current.id" ref="commentsPanel" :open="commentsOpen" @open-request="commentsOpen = true"
+    <MaterialComments v-if="current && current.id === itemId" :key="current.id" ref="commentsPanel" :workspace="workspace" :open="commentsOpen" @open-request="commentsOpen = true"
       :document-id="current.id" :version="current.version" kind="doc" :readonly="!canEdit" :selection="commentSelection"
       @close="commentsOpen = false" @clear-selection="commentSelection = undefined" @navigate-anchor="navigateComment" />
     <HistoryPanel v-if="current && current.id === itemId" v-model:open="historyOpen"
@@ -901,11 +905,7 @@ onBeforeRouteLeave(canLeave);
   background: #fff;
 }
 .documents-workspace.with-comments { display: flex; flex-direction: row; align-items: flex-start; }
-.documents-workspace :deep(.material-comments:not(.comments-drawer)) { position: sticky; top: 0; flex: 0 0 340px; height: calc(100dvh - var(--workspace-header-height, 52px)); }
-.document-main {
-  flex: 1; min-width: 0;
-  padding: 0;
-}
+.documents-workspace :deep(.material-comments:not(.comments-drawer)) { position: sticky; top: 0; height: calc(100dvh - var(--workspace-header-height, 52px)); }
 .document-editing {
   position: relative;
   min-height: calc(100dvh - var(--workspace-header-height, 52px));
@@ -920,21 +920,6 @@ onBeforeRouteLeave(canLeave);
   background: #fff;
   color: var(--muted);
   font-size: 13px;
-}
-.document-navigation {
-  display: flex;
-  align-items: center;
-  gap: var(--control-gap);
-  padding: var(--space-2) var(--page-padding-x);
-  border-bottom: 1px solid var(--border);
-}
-.document-navigation :deep(.document-switch) {
-  max-width: 320px;
-  flex: 1;
-  min-width: 0;
-}
-.document-navigation > button:last-child {
-  margin-left: auto;
 }
 .draft-warning, .draft-recovery {
   margin: 0 var(--page-padding-x) var(--space-4);
@@ -961,31 +946,6 @@ onBeforeRouteLeave(canLeave);
   color: var(--muted);
   font-size: 13px;
 }
-.save-state {
-  color: var(--muted);
-  font-size: 12px;
-}
-.editor-toolbar {
-  position: sticky;
-  top: var(--workspace-sticky-offset, 0px);
-  z-index: 2;
-  padding: var(--space-2) var(--page-padding-x);
-  border-width: 1px 0;
-  border-radius: 0;
-}
-.editor-toolbar button,
-.toolbar-upload {
-  min-height: 34px;
-}
-.toolbar-upload:has(input:focus-visible) {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.document-paper {
-  border: 0;
-  border-radius: 0;
-  padding: var(--section-gap) var(--page-padding-x);
-}
 .document-paper :deep(.tiptap) {
   min-height: calc(100dvh - 340px);
   font-size: 16px;
@@ -997,18 +957,7 @@ onBeforeRouteLeave(canLeave);
   text-underline-offset: 3px;
 }
 .document-main > .error,
-.document-main > .muted {
+.document-editing > .muted {
   margin: var(--space-4) var(--page-padding-x);
-}
-@media (max-width: 700px) {
-  .document-navigation {
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .document-navigation :deep(.document-switch) {
-    order: 3;
-    flex-basis: 100%;
-    max-width: none;
-  }
 }
 </style>
