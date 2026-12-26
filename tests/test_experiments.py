@@ -296,6 +296,51 @@ def test_grouped_results_keep_conditions_together_and_filter_before_pagination(c
     assert [r['key'] for r in ordered[:2]] == ['history', 'unassigned']
 
 
+def test_experiment_and_linked_instructions_save_together_and_check_both_versions(client):
+    pid = project(client)['id']
+    root = experiment(client, pid, task_edit={'title': 'Shared task', 'agent_instructions': 'Initial'})
+    task = root['task']
+    assert task['agent_instructions'] == 'Initial'
+    child = experiment(client, pid, title='Child', parent_id=root['id'], task_id=task['id'])
+    assert child['parent'] == {'id': root['id'], 'title': root['title']}
+    url = '/api/experiments/' + child['id']
+    task_url = '/api/tasks/' + task['id']
+    current = client.get(task_url).json()
+    change = {'version': child['version'], 'description': 'Changed', 'task_id': task['id'],
+              'task_edit': {'version': current['version'], 'agent_instructions': 'Updated'}}
+    saved = client.patch(url, json=change)
+    assert saved.status_code == 200
+    assert saved.json()['task']['agent_instructions'] == 'Updated'
+    assert client.get('/api/experiments/' + root['id']).json()['task']['agent_instructions'] == 'Updated'
+    task_after = client.get(task_url).json()
+    assert task_after['version'] == current['version'] + 1
+    stale = {**change, 'version': saved.json()['version'], 'description': 'Would overwrite'}
+    assert client.patch(url, json=stale).status_code == 409
+    assert client.get(url).json()['description'] == 'Changed'
+    edit = {'version': task_after['version'], 'agent_instructions': ''}
+    assert client.patch(url, json={**change, 'task_edit': edit}).status_code == 409
+    assert client.get(task_url).json()['agent_instructions'] == 'Updated'
+    assert client.patch(url, json={**stale, 'task_edit': edit}).json()['task']['agent_instructions'] == ''
+
+
+def test_experiment_task_edits_stay_in_project_and_require_explicit_link(client):
+    pid = project(client)['id']
+    row = experiment(client, pid)
+    foreign = posted(client, '/api/tasks', {'project_id': project(client)['id'], 'title': 'Foreign'})
+    url = '/api/experiments/' + row['id']
+    body = {'version': 1, 'task_edit': {'version': 1, 'agent_instructions': 'Private'}}
+    assert client.patch(url, json=body).status_code == 422
+    assert client.patch(url, json={**body, 'task_id': foreign['id']}).status_code == 404
+    assert client.get('/api/tasks/' + foreign['id']).json()['agent_instructions'] == ''
+    assert client.get(url).json()['task_id'] is None
+    create = {'version': 1, 'task_edit': {'title': 'New linked task'}}
+    result = client.patch(url, json=create)
+    assert result.status_code == 200
+    assert result.json()['task']['title'] == 'New linked task'
+    assert client.patch(url, json=create).status_code == 409
+    assert len(client.get('/api/tasks', params={'project_id': pid}).json()) == 1
+
+
 def test_experiment_reads_live_task_instructions_only_from_its_own_project(client):
     pid = project(client)['id']
     task = posted(client, '/api/tasks', {'project_id': pid, 'title': 'Agent', 'agent_instructions': 'First'})

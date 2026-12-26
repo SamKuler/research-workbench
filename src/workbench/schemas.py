@@ -207,6 +207,7 @@ PricingItemList = Annotated[list[PricingItem], Field(max_length=200)]
 
 class PricingPut(Input):
     items: PricingItemList
+    expected_items: PricingItemList | None = None
 
     @model_validator(mode="after")
     def unique_resources(self):
@@ -449,12 +450,23 @@ class ExpenseCreate(ExpenseFields):
         return self
 
 
+class NewExperimentTask(Input):
+    title: Name
+    agent_instructions: Text = ""
+
+
+class LinkedTaskInstructions(Input):
+    version: Annotated[int, Field(strict=True, ge=1)]
+    agent_instructions: Text
+
+
 class ExperimentFields(Input):
     nonnull = ("title", "description", "config", "target_runs")
     title: Name | None = None
     description: Text | None = None
     config: dict[str, JsonValue] | None = None
     task_id: UUID | None = None
+    task_edit: NewExperimentTask | LinkedTaskInstructions | None = Field(default=None, exclude=True)
     milestone_id: UUID | None = None
     budget_usd: Money | None = None
     budget_cny: Money | None = None
@@ -465,6 +477,14 @@ class ExperimentFields(Input):
     @classmethod
     def utc_due_at(cls, value):
         return value.astimezone(timezone.utc) if value else None
+
+    @model_validator(mode="after")
+    def check_task_edit(self):
+        if isinstance(self.task_edit, NewExperimentTask) and self.task_id is not None:
+            raise ValueError("Choose an existing task or create a new one")
+        if isinstance(self.task_edit, LinkedTaskInstructions) and self.task_id is None:
+            raise ValueError("Editing instructions requires a task_id")
+        return self
 
 
 class ExperimentCreate(ExperimentFields):

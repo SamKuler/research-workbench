@@ -156,6 +156,20 @@ def test_task_budget_breakdown_freeform_limits_auto_sum_and_validation(workspace
         assert resp.status_code == 422, (invalid, resp.text)
 
 
+def test_pricing_replacement_checks_the_snapshot_including_an_empty_table(workspace):
+    admin, _, project_id, _ = workspace
+    path = f"/api/projects/{project_id}/pricing"
+    first = {"resource": "gpu", "rates": [{"metric": "hours", "usd_per_unit": 2}]}
+    second = {"resource": "storage", "rates": [{"metric": "gb", "usd_per_unit": 1}]}
+    created = admin.put(path, json={"items": [first], "expected_items": []})
+    assert created.status_code == 200, created.text
+    assert admin.put(path, json={"items": [second], "expected_items": []}).status_code == 409
+    updated = admin.put(path, json={"items": [first, second], "expected_items": created.json()})
+    assert updated.status_code == 200, updated.text
+    assert admin.put(path, json={"items": [], "expected_items": created.json()}).status_code == 409
+    assert admin.get(path).json() == updated.json()
+
+
 def test_project_pricing_freeform_rates_permissions_and_isolation(workspace):
     admin, app, project_id, _ = workspace
     other = posted(admin, "/api/projects", {"name": "Other Project"})

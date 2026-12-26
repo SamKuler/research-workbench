@@ -9,7 +9,9 @@ from sqlalchemy import select
 from . import db
 from .access import Principal, authorize
 from .costs import cny_in_usd, load_project_pricing, run_has_missing_cost, summarize_run_costs
-from .schemas import ExperimentCreate, ExperimentPatch
+from .planning import validate_task_milestone
+from .projects import insert_task, task_version
+from .schemas import ExperimentCreate, ExperimentPatch, LinkedTaskInstructions, NewExperimentTask, TaskCreate
 
 
 def project_experiment(conn, actor, experiment_id, project_id=None):
@@ -37,12 +39,22 @@ def experiment_run_ids(conn, actor, experiment_id, project_id=None):
     return select(db.runs.c.id).where(db.runs.c.experiment_id.in_(ids))
 
 
-def validate_links(conn, project_id, values):
-    for key, table in [('task_id', db.tasks), ('milestone_id', db.milestones)]:
-        if values.get(key) is not None:
-            linked = db.get(conn, table, values[key])
-            if linked['project_id'] != str(project_id):
-                raise HTTPException(404, f'{key} not found in this project')
+def apply_links(conn, actor, project_id, values, task_edit):
+    """Apply the experiment and any linked task edit in the same transaction."""
+    validate_task_milestone(conn, project_id, values.get('milestone_id'))
+    if isinstance(task_edit, NewExperimentTask):
+        payload = TaskCreate(project_id=project_id, **task_edit.values())
+        values['task_id'] = insert_task(conn, actor, payload)['id']
+    elif values.get('task_id'):
+        task = db.get(conn, db.tasks, values['task_id'])
+        if task['project_id'] != str(project_id):
+            raise HTTPException(404, 'task_id not found in this project')
+        if isinstance(task_edit, LinkedTaskInstructions):
+            task_version(task, task_edit.version)
+            if task['agent_instructions'] != task_edit.agent_instructions:
+                db.update(conn, db.tasks, task['id'], {
+                    'agent_instructions': task_edit.agent_instructions, 'updated_at': db.now(),
+                })
 
 
 def summaries(conn, project_id, rows):
@@ -107,7 +119,10 @@ def router(engine):
             task = conn.execute(select(t.id, t.title, t.agent_instructions).where(
                 t.id == row['task_id'], t.project_id == row['project_id'], t.deleted_at.is_(None),
             )).mappings().first()
-        return {**row, 'task': dict(task) if task else None, 'summary': summary[row['id']], 'children': [
+        parent = next((item for item in rows if item['id'] == row['parent_id'] and not item['deleted_at']), None)
+        return {**row, 'task': dict(task) if task else None,
+                'parent': {'id': parent['id'], 'title': parent['title']} if parent else None,
+                'summary': summary[row['id']], 'children': [
             {**child, 'summary': summary[child['id']]} for child in rows
             if child['parent_id'] == row['id'] and child['deleted_at'] is None
         ]}
@@ -131,7 +146,7 @@ def router(engine):
                 parent = project_experiment(conn, actor, payload.parent_id, payload.project_id)
                 if parent['parent_id'] is not None:
                     raise HTTPException(422, 'Sub-experiments can only belong to a root experiment')
-            validate_links(conn, payload.project_id, values)
+            apply_links(conn, actor, payload.project_id, values, payload.task_edit)
             timestamp = db.now()
             row = db.create(conn, experiments, id=db.new_id(), created_at=timestamp,
                             updated_at=timestamp, version=1, **values)
@@ -153,7 +168,7 @@ def router(engine):
                 raise HTTPException(409, 'Experiment version has changed')
             changes = payload.values(patch=True)
             changes.pop('version')
-            validate_links(conn, row['project_id'], changes)
+            apply_links(conn, actor, row['project_id'], changes, payload.task_edit)
             changes = {key: value for key, value in changes.items() if row[key] != value}
             if changes:
                 changes.update(version=row['version'] + 1, updated_at=db.now())

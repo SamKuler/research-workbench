@@ -106,6 +106,13 @@ PAYLOAD_TYPES = {
 }
 
 
+class ResultPatch(Input):
+    nonnull = ('title',)
+    expected_revision: Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]
+    title: Name | None = None
+    metadata: dict[str, JsonValue] = Field(default_factory=dict)
+
+
 class ResultPublish(Input):
     key: Name
     title: Name

@@ -79,6 +79,73 @@ def test_concurrent_create_retry_and_compare_swap(client):
     assert [row['revision'] for row in client.get(f"/api/results/{same[0]['id']}/versions").json()] == [2, 1]
 
 
+def test_edit_result_notes_keeps_data_and_unrelated_metadata(client):
+    item = run(client, project(client)['id'])
+    metadata = {'description': 'Before', 'sources': ['Study A'], 'custom': {'sample_id': 2**54 + 1}}
+    first = table(client, item, metadata=metadata)
+    first_heartbeat = client.get(f"/api/runs/{item['id']}").json()['heartbeat_at']
+    path = f"/api/results/{first['id']}"
+    update = {'title': 'Review', 'metadata': {'description': 'After', 'limitations': ['Small sample']}}
+    edited = client.patch(path, json={**update, 'expected_revision': 1}).json()
+    assert edited['revision'] == 2 and edited['title'] == 'Review'
+    assert edited['source_config']['metadata'] == {**metadata, **update['metadata']}
+    assert edited['payload'] == first['payload']
+    assert client.get(path + '?revision=1').json() == first
+    assert client.patch(path, json={**update, 'expected_revision': 1}).status_code == 409
+    assert client.patch(path, json={**update, 'expected_revision': 2}).json() == edited
+    assert client.get(f"/api/runs/{item['id']}").json()['heartbeat_at'] == first_heartbeat
+
+
+def test_edit_summary_and_metric_results_is_reserved(client):
+    item = run(client, project(client)['id'])
+    posted(client, f"/api/runs/{item['id']}/metrics", {'metrics': [{'name': 'loss', 'step': 1, 'value': .1}]})
+    results = client.get('/api/results', params={'run_id': item['id']}).json()
+    assert {row['key'] for row in results} == {'summary', 'metric:loss'}
+    for row in results:
+        response = client.patch(f"/api/results/{row['id']}", json={'expected_revision': row['revision'], 'title': 'New'})
+        assert response.status_code == 422
+
+
+def test_edit_and_recalculate_preserve_recipe_until_manual_data_change(client):
+    item = run(client, project(client)['id'])
+    source = table(client, item)
+    recipe = {'revision': 1, 'key': 'stats', 'title': 'Statistics',
+              'aggregations': [{'column': 'value', 'op': 'mean', 'as': 'mean'}]}
+    url = f"/api/results/{source['id']}/aggregate"
+    first = posted(client, url, recipe)
+    path = f"/api/results/{first['id']}"
+    metadata = {'case_notes': ['Reviewed'], 'sources': [{'title': 'Report', 'slides': [5, 6]}]}
+    edited = client.patch(path, json={'expected_revision': 1, 'metadata': metadata, 'title': 'Review'}).json()
+    assert edited['source_config']['lineage'] == first['source_config']['lineage']
+    table(client, item, rows=[{'value': 10}])
+    updated = posted(client, url, {**recipe, 'revision': 2, 'title': 'Review', 'expected_revision': 2})
+    assert updated['source_config']['metadata'] == metadata
+    assert updated['source_config']['lineage']['revision'] == 2
+    assert updated['payload']['rows'] == [{'mean': 10}]
+    same = publish(client, item, 'stats', 'table', updated['payload'], title='Summary', expected_revision=3)
+    assert same['source_config'] == updated['source_config']
+    manual = publish(client, item, 'stats', 'table', {**same['payload'], 'rows': [{'mean': 11}]}, expected_revision=4)
+    assert 'lineage' not in manual['source_config']
+    assert client.get(path + '?revision=4').json() == same
+
+
+def test_table_import_accepts_notes_and_preserves_omitted_metadata(client):
+    item = run(client, project(client)['id'])
+    url = f"/api/runs/{item['id']}/results/import"
+    metadata = {'description': 'Import', 'sources': ['Report']}
+    data = {'key': 'scores', 'title': 'Scores'}
+    files = {'file': ('scores.csv', 'score\n1\n', 'text/csv')}
+    first = client.post(url, data={**data, 'metadata': json.dumps(metadata)}, files=files).json()
+    assert first['source_config']['metadata'] == metadata
+    revised = client.post(url, data={**data, 'expected_revision': '1'},
+                          files={'file': ('scores.csv', 'score\n2\n', 'text/csv')}).json()
+    assert revised['source_config']['metadata'] == metadata
+    assert revised['payload']['rows'] == [{'score': 2}]
+    for bad in ('{', '[]', '{"x":NaN}'):
+        assert client.post(url, data={**data, 'metadata': bad}, files=files).status_code == 422
+    assert client.get(f"/api/results/{first['id']}").json() == revised
+
+
 def test_latest_filter_pagination_and_payload_policy(client):
     p = project(client)
     item = run(client, p['id'])
@@ -229,6 +296,7 @@ def test_result_publication_permissions_and_artifact_scope(collaboration):
     admin, application = collaboration
     own, hidden = project(admin), project(admin)
     item = run(admin, own['id'])
+    managed = publish(admin, item, key='managed')
     hidden_run = run(admin, hidden['id'])
     secret = publish(admin, hidden_run)
     with TestClient(application) as viewer:
@@ -240,6 +308,7 @@ def test_result_publication_permissions_and_artifact_scope(collaboration):
             assert viewer.get(f"/api/results/{secret['id']}" + suffix).status_code == 404
     token = posted(admin, f"/api/projects/{own['id']}/tokens", {'name': 'Writer', 'permissions': ['read', 'runs:write']})
     with TestClient(application, headers={'Authorization': f"Bearer {token['token']}"}) as agent:
+        assert agent.patch(f"/api/results/{managed['id']}", json={'expected_revision': 1, 'title': 'New'}).status_code == 403
         assert agent.post(f"/api/runs/{item['id']}/results", json={
             'key': 'x', 'title': 'x', 'kind': 'text', 'payload': {'text': 'x'},
         }).status_code == 403

@@ -82,6 +82,21 @@ def with_task_people(conn, items):
              "claimed_by_member_user_id": tokens.get(item["claimed_by_token_id"], {}).get("member_user_id")} for item in items]
 
 
+def insert_task(conn, actor, payload: TaskCreate):
+    validate_task_milestone(conn, payload.project_id, payload.milestone_id)
+    validate_assignee(conn, payload.project_id, payload.assignee_user_id)
+    timestamp = db.now()
+    values = payload.values()
+    if values.get("budget_usd") is None and values.get("budget_breakdown"):
+        summed = sum_budget_breakdown(values["budget_breakdown"])
+        if summed is not None:
+            values["budget_usd"] = summed
+    task = db.create(conn, db.tasks, id=db.new_id(), created_at=timestamp,
+                     updated_at=timestamp, **values)
+    notify_assignment(conn, task, actor, f"assignment:{task['id']}:{db.new_id()}")
+    return task
+
+
 def router(engine):
     api = APIRouter()
     projects, tasks = db.projects, db.tasks
@@ -135,6 +150,10 @@ def router(engine):
         with db.write_transaction(engine) as conn:
             authorize(conn, actor, project_id, "tasks:write")
             db.get(conn, projects, project_id)
+            if isinstance(payload, PricingPut) and payload.expected_items is not None:
+                current = list(load_project_pricing(conn, project_id).values())
+                if current != [item.values() for item in payload.expected_items]:
+                    raise HTTPException(409, "费率表已有更新。请核对最新费率后再保存。")
             conn.execute(db.project_pricing.delete().where(db.project_pricing.c.project_id == project_key))
             if items:
                 timestamp = db.now()
@@ -171,17 +190,7 @@ def router(engine):
         with db.write_transaction(engine) as conn:
             authorize(conn, actor, payload.project_id, "tasks:write")
             db.get(conn, projects, payload.project_id)
-            validate_task_milestone(conn, payload.project_id, payload.milestone_id)
-            validate_assignee(conn, payload.project_id, payload.assignee_user_id)
-            timestamp = db.now()
-            values = payload.values()
-            if values.get("budget_usd") is None and values.get("budget_breakdown"):
-                summed = sum_budget_breakdown(values["budget_breakdown"])
-                if summed is not None:
-                    values["budget_usd"] = summed
-            task = db.create(conn, tasks, id=db.new_id(), created_at=timestamp,
-                             updated_at=timestamp, **values)
-            notify_assignment(conn, task, actor, f"assignment:{task['id']}:{db.new_id()}")
+            task = insert_task(conn, actor, payload)
             return with_task_people(conn, [task])[0]
 
     @api.patch("/tasks/{task_id}")

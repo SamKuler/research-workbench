@@ -1,7 +1,7 @@
 from decimal import Decimal, localcontext
 from functools import lru_cache
 from io import StringIO
-from json import dumps, loads
+from json import JSONDecodeError, dumps, loads
 from math import isfinite
 from pathlib import Path
 from statistics import mean
@@ -26,7 +26,7 @@ from .notifications import run_changed
 from .costs import run_total_usd
 from .access import Principal, authorize, authorize_run, scope
 from .artifacts import artifact_view
-from .result_schemas import AggregateRequest, ResultPublish
+from .result_schemas import AggregateRequest, ResultPatch, ResultPublish
 from .result_data import MAX_IMPORT_BYTES, aggregate_table, parse_table, table_csv
 
 METRIC_DEFINITION = {
@@ -184,15 +184,22 @@ def result_view(conn, result, *, include_payload=True):
 
 
 def store_result(conn, run, *, key, title, kind, payload, source_config,
-                 expected_revision=None):
-    previous = conn.execute(select(db.results).where(
-        db.results.c.run_id == run["id"], db.results.c.key == key,
-    ).order_by(db.results.c.revision.desc()).limit(1)).mappings().first()
+                 expected_revision=None, previous=None):
+    if previous is None:
+        previous = conn.execute(select(db.results).where(
+            db.results.c.run_id == run["id"], db.results.c.key == key,
+        ).order_by(db.results.c.revision.desc()).limit(1)).mappings().first()
     current_revision = previous["revision"] if previous else 0
     if expected_revision is not None and expected_revision != current_revision:
         raise HTTPException(409, "Result revision has changed")
     if previous and previous["kind"] != kind:
         raise HTTPException(409, "A result key retains its original kind")
+    if "metadata" in source_config:
+        prior_source = previous["source_config"] if previous else {}
+        if source_config["metadata"] is None:
+            source_config["metadata"] = prior_source.get("metadata", {})
+        if "lineage" in prior_source and "lineage" not in source_config and previous["payload"] == payload:
+            source_config["lineage"] = prior_source["lineage"]
     if kind in ("image", "file"):
         artifact = db.get(conn, db.artifacts, payload["artifact_id"])
         if artifact["project_id"] != run["project_id"] or artifact["run_id"] not in (None, run["id"]):
@@ -344,7 +351,8 @@ def router(engine, artifact_directory: Path | None = None):
     def publish_custom(conn, run_id, request, actor, *, lineage=None):
         run = db.get(conn, db.runs, run_id)
         authorize_run(conn, actor, run, "runs:write")
-        source = {"metadata": request.metadata, "run_status": run["status"]}
+        source = {"metadata": request.metadata if "metadata" in request.model_fields_set else None,
+                  "run_status": run["status"]}
         if lineage is not None:
             source["lineage"] = lineage
         row = store_result(conn, run, key=request.key, title=request.title, kind=request.kind,
@@ -362,6 +370,7 @@ def router(engine, artifact_directory: Path | None = None):
     @api.post("/runs/{run_id}/results/import", max_body_size=MAX_IMPORT_BYTES + 64 * 1024)
     def import_result(run_id: UUID, actor: Principal, file: UploadFile,
                       key: Annotated[str, Form()], title: Annotated[str, Form()],
+                      metadata: Annotated[str | None, Form()] = None,
                       expected_revision: Annotated[int | None, Form(ge=0, le=2**63 - 1)] = None):
         with engine.connect() as conn:
             authorize_run(conn, actor, db.get(conn, db.runs, run_id), "runs:write")
@@ -369,8 +378,9 @@ def router(engine, artifact_directory: Path | None = None):
         table = parse_table(content, file.filename or "")
         try:
             request = ResultPublish(key=key, title=title, kind="table", payload=table,
+                                    **({"metadata": loads(metadata)} if metadata is not None else {}),
                                     expected_revision=expected_revision)
-        except ValidationError as exc:
+        except (JSONDecodeError, ValidationError) as exc:
             raise HTTPException(422, str(exc)) from None
         with db.write_transaction(engine) as conn:
             return publish_custom(conn, run_id, request, actor)
@@ -380,6 +390,23 @@ def router(engine, artifact_directory: Path | None = None):
                     revision: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None):
         with engine.connect() as conn:
             return result_view(conn, load_version(conn, result_id, revision, actor))
+
+    @api.patch("/results/{result_id}")
+    def edit_result(result_id: UUID, payload: ResultPatch, actor: Principal):
+        with db.write_transaction(engine) as conn:
+            current = load_version(conn, result_id, None, actor)
+            run = db.get(conn, db.runs, current["run_id"])
+            authorize_run(conn, actor, run, "runs:write")
+            if current["key"] == "summary" or current["key"].startswith("metric:"):
+                raise HTTPException(422, "Automatic results are maintained by the run")
+            source = current["source_config"]
+            row = store_result(
+                conn, run, previous=current, expected_revision=payload.expected_revision,
+                key=current["key"], kind=current["kind"], title=payload.title or current["title"],
+                payload=current["payload"],
+                source_config={**source, "metadata": {**source.get("metadata", {}), **payload.metadata}},
+            )
+            return result_view(conn, row)
 
     @api.get("/results/{result_id}/versions")
     def list_versions(result_id: UUID, actor: Principal,
