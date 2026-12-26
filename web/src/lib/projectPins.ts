@@ -38,7 +38,10 @@ export function useProjectPins(projectId: () => string, options: { onChange?: (p
   }
   async function toggle(kind: PinKind, id: string, title: string) {
     const itemKey = key(kind, id);
-    if (!canEdit.value || !ready.value || loading.value || pending.value.has(itemKey)) return;
+    if (!canEdit.value || !ready.value || pending.value.has(itemKey)) return;
+    // The write supersedes an older list read, including one still in flight.
+    request++;
+    loading.value = false;
     const session = generation, next = !isPinned(kind, id);
     pending.value.add(itemKey); error.value = ''; announcement.value = '';
     try {

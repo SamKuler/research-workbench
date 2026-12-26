@@ -10,7 +10,7 @@ const action = computed(() => `${pinned.value ? '取消置顶' : '置顶'}：${p
 <template>
   <button v-if="pins.canEdit.value" type="button" class="pin-control" :class="{ 'is-pinned': pinned }"
     :aria-label="action" :title="pinned ? '取消项目置顶' : '在项目中置顶'" :aria-pressed="pinned"
-    :disabled="!pins.ready.value || pins.loading.value || pins.isPending(kind, resourceId)"
+    :disabled="!pins.ready.value" :aria-disabled="pins.isPending(kind, resourceId)"
     @click.stop="pins.toggle(kind, resourceId, title)" @pointerdown.stop @dragstart.prevent>
     <PinOff v-if="pinned" :size="15" class="pin-off" aria-hidden="true" />
     <Pin :size="15" class="pin-icon" aria-hidden="true" />
@@ -25,7 +25,7 @@ const action = computed(() => `${pinned.value ? '取消置顶' : '置顶'}：${p
 .pin-off { display: none; }
 .pin-control.is-pinned:hover .pin-off { display: block; }
 .pin-control.is-pinned:hover .pin-icon { display: none; }
-.pin-control:disabled { cursor: wait; opacity: .5; }
+.pin-control:disabled, .pin-control[aria-disabled="true"] { cursor: wait; opacity: .5; }
 @media (max-width: 850px) {
   .pin-control, .pin-indicator { width: 40px; min-height: 40px; }
 }

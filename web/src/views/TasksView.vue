@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import ListToolbar from '../components/ListToolbar.vue';
 import PageHeading from '../components/PageHeading.vue';
+import ActionNotice from '../components/ui/ActionNotice.vue';
+import { AGENT_INSTRUCTIONS_TEMPLATE } from '../lib/taskInstructions';
 import { useProjectPins } from '../lib/projectPins';
 import PinControl from '../components/PinControl.vue';
 import PinFeedback from '../components/PinFeedback.vue';
-import { ref, watch, computed, inject, onUnmounted } from 'vue';
+import { ref, watch, computed, inject, nextTick, onUnmounted } from 'vue';
 import {
   DialogRoot, DialogPortal, DialogOverlay, DialogContent,
   DialogTitle, DialogDescription, DialogClose,
@@ -12,6 +14,7 @@ import {
 import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import {
   Plus,
+  RefreshCw,
   Calendar,
   GripVertical,
   X,
@@ -39,19 +42,6 @@ interface BudgetDraftRow {
   budget_usd: string | number;
 }
 
-const AGENT_INSTRUCTIONS_TEMPLATE = `## 实验目标与范围
-- 说明本次实验需验证的假设、数据集与基线对照组
-
-## 运行命令与环境
-- 执行入口：
-- 关键参数与随机种子：
-
-## 预算与分项上报要求
-- 执行中定期调用 \`run.heartbeat(...)\` 上报进度与 \`usage_breakdown\`
-- 若代理接口不返回金额，保持 \`cost_usd=None\` 由项目费率表自动估算
-
-## 交付标准与验收
-- 必交结果（指标、表格、图表或附件）与完成判定标准`;
 const props = defineProps<{ projectId: string; itemId?: string }>();
 const pins = useProjectPins(() => props.projectId);
 const router = useRouter(), route = useRoute();
@@ -80,13 +70,15 @@ const notice = ref('');
 const members = ref<{ id: string; display_name: string }[]>([]);
 const accountId = inject(accountKey);
 const conflict = ref<Task | null>(null);
-const selected = ref<string[]>([]), bulkBusy = ref(false), bulkStatus = ref(''), bulkAssignee = ref('');
+const selected = ref(new Set<string>()), bulkBusy = ref(false), bulkStatus = ref(''), bulkAssignee = ref('');
+const bulkFailures = ref<{ id: string; title: string; message: string }[]>([]);
 const transferTo = ref('');
 const ownership = ref('all');
 const search = ref(''),
   filter = ref('all'),
   view = ref<'list' | 'board'>('list');
 const listScroll = ref<HTMLElement | null>(null);
+const switchedView = ref(false);
 const listState = useListState('tasks', () => props.projectId, () => !loading.value && view.value === 'list', () => listScroll.value);
 const memberOptions = computed(() => [{ value: '', label: '未分配' }, ...members.value.map(member => ({ value: member.id, label: member.display_name }))]);
 const assigneeOptions = computed(() => [
@@ -101,7 +93,8 @@ watch(() => props.projectId, (projectId) => {
   filter.value = ['all', 'todo', 'queued', 'running', 'done', 'failed'].includes(saved.status || '') ? saved.status! : 'all';
   ownership.value = saved.ownership === 'mine' ? 'mine' : 'all';
   savedMilestone.value = typeof route.query.milestone === 'string' ? route.query.milestone : saved.milestone || 'all';
-  selected.value = [];
+  selected.value.clear();
+  bulkFailures.value = [];
   try {
     view.value = localStorage.getItem(`workbench:tasks:${projectId}:view`) === 'board' ? 'board' : 'list';
   } catch {
@@ -110,9 +103,10 @@ watch(() => props.projectId, (projectId) => {
 }, { immediate: true });
 watch([search, filter, ownership, milestoneFilter], () => listState.setFilters({ search: search.value, status: filter.value, ownership: ownership.value, milestone: milestoneFilter.value }));
 function setView(value: 'list' | 'board') {
+  if (value === view.value) return;
   listState.captureScroll();
+  switchedView.value = true;
   view.value = value;
-  if (value === 'list') void listState.restoreScroll();
   try {
     localStorage.setItem(`workbench:tasks:${props.projectId}:view`, value);
   } catch {
@@ -243,29 +237,30 @@ onBeforeRouteUpdate(
     canLeave(),
 );
 let request = 0;
+const refreshing = ref(false);
 async function load() {
   const seq = ++request;
+  refreshing.value = true;
+  void pins.refresh();
   try {
     const [nextTasks, nextRuns, nextMilestones, nextMembers] = await Promise.all([
       api<Task[]>(`/tasks?project_id=${props.projectId}`),
       api<Run[]>(`/runs?project_id=${props.projectId}`),
       api<Milestone[]>(`/milestones?project_id=${props.projectId}`),
       api<{ id: string; display_name: string }[]>(`/projects/${props.projectId}/assignable-members`),
-      pins.refresh(),
     ]);
     if (seq !== request) return;
     tasks.value = nextTasks;
     runs.value = nextRuns;
     milestones.value = nextMilestones;
     members.value = nextMembers;
-    selected.value = selected.value.filter(id => nextTasks.some(task => task.id === id));
     error.value = '';
     loading.value = false;
     syncSelection();
   } catch (e: any) {
     if (seq === request) error.value = e.message;
   } finally {
-    if (seq === request) loading.value = false;
+    if (seq === request) loading.value = refreshing.value = false;
   }
 }
 function populate(task?: Task) {
@@ -326,12 +321,15 @@ watch(() => props.itemId, (id) => {
 watch(canEdit, () => {
   if (props.itemId === 'new') syncSelection();
 });
-const timer = setInterval(() => {
-  if (!document.hidden && !formOpen.value && !bulkBusy.value && !selected.value.length) void load();
-}, 5000);
+function refreshIfIdle() {
+  if (!document.hidden && !refreshing.value && !formOpen.value && !busy.value && !bulkBusy.value && !selected.value.size) void load();
+}
+const timer = setInterval(refreshIfIdle, 5000);
+document.addEventListener('visibilitychange', refreshIfIdle);
 onUnmounted(() => {
   request++;
   clearInterval(timer);
+  document.removeEventListener('visibilitychange', refreshIfIdle);
   window.removeEventListener('beforeunload', beforeUnload);
 });
 function beforeUnload(e: BeforeUnloadEvent) {
@@ -341,7 +339,16 @@ function beforeUnload(e: BeforeUnloadEvent) {
   }
 }
 window.addEventListener('beforeunload', beforeUnload);
-async function open(task?: Task) {
+const focusInstructions = ref(false);
+const instructionsInput = ref<HTMLTextAreaElement>();
+function focusTaskField(event: Event) {
+  if (!focusInstructions.value) return;
+  event.preventDefault();
+  instructionsInput.value?.focus();
+  focusInstructions.value = false;
+}
+async function open(task?: Task, instructions = false) {
+  focusInstructions.value = instructions;
   listState.captureScroll();
   await router.push(taskLocation(task?.id ?? 'new'));
 }
@@ -420,11 +427,7 @@ async function save() {
       const changes = Object.fromEntries(
         Object.entries(body).filter(([key, value]) => {
           const prior = original[key as keyof Task];
-          if (key === 'due_at')
-            return value
-              ? new Date(String(value)).getTime() !==
-                  (prior ? new Date(String(prior)).getTime() : null)
-              : prior !== null;
+          if (key === 'due_at') return form.value.due_at !== JSON.parse(baseline.value).due_at;
           if (key === 'budget_breakdown')
             return JSON.stringify(value ?? null) !== JSON.stringify(prior ?? null);
           if (key === 'agent_instructions')
@@ -573,18 +576,26 @@ async function release(transfer = false) {
     await inspectConflict(cause);
   } finally { busy.value = false; }
 }
-const allSelected = computed(() => visible.value.length > 0 && visible.value.every(task => selected.value.includes(task.id)));
-function toggleAll(checked: boolean) {
-  selected.value = checked ? [...new Set([...selected.value, ...visible.value.map(task => task.id)])] : selected.value.filter(id => !visible.value.some(task => task.id === id));
+const allSelected = computed(() => visible.value.length > 0 && visible.value.length === selected.value.size);
+const selectedFailureCount = computed(() => bulkFailures.value.filter(item => selected.value.has(item.id)).length);
+function revealSelection(event: Event) {
+  const input = event.currentTarget as HTMLInputElement;
+  if (input.checked) void nextTick(() => input.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+}
+function toggleAll(event: Event) {
+  const input = event.currentTarget as HTMLInputElement;
+  selected.value = new Set(input.checked ? visible.value.map(task => task.id) : []);
+  revealSelection(event);
 }
 async function bulk(action: 'status' | 'assignee' | 'trash') {
-  if (!canEdit.value || bulkBusy.value || !selected.value.length) return;
+  if (!canEdit.value || bulkBusy.value) return;
+  const snapshot = visible.value.filter(task => selected.value.has(task.id));
+  if (!snapshot.length) return;
   if (action === 'status' && !bulkStatus.value) return;
   if (action === 'assignee' && !bulkAssignee.value) return;
-  if (action === 'trash' && !confirm(`将选中的 ${selected.value.length} 项任务移入回收站？实验运行、结果和费用会保留。`)) return;
+  if (action === 'trash' && !confirm(`将选中的 ${snapshot.length} 项任务移入回收站？实验运行、结果和费用会保留。`)) return;
   bulkBusy.value = true;
   ++request;
-  const snapshot = tasks.value.filter(task => selected.value.includes(task.id));
   const failed: { id: string; title: string; message: string }[] = [];
   let succeeded = 0;
   for (const task of snapshot) {
@@ -594,13 +605,12 @@ async function bulk(action: 'status' | 'assignee' | 'trash') {
       succeeded++;
     } catch (cause) { failed.push({ id: task.id, title: task.title, message: cause instanceof Error ? cause.message : '操作失败' }); }
   }
-  selected.value = failed.map(task => task.id);
+  selected.value = new Set(failed.filter(task => selected.value.has(task.id)).map(task => task.id));
   bulkFailures.value = failed;
-  notice.value = `已处理 ${succeeded} 项${failed.length ? `，${failed.length} 项未完成。失败项仍保留选中，请查看原因后重试。` : '。'}`;
+  notice.value = succeeded ? `已处理 ${succeeded} 项。` : '';
   await load();
   bulkBusy.value = false;
 }
-const bulkFailures = ref<{ id: string; title: string; message: string }[]>([]);
 
 function drop(event: DragEvent, status: Task['status']) {
   const task = tasks.value.find(
@@ -626,6 +636,11 @@ const visible = computed(() =>
         (a.due_at ?? '9999').localeCompare(b.due_at ?? '9999'),
     ),
 );
+watch(visible, (items) => {
+  if (!selected.value.size) return;
+  const ids = new Set(items.map(task => task.id));
+  for (const id of selected.value) if (!ids.has(id)) selected.value.delete(id);
+});
 const taskRuns = computed(() =>
   runs.value.filter((r) => r.task_id === editing.value?.id),
 );
@@ -637,12 +652,15 @@ const taskRuns = computed(() =>
         <span v-if="search || hasFilters" role="status">匹配 {{ visible.length }} / {{ tasks.length }}</span>
         <span v-else>已完成 {{ tasks.filter(t => t.status === 'done').length }} / {{ tasks.length }}</span>
       </template>
-      <button v-if="canEdit" class="primary" :disabled="loading" @click="open()">
-        <Plus :size="16" />新建任务
+      <button type="button" class="icon-button" aria-label="刷新任务" title="刷新任务" :disabled="refreshing || bulkBusy" @click="load">
+        <RefreshCw :size="16" />
+      </button>
+      <button v-if="canEdit" class="primary compact-action" aria-label="新建任务" title="新建任务" :disabled="loading" @click="open()">
+        <Plus :size="16" /><span>新建任务</span>
       </button>
     </PageHeading>
     <PinFeedback />
-    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+    <ActionNotice v-model="notice" />
     <p v-if="error && !formOpen" class="error" role="alert">{{ error }}</p>
     <ListToolbar v-model="search" label="搜索任务" :active="hasFilters" @clear="clearFilters">
       <AppSelect v-model="ownership" aria-label="任务归属" :class="{ 'is-filtered': ownership !== 'all' }"
@@ -664,8 +682,8 @@ const taskRuns = computed(() =>
         </div>
       </template>
     </ListToolbar>
-    <div v-if="canEdit && selected.length" class="selection-actions task-bulk" role="group" aria-label="批量任务操作">
-      <span>已选 {{ selected.length }} 项</span>
+    <div v-if="canEdit && selected.size" class="selection-actions task-bulk" role="group" aria-label="批量任务操作">
+      <span>已选 {{ selected.size }} 项</span>
       <div class="action-pair">
         <AppSelect v-model="bulkStatus" aria-label="批量状态" :disabled="bulkBusy"
           :options="[{ value: '', label: '选择状态' }, ...states.map(value => ({ value, label: statusNames[value] }))]" />
@@ -678,16 +696,21 @@ const taskRuns = computed(() =>
       </div>
       <button class="trash-action" :disabled="bulkBusy" @click="bulk('trash')"><Trash2 :size="16" />移入回收站</button>
       <button class="icon-button" aria-label="取消选择" title="取消选择" :disabled="bulkBusy"
-        @click="selected = []; bulkFailures = []"><X :size="16" /></button>
+        @click="selected.clear(); bulkFailures = []"><X :size="16" /></button>
     </div>
-    <ul v-if="bulkFailures.length" class="error" role="alert"><li v-for="failure in bulkFailures" :key="failure.id">{{ failure.title }}：{{ failure.message }}</li></ul>
+    <div v-if="bulkFailures.length" class="error" role="alert">
+      {{ bulkFailures.length }} 项未完成。
+      <span v-if="selectedFailureCount">其中 {{ selectedFailureCount }} 项已选中。</span>
+      <button class="icon-button" aria-label="关闭批量操作错误" @click="bulkFailures = []"><X :size="16" /></button>
+      <ul><li v-for="failure in bulkFailures" :key="failure.id">{{ failure.title }}：{{ failure.message }}</li></ul>
+    </div>
     <p v-if="loading" class="muted">正在读取任务…</p>
     <template v-else>
-      <div v-if="view === 'list'" ref="listScroll" class="task-list-scroll list-table">
+      <div v-if="switchedView || view === 'list'" v-show="view === 'list'" ref="listScroll" class="task-list-scroll list-table">
         <table class="task-table">
           <thead>
             <tr>
-              <th v-if="canEdit" class="selection-col"><input type="checkbox" aria-label="选择当前列表全部任务" :checked="allSelected" :disabled="bulkBusy" @change="toggleAll(($event.target as HTMLInputElement).checked)" /></th>
+              <th v-if="canEdit" class="selection-col"><input type="checkbox" aria-label="选择当前列表全部任务" :checked="allSelected" :disabled="bulkBusy" @change="toggleAll" /></th>
               <th class="task-title-col">任务名称</th>
               <th class="task-people-col">负责人 / 领取者</th>
               <th class="task-status-col">状态</th>
@@ -698,14 +721,16 @@ const taskRuns = computed(() =>
           </thead>
           <tbody>
             <tr v-for="task in visible" :key="task.id">
-              <td v-if="canEdit" class="selection-col"><input v-model="selected" type="checkbox" :value="task.id" :aria-label="`选择任务 ${task.title}`" :disabled="bulkBusy" /></td>
+              <td v-if="canEdit" class="selection-col"><input v-model="selected" type="checkbox" @change="revealSelection" :value="task.id" :aria-label="`选择任务 ${task.title}`" :disabled="bulkBusy" /></td>
               <td>
                 <div class="task-title-actions">
                   <PinControl kind="task" :resource-id="task.id" :title="task.title" />
                   <div class="task-title-copy">
                     <div class="task-label">
                       <button class="task-name list-title" @click="open(task)">{{ task.title }}</button>
-                      <span v-if="task.agent_instructions?.trim()" class="agent-pill" title="已填写 Agent 执行指令">Agent</span>
+                      <button v-if="task.agent_instructions?.trim()" class="agent-pill"
+                        :aria-label="(canEdit ? '编辑' : '查看') + task.title + '的 Agent 指令'"
+                        :title="canEdit ? '编辑 Agent 指令' : '查看 Agent 指令'" @click="open(task, true)">Agent 指令</button>
                       <span class="task-mobile-people list-meta">
                         {{ task.assignee_name || '未分配' }}<span v-if="task.claimed_at"> · {{ task.claimed_by_token_id ? 'Token · ' : '' }}{{ task.claimant_name }} 领取</span><span v-if="task.due_at"> · {{ date(task.due_at) }}</span>
                       </span>
@@ -743,7 +768,7 @@ const taskRuns = computed(() =>
           {{ tasks.length ? '没有符合筛选条件的任务。' : '暂无任务。' }}
         </p>
       </div>
-      <div v-else class="board">
+      <div v-if="switchedView || view === 'board'" v-show="view === 'board'" class="board">
         <section
           v-for="state in states"
           :key="state"
@@ -771,7 +796,7 @@ const taskRuns = computed(() =>
                 )
               "
             >
-              <div class="task-meta"><input v-if="canEdit" v-model="selected" type="checkbox" :value="task.id" :aria-label="`选择任务 ${task.title}`" :disabled="bulkBusy" /><PinControl kind="task" :resource-id="task.id" :title="task.title" />
+              <div class="task-meta"><input v-if="canEdit" v-model="selected" type="checkbox" @change="revealSelection" :value="task.id" :aria-label="`选择任务 ${task.title}`" :disabled="bulkBusy" /><PinControl kind="task" :resource-id="task.id" :title="task.title" />
                 <span :class="['priority', task.priority]">{{
                   { p0: '高优先级', p1: '普通', p2: '低优先级' }[task.priority]
                 }}</span
@@ -800,7 +825,7 @@ const taskRuns = computed(() =>
     <DialogRoot :open="formOpen" @update:open="(value) => { if (!value && !busy) returnToList(); }">
       <DialogPortal>
         <DialogOverlay class="drawer-backdrop" />
-        <DialogContent class="edit-drawer task-drawer">
+        <DialogContent class="edit-drawer task-drawer" @open-auto-focus="focusTaskField">
           <DialogDescription class="visually-hidden">查看任务信息、实验状态与预算。</DialogDescription>
           <header>
             <DialogTitle class="dialog-title" as="h2">
@@ -850,19 +875,17 @@ const taskRuns = computed(() =>
                 </div>
               </div>
               <textarea
-                id="task-agent-instructions"
+                ref="instructionsInput" id="task-agent-instructions"
                 v-model="form.agent_instructions"
                 rows="6"
                 class="agent-instructions-input"
                 :readonly="!canEdit || busy"
                 placeholder="运行命令、环境与参数、预算、上报要求和验收标准"
               />
-              <p class="help agent-instructions-help">
-                SDK 字段 <code>task["agent_instructions"]</code>
-                <span v-if="copyInstructionsStatus" role="status">{{ copyInstructionsStatus }}</span>
-              </p>
+              <p v-if="copyInstructionsStatus" role="status" class="help agent-instructions-help">{{ copyInstructionsStatus }}</p>
             </div>
             <fieldset :disabled="!canEdit || busy" class="form-fields">
+              <h3 class="task-form-heading">负责人和排期</h3>
               <label>负责人<AppSelect v-model="form.assignee_user_id" aria-label="负责人" :disabled="busy || !canEdit" :options="assigneeOptions" /></label>
               <p v-if="editing?.claimed_at" class="help">当前领取者：{{ editing.claimed_by_token_id ? 'Token · ' : '' }}{{ editing.claimant_name }} · {{ date(editing.claimed_at) }}</p>
               <label>里程碑<MilestonePicker v-model="form.milestone_id" :project-id="projectId" :disabled="!canEdit || busy" /></label>
@@ -877,7 +900,9 @@ const taskRuns = computed(() =>
                 >截止时间<input
                   v-model="form.due_at"
                   type="datetime-local" /></label
-              ><label
+              >
+              <h3 class="task-form-heading">预算</h3>
+              <label
                 >预计总预算（USD）<input
                   v-model="form.budget_usd"
                   type="text"
@@ -1051,7 +1076,7 @@ const taskRuns = computed(() =>
 
 <style scoped>
 @container tasks (max-width: 800px) {
-  .task-bulk .action-pair { order: 1; flex: 1 1 252px; }
+  .task-bulk .action-pair { flex: 1 1 252px; }
   .task-bulk .action-pair :deep(.app-select-trigger) { flex: 1; }
   .task-bulk .action-pair > button:last-child { width: 96px; }
 }
@@ -1062,7 +1087,7 @@ const taskRuns = computed(() =>
 .task-table th.task-people-col { width: 20%; }
 .task-table th.task-priority-col { width: 9%; }
 .task-table th.task-budget-col { width: 10%; }
-.selection-col input, .task-meta input { width: 16px; height: 16px; accent-color: var(--accent); }
+.selection-col input, .task-meta input { width: 16px; height: 16px; accent-color: var(--accent); scroll-margin-bottom: var(--space-8); }
 .task-meta input { position: relative; z-index: 1; }
 .task-people { min-width: 115px; }
 .task-people span, .task-people small { display: block; }
@@ -1095,13 +1120,16 @@ const taskRuns = computed(() =>
 .task-delete-area .help { margin-bottom: 0; }
 
 .task-drawer { width: min(500px, 100%); }
-.agent-pill { display: inline-flex; align-items: center; font: var(--font-meta); padding: 1px 6px; border-radius: 4px; background: #e9edf2; color: #536575; white-space: nowrap; flex-shrink: 0; }
+.agent-pill:hover { color: var(--accent); background: var(--accent-soft); }
+.task-form-heading, .agent-instructions-block { margin: 0; padding-top: 16px; border-top: 1px solid var(--divider); }
+.task-form-heading { font-size: 15px; }
+.agent-pill { min-height: 24px; border: 0; display: inline-flex; align-items: center; font: var(--font-meta); padding: 1px 6px; border-radius: 4px; background: #e9edf2; color: #536575; white-space: nowrap; flex-shrink: 0; }
 .budget-subcount { display: block; margin-top: 2px; font: var(--font-meta); color: var(--muted); }
 .agent-instructions-block { display: grid; gap: 6px; }
-.agent-instructions-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.agent-instructions-label { display: inline; font-size: 13px; font-weight: 500; color: #37414c; margin: 0; }
+.agent-instructions-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.agent-instructions-label { display: inline; font-size: 15px; font-weight: 600; color: #37414c; margin: 0; }
 .agent-instructions-actions { display: flex; align-items: center; gap: 12px; }
-.agent-instructions-actions .text-button { font-size: 12px; gap: 4px; }
+.agent-instructions-actions .text-button { font: var(--font-action); gap: 4px; }
 .agent-instructions-input { font-family: 'SFMono-Regular', Consolas, monospace; font-size: 13px; line-height: 1.55; }
 .agent-instructions-help { margin: 2px 0 0; }
 .mini-button { min-height: 32px; padding: 5px 10px; font-size: 12px; }

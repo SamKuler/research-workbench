@@ -69,6 +69,12 @@ export function useListState(
   onBeforeRouteUpdate((to, from) => {
     if (to.params.projectId !== from.params.projectId) captureScroll();
   });
-  onBeforeUnmount(() => { captureScroll(); disposed = true; cancelAnimationFrame(frame); });
+  window.addEventListener('pagehide', captureScroll);
+  onBeforeUnmount(() => {
+    window.removeEventListener('pagehide', captureScroll);
+    captureScroll();
+    disposed = true;
+    cancelAnimationFrame(frame);
+  });
   return { filters, setFilters, captureScroll, restoreScroll, resetScroll };
 }

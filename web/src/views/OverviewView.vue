@@ -90,11 +90,11 @@ function clearRefreshTimer() {
 
 function scheduleRefresh() {
   clearRefreshTimer();
-  if (disposed || !props.projectId || document.hidden || error.value) return;
-  const delay = overview.value?.running_runs.length ? ACTIVE_POLL_MS : IDLE_POLL_MS;
+  if (disposed || !props.projectId || document.hidden || !overview.value) return;
+  const delay = !error.value && overview.value.running_runs.length ? ACTIVE_POLL_MS : IDLE_POLL_MS;
   timer = setTimeout(() => {
     timer = undefined;
-    if (!disposed && !document.hidden && !refreshing.value && !error.value) {
+    if (!disposed && !document.hidden && !refreshing.value) {
       void load();
     }
   }, delay);
@@ -141,7 +141,7 @@ async function load(manual = false) {
 function handleVisibilityChange() {
   if (document.hidden) {
     clearRefreshTimer();
-  } else if (props.projectId && !refreshing.value && !error.value) {
+  } else if (props.projectId && !refreshing.value && (!error.value || overview.value)) {
     void load();
   }
 }

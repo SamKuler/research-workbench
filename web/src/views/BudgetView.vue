@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import PageHeading from '../components/PageHeading.vue';
+import ActionNotice from '../components/ui/ActionNotice.vue';
 import { computed, inject, onUnmounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import {
@@ -230,7 +231,7 @@ async function remove() {
       <p class="error">{{ error }}{{ budget ? ' 当前显示上次读取的数据。' : '' }}</p>
       <button :disabled="loading" @click="load">重新读取</button>
     </div>
-    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+    <ActionNotice v-model="notice" />
     <PageLoading v-if="!budget && loading" label="正在读取预算与支出…" />
     <template v-if="budget">
       <dl class="budget-summary">

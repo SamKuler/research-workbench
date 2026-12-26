@@ -260,6 +260,43 @@ test('materials, document editor, and slide editor list documents with include_c
   }
 });
 
+test('history preview and comparison keep their own selection and position', async () => {
+  const versions = [2,1].map(version => ({
+    version, title:'项目甲 报告', kind:'doc', created_at:created,
+    content:{type:'doc',content:Array.from({length:40},(_,i)=>({
+      type:'paragraph',content:[{type:'text',text:`第 ${i} 行 · 版本 ${version}`}]
+    }))},
+  }));
+  let reads = 0;
+  await page.route('**/api/documents/doc-1/versions', route => route.fulfill({json:versions}));
+  await page.route('**/api/documents/doc-1/versions/*', route => {
+    reads++;
+    return route.fulfill({json:versions.find(item => route.request().url().endsWith('/'+item.version))});
+  });
+  await page.goto(`${base}/projects/alpha/materials`);
+  await page.getByRole('button',{name:'历史版本：项目甲 报告'}).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('.history-document').waitFor();
+  assert.equal(reads,1);
+  const compare = dialog.getByRole('button',{name:'版本比较'});
+  await compare.click();
+  const filter = dialog.getByLabel('仅显示变化');
+  await filter.uncheck();
+  const diff = dialog.locator('.version-diff');
+  await diff.evaluate(el => el.scrollTop = 260);
+  const before = reads;
+  await dialog.getByRole('button',{name:'版本预览'}).click();
+  await compare.click();
+  assert.equal(await filter.isChecked(), false);
+  assert.equal(await diff.evaluate(el => el.scrollTop),260);
+  assert.equal(reads,before);
+  await dialog.getByRole('button',{name:'版本预览'}).click();
+  await dialog.locator('.history-version').last().click();
+  await compare.click();
+  await dialog.locator('.diff-metadata').waitFor();
+  assert.match(await dialog.getByRole('combobox',{name:'比较版本',exact:true}).innerText(), /v1/);
+});
+
 test('material, document and slide actions keep the same typography across editor breakpoints', async () => {
   const typography = locator => locator.first().evaluate(el => {
     const style = getComputedStyle(el);
@@ -309,6 +346,15 @@ test('overview creates a task through the guarded task form and respects read-on
   await page.goto(`${base}/projects/beta/tasks/new`);
   await page.getByRole('alert').waitFor();
   assert.equal(await drawer.count(), 0);
+});
+
+test('refreshing the overview keeps the project switcher in sync after a rename', async () => {
+  await page.goto(`${base}/projects/alpha/overview`);
+  await page.locator('.overview-layout').waitFor();
+  overviews.alpha.project.name = '新项目名称';
+  await page.getByRole('button', { name: '刷新项目概览' }).click();
+  await page.getByRole('heading', { name: '新项目名称' }).waitFor();
+  assert.equal(await page.getByRole('combobox', { name: '切换项目' }).innerText(), '新项目名称');
 });
 
 test('a refreshed project role reaches the task form and cancelling reuses list history', async () => {

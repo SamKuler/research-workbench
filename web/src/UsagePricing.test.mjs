@@ -600,6 +600,50 @@ test('overview and budget pages show freeform metrics/limits and keep budget vis
   await resSection.getByText('mystery-search-api').waitFor();
 });
 
+test('an unavailable rate table can be retried independently of the project draft', async () => {
+  await page.route(`**/api/projects/${projectId}/pricing`, route =>
+    route.fulfill({ status: 503, json: { detail: '费率读取失败' } }), { times: 1 });
+  await page.goto(`${base}/projects/${projectId}/settings`);
+  await page.getByRole('alert').waitFor();
+  const name = page.getByLabel('项目名称');
+  await name.fill('研究项目草稿');
+  assert.equal(await page.getByRole('button', { name: '添加费率项' }).count(), 0);
+  await page.getByRole('button', { name: '重试' }).click();
+  assert.equal(await page.getByLabel('资源 1 单价 1').inputValue(), '0.1');
+  assert.equal(await name.inputValue(), '研究项目草稿');
+});
+
+test('revisiting settings refreshes clean data and preserves an edited rate on a conflicting save', async () => {
+  const path = `/api/projects/${projectId}/pricing`;
+  await page.goto(`${base}/projects/${projectId}/settings`);
+  const rate = page.getByLabel('资源 1 单价 1');
+  await rate.waitFor();
+  const revisit = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  pricing[0].rates[0].usd_per_unit = 2;
+  const expected = structuredClone(pricing);
+  await revisit();
+  await page.waitForFunction(() => document.querySelector('[aria-label="资源 1 单价 1"]').value === '2', null, { timeout: 2500 });
+  await rate.fill('3');
+  pricing[0].rates[1].usd_per_unit = 4;
+  await revisit();
+  await page.route(`**${path}`, async route => {
+    if (route.request().method() !== 'PUT') return route.fallback();
+    savedPricingPayloads.push(route.request().postDataJSON());
+    return route.fulfill({ status: 409, json: { detail: '费率表已有更新' } });
+  });
+  await page.getByRole('button', { name: '保存费率表' }).click();
+  await page.getByRole('alert').waitFor();
+  assert.deepEqual(savedPricingPayloads[0].expected_items, expected);
+  assert.equal(await rate.inputValue(), '3');
+  await page.getByLabel('项目名称').fill('项目草稿');
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: '读取最新费率表' }).click();
+  await page.getByRole('alert').waitFor({ state: 'hidden' });
+  assert.equal(await rate.inputValue(), '2');
+  assert.equal(await page.getByLabel('资源 1 单价 2').inputValue(), '4');
+  assert.equal(await page.getByLabel('项目名称').inputValue(), '项目草稿');
+});
+
 test('project settings pricing editor allows editor role to manage freeform resource rate cards', async () => {
   role = 'editor';
   await page.goto(`${base}/projects/${projectId}/settings`);

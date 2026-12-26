@@ -129,8 +129,8 @@ async function refreshProjects(preferredId?: string) {
   }
 }
 
-function syncProjectRole(project: AccessibleProject) {
-  if (active.value?.id === project.id) active.value.role = project.role;
+function syncProject(project: AccessibleProject) {
+  if (active.value?.id === project.id) Object.assign(active.value, project);
 }
 
 async function signedIn(signedInAccount: Account) {
@@ -355,15 +355,15 @@ onUnmounted(() => {
         <p v-if="error" class="page error" role="alert">{{ error }}</p>
         <RouterView v-if="active || accountRoute" :key="active?.id || 'account'" v-slot="{ Component }">
           <component
-            v-if="route.name === 'team'"
+            v-if="route.name === 'team' || route.name === 'results'"
             :is="Component"
             @access-changed="refreshProjects"
           />
           <component
             v-else
             :is="Component"
-            @overview-loaded="syncProjectRole"
-            @project-updated="refreshProjects"
+            @overview-loaded="syncProject"
+            @project-updated="syncProject"
             @account-updated="accountUpdated"
           />
         </RouterView>

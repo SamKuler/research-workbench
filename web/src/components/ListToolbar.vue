@@ -69,10 +69,18 @@ function clear() {
   .toolbar-filters :deep(.app-select-trigger) { padding-inline: 8px; gap: 4px; }
 }
 @container toolbar (max-width: 760px) {
-  .toolbar-row, .toolbar-filters { gap: var(--toolbar-gap); }
-  .toolbar-row { display: flex; flex-wrap: wrap; reading-flow: flex-visual; }
-  .search-field { flex: 1; }
-  .toolbar-filters { order: 1; flex: 1 1 100%; }
+  .toolbar-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--toolbar-gap) 0;
+    reading-flow: grid-rows;
+  }
+  .search-field, .toolbar-reset { grid-area: 1 / 1; }
+  .toolbar-actions { grid-area: 1 / 2; margin-left: var(--toolbar-gap); }
+  .toolbar-filters { grid-area: 2 / 1 / 3 / -1; gap: var(--toolbar-gap); }
+  .toolbar-reset { justify-self: end; position: relative; }
+  .toolbar-reset:hover { background: transparent; }
+  .toolbar-row:has(.toolbar-reset) .search-field :deep(input) { padding-right: var(--control-height); }
+  .toolbar-row:has(.toolbar-reset) .search-field :deep(input::-webkit-search-cancel-button) { display: none; }
   .toolbar-filters :deep(.app-select-trigger) { flex: 1 1 0; width: auto; padding-inline: 10px; gap: 4px; }
   .toolbar-filters :deep(.wide-filter) { flex-grow: 1.2; }
   .toolbar-actions :deep(.button), .toolbar-actions :deep(.filter-toggle) { padding-inline: 10px; }

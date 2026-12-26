@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import PageHeading from '../components/PageHeading.vue';
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { RefreshCw } from 'lucide-vue-next';
 import { api, ApiError } from '../lib/api';
 import { accountKey, memberRoles, projectRoleKey, roleLabels } from '../lib/access';
 import type { MemberRole } from '../lib/access';
@@ -49,8 +50,9 @@ const props = defineProps<{ projectId: string }>();
 const emit = defineEmits<{ accessChanged: [] }>();
 const role = inject(projectRoleKey);
 const identity = inject(accountKey);
-const owner = computed(() => role?.value === 'owner');
-const canManageTokens = computed(() => owner.value || role?.value === 'editor');
+const accessDenied = ref(false);
+const owner = computed(() => !accessDenied.value && role?.value === 'owner');
+const canManageTokens = computed(() => !accessDenied.value && (owner.value || role?.value === 'editor'));
 const members = ref<Member[]>([]);
 const invites = ref<Invite[]>([]);
 const tokens = ref<TokenMetadata[]>([]);
@@ -59,6 +61,14 @@ const inviteHours = ref(72);
 const tokenName = ref('');
 const tokenExpiry = ref('');
 const tokenPermissions = ref<Permission[]>(['read']);
+const inviteOptions = computed(() => JSON.stringify([inviteRole.value, inviteHours.value]));
+const tokenOptions = computed(() => JSON.stringify([tokenExpiry.value, tokenPermissions.value]));
+const lastInviteOptions = ref(inviteOptions.value);
+const lastTokenOptions = ref(tokenOptions.value);
+const editing = computed(() =>
+  (owner.value && inviteOptions.value !== lastInviteOptions.value)
+  || (canManageTokens.value && (Boolean(tokenName.value) || tokenOptions.value !== lastTokenOptions.value)),
+);
 const inviteLink = ref('');
 const newToken = ref('');
 const bundleNotice = ref('');
@@ -93,13 +103,15 @@ function clearCredentials() {
   copyNotice.value = undefined;
 }
 
-function report(cause: unknown) {
+function report(cause: unknown, readingProject = false) {
   const message = cause instanceof Error ? cause.message : '请求失败，请重试。';
-  if (cause instanceof ApiError && cause.status === 403) {
+  if (cause instanceof ApiError && (cause.status === 403 || (readingProject && cause.status === 404))) {
     controller.abort();
     clearCredentials();
+    accessDenied.value = true;
+    members.value = [];
     busy.value = loading.value = false;
-    error.value = `当前账号没有执行此操作的权限。${message}`;
+    error.value = cause.status === 404 ? '当前账号已无法访问此项目。' : `当前账号没有执行此操作的权限。${message}`;
     emit('accessChanged');
   } else {
     error.value = message;
@@ -125,34 +137,61 @@ async function load() {
   controller.abort();
   controller = new AbortController();
   const context = requestContext();
-  members.value = [];
-  clearCredentials();
-  tokenName.value = tokenExpiry.value = error.value = '';
-  tokenPermissions.value = ['read'];
-  inviteRole.value = 'viewer';
-  inviteHours.value = 72;
-  busy.value = false;
+  error.value = '';
   loading.value = true;
-  if (!identity?.value || !role?.value) {
-    loading.value = false;
-    return;
+  try {
+    if (!identity?.value || !role?.value) return;
+    await loadMembers(context);
+    if (context.signal.aborted) return;
+    const membership = members.value.find(member => member.user_id === identity.value);
+    if (membership && membership.role !== role.value) {
+      accessDenied.value = true;
+      clearCredentials();
+      emit('accessChanged');
+      return;
+    }
+    accessDenied.value = false;
+    const requests = [];
+    if (owner.value) requests.push(loadInvites(context));
+    if (canManageTokens.value) requests.push(loadTokens(context));
+    const results = await Promise.allSettled(requests);
+    const failure = results.find(result => result.status === 'rejected');
+    if (failure?.status === 'rejected') throw failure.reason;
+  } catch (cause) {
+    if (!context.signal.aborted) report(cause, true);
+  } finally {
+    if (!context.signal.aborted) loading.value = false;
   }
-  const requests = [loadMembers(context)];
-  if (owner.value) requests.push(loadInvites(context));
-  if (canManageTokens.value) requests.push(loadTokens(context));
-  const results = await Promise.allSettled(requests);
-  if (context.signal.aborted) return;
-  const failure = results.find(result => result.status === 'rejected');
-  if (failure?.status === 'rejected') report(failure.reason);
-  if (!context.signal.aborted) loading.value = false;
 }
 
 watch(
   [() => props.projectId, () => identity?.value, () => role?.value],
-  () => void load(),
+  ([project, user], [oldProject, oldUser]) => {
+    members.value = [];
+    clearCredentials();
+    if (project !== oldProject || user !== oldUser) {
+      tokenName.value = tokenExpiry.value = '';
+      tokenPermissions.value = ['read'];
+      inviteRole.value = 'viewer';
+      inviteHours.value = 72;
+      lastInviteOptions.value = inviteOptions.value;
+      lastTokenOptions.value = tokenOptions.value;
+    }
+    busy.value = false;
+    void load();
+  },
   { immediate: true, flush: 'sync' },
 );
-onBeforeUnmount(() => controller.abort());
+function refreshOnReturn() {
+  if (!document.hidden && !loading.value && !busy.value && !editing.value) void load();
+}
+document.addEventListener('visibilitychange', refreshOnReturn);
+window.addEventListener('focus', refreshOnReturn);
+onBeforeUnmount(() => {
+  controller.abort();
+  document.removeEventListener('visibilitychange', refreshOnReturn);
+  window.removeEventListener('focus', refreshOnReturn);
+});
 
 async function update(action: (context: AccessRequest) => Promise<void>) {
   if (busy.value || loading.value || controller.signal.aborted) return;
@@ -206,6 +245,7 @@ async function createInvite() {
     const link = new URL('/join', window.location.origin);
     link.hash = new URLSearchParams({ invite: result.invite_token }).toString();
     inviteLink.value = link.href;
+    lastInviteOptions.value = inviteOptions.value;
     await loadInvites(context);
   });
 }
@@ -257,6 +297,7 @@ async function downloadProjectSkill() {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       bundleNotice.value = '接入包已生成，内含当前项目的连接配置。对应 Token 已列在下方，可随时撤销。';
       tokenName.value = '';
+      lastTokenOptions.value = tokenOptions.value;
       await loadTokens(context);
     } catch (cause) {
       if (context.signal.aborted) return;
@@ -282,6 +323,7 @@ async function createToken() {
     if (context.signal.aborted) return;
     newToken.value = result.token;
     tokenName.value = '';
+    lastTokenOptions.value = tokenOptions.value;
     await loadTokens(context);
   });
 }
@@ -335,14 +377,16 @@ function tokenStatus(token: TokenMetadata): string {
 
 <template>
   <main class="page team-page">
-    <PageHeading title="成员与访问" />
+    <PageHeading title="成员与访问">
+      <button class="icon-button" :disabled="loading || busy" aria-label="刷新成员与访问" title="刷新成员与访问" @click="load"><RefreshCw :size="17" /></button>
+    </PageHeading>
     <p v-if="error" ref="errorPanel" class="error" role="alert" tabindex="-1">
       {{ error }}
     </p>
 
     <section class="team-section" aria-labelledby="members-heading">
       <h2 id="members-heading">项目成员</h2>
-      <p v-if="loading" class="muted" role="status">正在查询项目成员…</p>
+      <p v-if="loading && !members.length" class="muted" role="status">正在查询项目成员…</p>
       <div v-else-if="members.length" class="table-scroll list-table">
         <table :class="{ 'managed-members': owner }">
           <thead>

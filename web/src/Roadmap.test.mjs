@@ -111,6 +111,42 @@ test('failed reads show retry without an empty-state claim and access loss clear
 });
 
 
+for (const detail of [false, true]) {
+  test(`slow ${detail ? 'milestone' : 'roadmap'} reads survive multiple polling intervals`, async () => {
+    await page.clock.install();
+    const { promise: gate, resolve: release } = Promise.withResolvers();
+    const target = detail ? '**/api/milestones/first' : '**/api/milestones?project_id=project-a';
+    const started = page.waitForRequest(target);
+    let reads = 0;
+    await page.route(target, async route => {
+      reads++;
+      await gate;
+      await route.fulfill({ json: detail ? { ...rows[0], tasks: [] } : rows });
+    });
+    await page.goto(`${base}/projects/project-a/roadmap${detail ? '/first' : ''}`);
+    await started;
+    await page.clock.runFor(21000);
+    release();
+    await page.getByRole(detail ? 'heading' : 'link', { name: rows[0].title, exact: true }).waitFor();
+    assert.equal(reads, 1);
+    const nextRead = page.waitForResponse(target);
+    await page.clock.runFor(10000);
+    await nextRead;
+    assert.equal(reads, 2);
+  });
+}
+
+test('returning from a milestone reads the latest roadmap immediately', async () => {
+  await goList();
+  await page.getByRole('link', { name: rows[0].title, exact: true }).click();
+  await page.getByRole('heading', { name: rows[0].title, exact: true }).waitFor();
+  rows[0].title = '协作者已调整里程碑';
+  await page.getByRole('button', { name: '刷新里程碑' }).click();
+  await page.getByRole('heading', { name: rows[0].title, exact: true }).waitFor();
+  await page.getByRole('link', { name: '返回路线图' }).click();
+  await page.getByRole('link', { name: rows[0].title, exact: true }).waitFor({ timeout: 2500 });
+});
+
 test('leaving during the post-save list refresh cannot navigate back into the saved milestone', async () => {
   await goList(); await page.getByRole('link', { name: '合成里程碑 first', exact: true }).waitFor();
   let releaseRefresh, refreshRequested; const gate = new Promise(resolve => { releaseRefresh = resolve; }); const requested = new Promise(resolve => { refreshRequested = resolve; });

@@ -469,6 +469,7 @@ progress::-moz-progress-bar {
   min-width: 0;
   margin: 0;
 }
+.page > :is(.error, .notice) { margin-block: 0 var(--space-4); }
 .lab-page { container: lab / inline-size; }
 .list-title {
   color: var(--ink);
@@ -562,7 +563,7 @@ progress::-moz-progress-bar {
   padding: var(--space-2);
   background: #edf7fa;
   border-block: 1px solid #c8e2ea;
-  margin-bottom: var(--space-3);
+  margin-bottom: var(--space-4);
 }
 .selection-tools { flex-wrap: wrap; }
 @container selections (max-width: 560px) {
@@ -703,8 +704,6 @@ progress::-moz-progress-bar {
   overflow-y: hidden;
   padding-bottom: 6px;
   align-items: stretch;
-  flex: 1;
-  min-height: 0;
 }
 .board-column {
   background: #f7f8fa;
@@ -1262,10 +1261,14 @@ input.document-title-input:read-only {
 
 .tasks-page {
   container: tasks / inline-size;
-  height: calc(100dvh - var(--workspace-header-height));
+  min-height: calc(100dvh - var(--workspace-header-height));
   display: flex;
   flex-direction: column;
   padding-bottom: var(--page-padding-y);
+}
+.task-list-scroll, .board {
+  flex: 1 0 0;
+  min-height: min(18rem, calc(100dvh - var(--workspace-header-height) - var(--page-padding-y)));
 }
 .view-switch {
   display: flex;
@@ -1293,10 +1296,8 @@ input.document-title-input:read-only {
   box-shadow: 0 1px 2px #15202b15;
 }
 .task-list-scroll {
-  flex: 1;
-  min-height: 0;
   overflow: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
   background: var(--surface);
   border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
@@ -1331,7 +1332,7 @@ input.document-title-input:read-only {
 .board-items {
   padding: 10px;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
   min-height: 0;
   flex: 1;
 }

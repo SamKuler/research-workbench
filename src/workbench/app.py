@@ -25,11 +25,14 @@ class Frontend(StaticFiles):
         if path.split("/", 1)[0] in {"api", "slide-editor"}:
             raise HTTPException(404, "Not found")
         try:
-            return await super().get_response(path, scope)
+            response = await super().get_response(path, scope)
         except StarletteHTTPException as exc:
-            if exc.status_code != 404:
+            if exc.status_code != 404 or path.split("/", 1)[0] in {"assets", "source", "downloads"}:
                 raise
-            return await super().get_response("index.html", scope)
+            response = await super().get_response("index.html", scope)
+        if response.media_type == "text/html":
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 def create_app(data_dir: Path | str | None = None, token: str | None = None) -> FastAPI:

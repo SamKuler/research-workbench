@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ListToolbar from '../components/ListToolbar.vue';
 import PageHeading from '../components/PageHeading.vue';
+import ActionNotice from '../components/ui/ActionNotice.vue';
 import { useListState } from '../lib/useListState';
 import { useProjectPins } from '../lib/projectPins';
 import PinControl from '../components/PinControl.vue';
@@ -68,8 +69,9 @@ window.addEventListener('beforeunload', unload);
 async function loadList() {
   const seq = ++listRequest;
   loading.value = true;
+  void pins.refresh();
   try {
-    const [rows] = await Promise.all([api<Milestone[]>(`/milestones?project_id=${props.projectId}`), pins.refresh()]);
+    const rows = await api<Milestone[]>(`/milestones?project_id=${props.projectId}`);
     if (seq !== listRequest) return;
     milestones.value = rows; loaded.value = true; error.value = '';
   } catch (cause) {
@@ -81,7 +83,6 @@ async function loadList() {
 }
 async function loadDetail() {
   const seq = ++detailRequest;
-  if (!props.itemId) { detail.value = undefined; detailLoading.value = false; detailError.value = ''; return; }
   detailLoading.value = true;
   try {
     const value = await api<MilestoneDetail>(`/milestones/${props.itemId}`);
@@ -95,11 +96,26 @@ async function loadDetail() {
   } finally { if (seq === detailRequest) detailLoading.value = false; }
 }
 watch(() => props.projectId, () => {
-  milestones.value = []; loaded.value = false; error.value = ''; notice.value = ''; formOpen.value = false;
-  void loadList();
+  milestones.value = []; loaded.value = false; error.value = ''; notice.value = '';
+});
+watch([() => props.projectId, () => props.itemId], () => {
+  detail.value = undefined; detailError.value = ''; formOpen.value = false;
+  if (props.itemId) {
+    listRequest++;
+    loading.value = false;
+    void loadDetail();
+  } else {
+    detailRequest++;
+    detailLoading.value = false;
+    void loadList();
+  }
 }, { immediate: true });
-watch(() => [props.projectId, props.itemId], () => { detail.value = undefined; detailError.value = ''; formOpen.value = false; void loadDetail(); }, { immediate: true });
-const timer = setInterval(() => { if (!document.hidden && !formOpen.value && !busy.value) { if (props.itemId) void loadDetail(); else void loadList(); } }, 10000);
+const timer = setInterval(() => {
+  if (document.hidden || formOpen.value || busy.value) return;
+  if (props.itemId) {
+    if (!detailLoading.value) void loadDetail();
+  } else if (!loading.value) void loadList();
+}, 10000);
 onBeforeUnmount(() => { disposed = true; listRequest++; detailRequest++; clearInterval(timer); window.removeEventListener('beforeunload', unload); });
 const visible = computed(() => milestones.value.filter(item => (statusFilter.value === 'all' || (statusFilter.value === 'overdue' ? item.overdue : item.status === statusFilter.value)) && `${item.title} ${item.description} ${item.deliverable}`.toLocaleLowerCase().includes(search.value.toLocaleLowerCase().trim())).sort((a, b) => pins.compare('milestone', a, b) || (a.start_date || a.due_date || '9999').localeCompare(b.start_date || b.due_date || '9999') || a.title.localeCompare(b.title, 'zh-CN')));
 const groups = computed(() => {
@@ -134,7 +150,7 @@ async function save() {
     const saved = editing.value ? await patch<Milestone>(`/milestones/${editing.value.id}`, { ...body, version: editing.value.version }) : await post<Milestone>('/milestones', { ...body, project_id: projectId });
     if (disposed || projectId !== props.projectId) return;
     formOpen.value = false; notice.value = '里程碑已保存。'; busy.value = false;
-    await loadList();
+    if (!props.itemId) await loadList();
     if (disposed || props.projectId !== projectId || router.currentRoute.value.fullPath !== originPath) return;
     if (props.itemId === saved.id) await loadDetail(); else await router.push({ path: `/projects/${projectId}/roadmap/${saved.id}`, query: { ...route.query } });
   } catch (cause) { if (!disposed) formError.value = cause instanceof ApiError && cause.status === 409 ? '里程碑已被其他成员修改。请关闭表单并刷新后重试。' : cause instanceof Error ? cause.message : '保存失败'; }
@@ -148,7 +164,7 @@ async function remove() {
     await api(`/milestones/${current.id}?version=${current.version}`, { method: 'DELETE' });
     if (disposed) return;
     busy.value = false; detail.value = undefined; milestones.value = milestones.value.filter(item => item.id !== current.id); notice.value = '里程碑已移入回收站。';
-    await router.replace(listLocation.value); await loadList();
+    await router.replace(listLocation.value);
   } catch (cause) { if (!disposed) detailError.value = cause instanceof ApiError && cause.status === 409 ? '里程碑已更新，请刷新后重试。' : cause instanceof Error ? cause.message : '操作失败'; }
   finally { if (!disposed) busy.value = false; }
 }
@@ -157,19 +173,19 @@ async function remove() {
   <section class="page roadmap-page">
     <PageHeading v-if="!itemId" title="路线图">
       <template v-if="loaded && milestones.length" #meta>{{ milestones.length }} 项</template>
-      <button class="icon-button" :disabled="loading" aria-label="刷新路线图" title="刷新路线图" @click="pins.refresh(); loadList()"><RefreshCw :size="17" /></button>
+      <button class="icon-button" :disabled="loading" aria-label="刷新路线图" title="刷新路线图" @click="loadList"><RefreshCw :size="17" /></button>
       <button v-if="canEdit" class="primary" @click="openForm()"><Plus :size="16" />新建里程碑</button>
     </PageHeading>
     <PageHeading v-else :title="detail?.title || '里程碑'">
       <template #back>
         <RouterLink :to="listLocation" class="button icon-button" aria-label="返回路线图" title="返回路线图"><ArrowLeft :size="18" /></RouterLink>
       </template>
-      <button class="icon-button" :disabled="detailLoading" aria-label="刷新里程碑" title="刷新里程碑" @click="loadDetail"><RefreshCw :size="17" /></button>
+      <button class="icon-button" :disabled="detailLoading" aria-label="刷新里程碑" title="刷新里程碑" @click="pins.refresh(); loadDetail()"><RefreshCw :size="17" /></button>
       <PinControl v-if="detail" kind="milestone" :resource-id="detail.id" :title="detail.title" />
       <button v-if="detail && canEdit" :disabled="busy" @click="openForm(detail)"><Pencil :size="15" />编辑</button>
     </PageHeading>
     <PinFeedback />
-    <p v-if="notice" class="save-notice" role="status">{{ notice }} <button class="text-button" @click="notice = ''" aria-label="关闭提示"><X :size="14" /></button></p>
+    <ActionNotice v-model="notice" />
     <template v-if="!itemId">
       <ListToolbar v-model="search" label="搜索里程碑" placeholder="搜索目标或交付物" :active="statusFilter !== 'all'"
         @update:model-value="updateFilters({ search: $event || undefined })" @clear="clearFilters">
@@ -177,7 +193,7 @@ async function remove() {
           :options="[{ value: 'all', label: '全部状态' }, { value: 'todo', label: '未开始' }, { value: 'running', label: '进行中' }, { value: 'done', label: '已完成' }, { value: 'overdue', label: '已延期' }]"
           @update:model-value="updateFilters({ status: $event === 'all' ? undefined : $event })" />
       </ListToolbar>
-      <p v-if="error" class="error" role="alert">{{ error }} <button @click="pins.refresh(); loadList()">重试</button></p>
+      <p v-if="error" class="error" role="alert">{{ error }} <button :disabled="loading" @click="loadList">重试</button></p>
       <PageLoading v-if="loading && !loaded" label="正在读取路线图…" />
       <div v-else-if="loaded && !visible.length" class="roadmap-empty"><Flag :size="28" /><h2>{{ milestones.length ? '当前筛选下暂无里程碑' : canEdit ? '安排第一个里程碑' : '暂无里程碑' }}</h2></div>
       <div v-else-if="loaded" class="roadmap-timeline" :aria-busy="loading">
@@ -185,7 +201,7 @@ async function remove() {
       </div>
     </template>
     <template v-else>
-      <p v-if="detailError" class="error" role="alert">{{ detailError }} <button @click="loadDetail">重试</button></p>
+      <p v-if="detailError" class="error" role="alert">{{ detailError }} <button :disabled="detailLoading" @click="loadDetail">重试</button></p>
       <PageLoading v-if="detailLoading && !detail" label="正在读取里程碑…" />
       <template v-if="detail">
         <div class="milestone-meta">

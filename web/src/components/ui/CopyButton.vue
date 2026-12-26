@@ -38,7 +38,7 @@ async function copy() {
     :aria-label="label" :title="label" @click="copy">
     <Check v-if="feedback === '已复制'" :size="16" />
     <Copy v-else :size="16" />
-    <template v-if="!iconOnly">{{ label }}</template>
+    <span v-if="!iconOnly">{{ label }}</span>
     <Teleport to="body" v-if="feedback">
       <span class="copy-feedback" role="status">{{ feedback }}</span>
     </Teleport>

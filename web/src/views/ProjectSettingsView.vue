@@ -3,10 +3,10 @@ import PageHeading from '../components/PageHeading.vue';
 import { ref, computed, inject, watch, onBeforeUnmount, nextTick } from 'vue';
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute } from 'vue-router';
 import PageLoading from '../components/PageLoading.vue';
-import { api, patch, put } from '../lib/api';
+import { api, ApiError, patch, put } from '../lib/api';
 import { Plus, Trash2, ExternalLink } from 'lucide-vue-next';
-import { canEditProject, projectRoleKey } from '../lib/access';
-import type { PricingItem, Project, ProjectLink } from '../lib/types';
+import { canEditProject, projectRoleKey, type AccessibleProject } from '../lib/access';
+import type { PricingItem, ProjectLink } from '../lib/types';
 
 interface PricingRateDraft {
   metric: string;
@@ -20,13 +20,13 @@ interface PricingDraftRow {
 }
 
 const props = defineProps<{ projectId: string }>();
-const emit = defineEmits<{ 'project-updated': [] }>();
+const emit = defineEmits<{ 'project-updated': [project: AccessibleProject] }>();
 const route = useRoute();
 const role = inject(projectRoleKey),
   canManage = computed(() => role?.value === 'owner'),
   canManagePricing = computed(() => canEditProject(role?.value));
 const links = ref<ProjectLink[]>([]);
-const original = ref<Project>(),
+const original = ref<AccessibleProject>(),
   name = ref(''),
   description = ref(''),
   budget = ref<string | number>(''),
@@ -34,9 +34,10 @@ const original = ref<Project>(),
   error = ref(''),
   saved = ref(false);
 const pricingRows = ref<PricingDraftRow[]>([]),
-  pricingBaseline = ref('[]'),
+  pricingBaseline = ref<PricingItem[]>(),
   pricingBusy = ref(false),
   pricingError = ref(''),
+  pricingConflict = ref(false),
   pricingSaved = ref(false);
 
 function normalizeField(value: string | number | null | undefined): string {
@@ -93,14 +94,15 @@ const dirty = computed(
       JSON.stringify(links.value) !==
         JSON.stringify(original.value?.external_links ?? [])),
 );
+const pricingSnapshot = computed(() => JSON.stringify(pricingBaseline.value?.map(toPricingDraft)));
 const pricingDirty = computed(
   () =>
-    Boolean(original.value) &&
-    JSON.stringify(normalizePricingRows(pricingRows.value)) !== pricingBaseline.value,
+    Boolean(pricingBaseline.value) &&
+    JSON.stringify(normalizePricingRows(pricingRows.value)) !== pricingSnapshot.value,
 );
 const anyDirty = computed(() => dirty.value || pricingDirty.value);
 
-let loadSeq = 0;
+let projectRequest = 0, pricingRequest = 0;
 
 async function scrollToPricingIfRequested() {
   if (route.hash === '#pricing') {
@@ -109,42 +111,72 @@ async function scrollToPricingIfRequested() {
   }
 }
 
-async function load() {
-  const seq = ++loadSeq;
-  original.value = undefined;
-  error.value = '';
+function applyProject(project: AccessibleProject) {
+  original.value = project;
+  name.value = project.name;
+  description.value = project.description;
+  budget.value = project.budget_usd ?? '';
+  links.value = (project.external_links ?? []).map((link) => ({ ...link }));
   saved.value = false;
-  pricingError.value = '';
+  error.value = '';
+  emit('project-updated', project);
+}
+
+function applyPricing(pricing: PricingItem[]) {
+  pricingBaseline.value = pricing;
+  pricingRows.value = pricing.map(toPricingDraft);
   pricingSaved.value = false;
+  pricingConflict.value = false;
+  pricingError.value = '';
+}
+
+async function loadProject() {
+  if (busy.value || dirty.value) return;
+  const seq = ++projectRequest;
+  error.value = '';
   try {
-    const [project, pricing] = await Promise.all([
-      api<Project>(`/projects/${encodeURIComponent(props.projectId)}`),
-      api<PricingItem[]>(`/projects/${encodeURIComponent(props.projectId)}/pricing`),
-    ]);
-    if (seq !== loadSeq) return;
-    original.value = project;
-    name.value = project.name;
-    description.value = project.description;
-    budget.value = project.budget_usd ?? '';
-    links.value = (project.external_links ?? []).map((link) => ({ ...link }));
-    pricingRows.value = pricing.map(toPricingDraft);
-    pricingBaseline.value = JSON.stringify(normalizePricingRows(pricingRows.value));
-    await scrollToPricingIfRequested();
+    const project = await api<AccessibleProject>(`/projects/${encodeURIComponent(props.projectId)}`);
+    if (seq === projectRequest && !dirty.value) applyProject(project);
   } catch (e: any) {
-    if (seq === loadSeq) error.value = e.message;
+    if (seq === projectRequest) error.value = e.message;
+  }
+}
+
+async function loadPricing(discardDraft = false) {
+  if (pricingBusy.value || (pricingDirty.value && !discardDraft)) return;
+  if (pricingDirty.value && !confirm('读取最新费率表将丢弃当前费率草稿，是否继续？')) return;
+  const seq = ++pricingRequest;
+  pricingBusy.value = discardDraft;
+  if (!pricingBaseline.value) pricingError.value = '';
+  try {
+    const pricing = await api<PricingItem[]>(`/projects/${encodeURIComponent(props.projectId)}/pricing`);
+    if (seq === pricingRequest && (discardDraft || !pricingDirty.value)) applyPricing(pricing);
+  } catch (e: any) {
+    if (seq === pricingRequest) pricingError.value = e.message;
+  } finally {
+    if (seq === pricingRequest) pricingBusy.value = false;
   }
 }
 
 watch(() => props.projectId, () => {
-  void load();
+  original.value = undefined;
+  pricingBaseline.value = undefined;
+  void Promise.all([loadProject(), loadPricing()]).then(scrollToPricingIfRequested);
 }, { immediate: true });
 
-watch(() => route.hash, () => {
-  if (original.value) void scrollToPricingIfRequested();
-});
+function refreshVisible() {
+  if (document.hidden) return;
+  void loadProject();
+  void loadPricing();
+}
+
+document.addEventListener('visibilitychange', refreshVisible);
+
+watch(() => route.hash, scrollToPricingIfRequested);
 
 async function save() {
   if (!canManage.value || busy.value || !original.value) return;
+  projectRequest++;
   busy.value = true;
   error.value = '';
   saved.value = false;
@@ -168,17 +200,12 @@ async function save() {
         label: link.label.trim(),
         url: link.url.trim(),
       }));
-    const project = await patch<Project>(
+    const project = await patch<AccessibleProject>(
       `/projects/${encodeURIComponent(props.projectId)}`,
       changes,
     );
-    original.value = project;
-    name.value = project.name;
-    description.value = project.description;
-    budget.value = project.budget_usd ?? '';
-    links.value = (project.external_links ?? []).map((link) => ({ ...link }));
+    applyProject(project);
     saved.value = true;
-    emit('project-updated');
   } catch (e: any) {
     error.value = e.message;
   } finally {
@@ -209,7 +236,8 @@ function removePricingRate(rowIndex: number, rateIndex: number) {
   pricingSaved.value = false;
 }
 async function savePricing() {
-  if (!canManagePricing.value || pricingBusy.value || !original.value) return;
+  if (!canManagePricing.value || pricingBusy.value || !pricingBaseline.value) return;
+  pricingRequest++;
   pricingBusy.value = true;
   pricingError.value = '';
   pricingSaved.value = false;
@@ -234,12 +262,12 @@ async function savePricing() {
     });
     const updated = await put<PricingItem[]>(
       `/projects/${encodeURIComponent(props.projectId)}/pricing`,
-      { items },
+      { items, expected_items: pricingBaseline.value },
     );
-    pricingRows.value = updated.map(toPricingDraft);
-    pricingBaseline.value = JSON.stringify(normalizePricingRows(pricingRows.value));
+    applyPricing(updated);
     pricingSaved.value = true;
   } catch (e: any) {
+    pricingConflict.value = e instanceof ApiError && e.status === 409;
     pricingError.value = e.message || '费率表保存失败，请检查输入。';
   } finally {
     pricingBusy.value = false;
@@ -262,14 +290,18 @@ function beforeUnload(e: BeforeUnloadEvent) {
 }
 window.addEventListener('beforeunload', beforeUnload);
 onBeforeUnmount(() => {
-  loadSeq++;
+  projectRequest++;
+  pricingRequest++;
+  document.removeEventListener('visibilitychange', refreshVisible);
   window.removeEventListener('beforeunload', beforeUnload);
 });
 </script>
 <template>
   <section class="page settings-page">
     <PageHeading title="项目设置" />
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-if="error" class="error" role="alert">
+      {{ error }} <button v-if="!original" @click="loadProject">重试</button>
+    </p>
     <form v-if="original" class="settings-form" @submit.prevent="save">
       <fieldset :disabled="!canManage || busy" class="form-fields">
         <label
@@ -390,7 +422,7 @@ onBeforeUnmount(() => {
       <p v-else class="help">项目设置由项目管理员修改。</p>
     </form>
     <PageLoading v-else-if="!error" label="正在读取项目设置…" />
-    <section v-if="original" id="pricing" class="settings-pricing" aria-labelledby="pricing-heading">
+    <section id="pricing" class="settings-pricing" aria-labelledby="pricing-heading">
       <div class="pricing-header">
         <div>
           <h2 id="pricing-heading">资源费率表</h2>
@@ -399,7 +431,11 @@ onBeforeUnmount(() => {
           </p>
         </div>
       </div>
-      <form novalidate @submit.prevent="savePricing">
+      <p v-if="!pricingBaseline && pricingError" class="error" role="alert">
+        {{ pricingError }} <button @click="loadPricing()">重试</button>
+      </p>
+      <PageLoading v-else-if="!pricingBaseline" label="正在读取费率表…" />
+      <form v-else novalidate @submit.prevent="savePricing">
         <div v-if="pricingRows.length" class="pricing-cards">
           <article v-for="(row, index) in pricingRows" :key="index" class="pricing-card">
             <div class="pricing-card-head">
@@ -522,7 +558,10 @@ onBeforeUnmount(() => {
             <Plus :size="14" />添加费率项
           </button>
         </div>
-        <p v-if="pricingError" class="error" role="alert">{{ pricingError }}</p>
+        <p v-if="pricingError" class="error" role="alert">
+          {{ pricingError }}
+          <button v-if="pricingConflict" type="button" :disabled="pricingBusy" @click="loadPricing(true)">读取最新费率表</button>
+        </p>
         <div v-if="canManagePricing" class="actions pricing-actions">
           <button class="primary" type="submit" :disabled="pricingBusy || !pricingDirty">
             {{ pricingBusy ? '正在保存…' : '保存费率表' }}

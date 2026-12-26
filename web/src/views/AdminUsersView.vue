@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import ListToolbar from '../components/ListToolbar.vue';
 import PageHeading from '../components/PageHeading.vue';
+import ActionNotice from '../components/ui/ActionNotice.vue';
 import { computed, inject, onBeforeUnmount, ref, watch } from 'vue';
 import { DialogRoot, DialogPortal, DialogOverlay, DialogContent, DialogTitle, DialogDescription, DialogClose } from 'reka-ui';
 import { X } from 'lucide-vue-next';
@@ -136,7 +137,7 @@ onBeforeUnmount(() => { controller.abort(); clearDialog(); users.value = []; });
           <AppSelect v-model="status" :options="filters" aria-label="账号状态" :class="{ 'is-filtered': status !== 'all' }" />
           <template #actions><span class="muted" role="status">{{ filtered.length }} 个账号</span></template>
         </ListToolbar>
-        <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+        <ActionNotice v-model="notice" />
         <div v-if="filtered.length" class="users-list">
           <article v-for="user in filtered" :key="user.id" class="user-row" :aria-label="user.username">
             <div class="user-identity"><h2 class="list-title">{{ user.display_name }} <span v-if="user.id === viewer.id" class="muted small">（自己）</span></h2><p class="list-meta">{{ user.username }}</p></div>

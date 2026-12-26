@@ -222,7 +222,10 @@ def test_static_mounts_keep_missing_api_routes_out_of_spa(tmp_path, monkeypatch)
         (static_dir / "index.html").write_text(f"<title>{name}</title>")
         (static_dir / "style.css").write_text("body { margin: 0 }")
     with TestClient(create_app(tmp_path / "data", "test-secret")) as client:
-        assert client.get("/projects/example").content == b"<title>web</title>"
+        deep_link = client.get("/projects/example")
+        assert deep_link.content == b"<title>web</title>"
+        assert deep_link.headers["cache-control"] == "no-cache"
+        assert client.get("/assets/previous-release.js").status_code == 404
         assert client.get("/slide-editor/").content == b"<title>slide-editor</title>"
         assert client.get("/slide-editor/style.css").content == b"body { margin: 0 }"
         assert client.get("/api/missing").status_code == 404
