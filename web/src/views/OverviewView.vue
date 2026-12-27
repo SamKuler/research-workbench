@@ -18,7 +18,7 @@ import RunProgress from '../components/RunProgress.vue';
 import PageLoading from '../components/PageLoading.vue';
 import OverviewPins from '../components/OverviewPins.vue';
 import BudgetBreakdownSection from '../components/BudgetBreakdownSection.vue';
-import { ApiError, api, money, date, statusNames } from '../lib/api';
+import { ApiError, api, money, date, statusNames, taskStatusNames } from '../lib/api';
 import { canEditProject, projectRoleKey } from '../lib/access';
 import type { OverviewRun, ProjectOverview } from '../lib/types';
 
@@ -210,7 +210,7 @@ onUnmounted(() => {
             <RouterLink :to="`/projects/${projectId}/runs`">全部运行<ChevronRight :size="14" /></RouterLink>
           </header>
           <p v-if="!overview.running_runs.length" class="overview-empty">
-            当前没有进行中的实验。<RouterLink :to="`/projects/${projectId}/experiments`">查看实验计划</RouterLink>
+            暂无运行中的实验。<RouterLink :to="`/projects/${projectId}/experiments`">查看实验计划</RouterLink>
           </p>
           <RouterLink v-for="run in visibleRuns" :key="run.id"
             :to="`/projects/${projectId}/runs/${run.id}`" class="live-run">
@@ -219,7 +219,7 @@ onUnmounted(() => {
               <small :title="run.stage">{{ run.stage || '等待阶段信息' }}</small>
             </div>
             <span :class="['status', run.is_stale ? 'failed' : 'running']">
-              {{ run.is_stale ? '等待心跳' : '运行中' }}
+              {{ run.is_stale ? '等待心跳' : statusNames.running }}
             </span>
             <RunProgress :run="run" />
             <span class="run-cost">{{ liveRunCost(run) }}</span>
@@ -288,7 +288,7 @@ onUnmounted(() => {
             </p>
             <RouterLink v-for="task in overview.upcoming_tasks" :key="task.id"
               :to="`/projects/${projectId}/tasks/${task.id}`" class="overview-row task-row">
-              <span :class="['status', task.status]">{{ statusNames[task.status] }}</span>
+              <span :class="['status', task.status]">{{ taskStatusNames[task.status] }}</span>
               <strong class="list-title">{{ task.title }}</strong>
               <small v-if="task.due_at"><CalendarDays :size="14" /><span class="visually-hidden">截止</span>{{ date(task.due_at) }}</small>
             </RouterLink>

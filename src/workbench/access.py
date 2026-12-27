@@ -22,6 +22,12 @@ class Actor:
     token: dict | None = None
     session_hash: str | None = None
 
+    @property
+    def member_user_id(self) -> str | None:
+        if self.user:
+            return self.user["id"]
+        return self.token["member_user_id"] if self.token else None
+
     def public(self):
         if self.token:
             return {"ok": True, "limited": True, "permissions": self.token["permissions"]}

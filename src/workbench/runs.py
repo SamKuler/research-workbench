@@ -17,7 +17,7 @@ from .costs import (
 from .results import finalize_results, publish, publish_metrics
 from .notifications import run_changed
 from .experiments import experiment_run_ids, validate_run_experiment
-from .projects import authorize_task_run
+from .projects import authorize_task_run, task_version
 from .schemas import Heartbeat, MetricBatch, RecordBatch, RunCreate, RunPatch, RunExperiment
 
 STALE_AFTER = timedelta(seconds=120)
@@ -145,6 +145,7 @@ def router(engine):
             authorize(conn, actor, payload.project_id, "runs:write")
             db.get(conn, db.projects, payload.project_id)
             values = payload.values()
+            expected_task_version = values.pop("task_version")
             if payload.parent_run_id is not None:
                 parent = db.get(conn, runs, payload.parent_run_id)
                 authorize_run(conn, actor, parent)
@@ -165,7 +166,11 @@ def router(engine):
                     authorize(conn, actor, task["project_id"])
                     raise HTTPException(409, "Task and run must belong to the same project")
                 authorize_task_run(conn, actor, task)
+                if expected_task_version is not None:
+                    task_version(task, expected_task_version)
                 db.update(conn, tasks, values["task_id"], {"status": "running", "updated_at": timestamp})
+            elif expected_task_version is not None:
+                raise HTTPException(422, "使用任务版本创建运行时须关联任务")
             run = db.create(
                 conn, runs, id=db.new_id(), status="running", completed=0, cost_usd=0,
                 input_tokens=0, output_tokens=0, usage_breakdown=None,

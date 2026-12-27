@@ -159,7 +159,7 @@ test('switching task layouts preserves list, board and column scroll independent
   await page.goto(`${base}/projects/alpha/tasks`);
   const list = page.locator('.task-list-scroll');
   const board = page.locator('.board');
-  const column = page.locator('.board-column').filter({hasText:'运行中'}).locator('.board-items');
+  const column = page.locator('.board-column').filter({ has: page.getByRole('heading', { name: '进行中', exact: true }) }).locator('.board-items');
   const switchTo = name => page.getByRole('button', {name, exact:true}).click();
   await list.locator('tbody tr').first().waitFor();
   await page.evaluate(() => new Promise(requestAnimationFrame));
@@ -194,10 +194,10 @@ test('task search drops hidden selections before submitting a bulk status change
   const bulkActions = page.getByRole('group', { name: '批量任务操作' });
   assert.equal(await bulkActions.count(), 0);
   await page.getByRole('checkbox', { name: '选择任务 实验任务 02' }).check();
-  await chooseTaskOption('批量状态', '已完成');
+  await chooseTaskOption('批量状态', '待认领');
   await page.getByRole('button', { name: '修改状态' }).click();
   await bulkActions.waitFor({ state: 'hidden' });
-  assert.deepEqual(writes, [['/api/tasks/t-1', { version: 1, status: 'done' }]]);
+  assert.deepEqual(writes, [['/api/tasks/t-1', { version: 1, status: 'queued' }]]);
 });
 
 test('after a partial bulk update, refresh and clearing the filter retain only visible failures for retry', async () => {
@@ -218,7 +218,7 @@ test('after a partial bulk update, refresh and clearing the filter retain only v
     return route.fulfill({ json: task });
   });
   await page.goto(`${base}/projects/alpha/tasks`);
-  await chooseTaskOption('筛选状态', '运行中');
+  await chooseTaskOption('筛选状态', '进行中');
   await page.getByRole('checkbox', { name: '选择当前列表全部任务' }).check();
   await chooseTaskOption('批量状态', '已完成');
   const apply = page.getByRole('button', { name: '修改状态' });

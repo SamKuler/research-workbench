@@ -23,7 +23,7 @@ import {
   Trash2,
   Copy,
 } from 'lucide-vue-next';
-import { api, ApiError, post, patch, money, date, statusNames } from '../lib/api';
+import { api, ApiError, post, patch, money, date, statusNames, taskStatusNames } from '../lib/api';
 import { projectRoleKey, accountKey, canEditProject, canRun } from '../lib/access';
 import { useListState } from '../lib/useListState';
 import AppSelect from '../components/ui/AppSelect.vue';
@@ -90,7 +90,7 @@ const assigneeOptions = computed(() => [
 watch(() => props.projectId, (projectId) => {
   const saved = listState.filters.value;
   search.value = saved.search || '';
-  filter.value = ['all', 'todo', 'queued', 'running', 'done', 'failed'].includes(saved.status || '') ? saved.status! : 'all';
+  filter.value = saved.status && Object.hasOwn(taskStatusNames, saved.status) ? saved.status : 'all';
   ownership.value = saved.ownership === 'mine' ? 'mine' : 'all';
   savedMilestone.value = typeof route.query.milestone === 'string' ? route.query.milestone : saved.milestone || 'all';
   selected.value.clear();
@@ -114,10 +114,13 @@ function setView(value: 'list' | 'board') {
   }
 }
 const role = inject(projectRoleKey),
-  canEdit = computed(() => canEditProject(role?.value)),
-  canClaim = computed(() => canRun(role?.value));
-const states = ['todo', 'queued', 'running', 'done', 'failed'] as const;
+  canEdit = computed(() => canEditProject(role?.value));
+const assignedElsewhere = computed(() => !!editing.value?.assignee_user_id && editing.value.assignee_user_id !== accountId?.value);
+const canClaim = computed(() => canRun(role?.value) && (canEdit.value || !assignedElsewhere.value));
+const states = Object.keys(taskStatusNames) as Task['status'][];
+const statusOptions = states.map(value => ({ value, label: taskStatusNames[value] }));
 const copyInstructionsStatus = ref('');
+const copyAgentButton = ref<HTMLButtonElement>();
 const toBudgetDraft = (item: BudgetItem): BudgetDraftRow => ({
   component: item.component,
   resource: item.resource,
@@ -201,20 +204,18 @@ function insertAgentTemplate() {
     form.value.agent_instructions = AGENT_INSTRUCTIONS_TEMPLATE;
   }
 }
-async function copyAgentBrief() {
-  const taskId = editing.value?.id;
+async function copyAgentBrief(task: Task) {
   const lines = [
-    `请执行 Research Workbench 实验任务：`,
-    `- project_id: ${props.projectId}`,
-    ...(taskId ? [`- task_id: ${taskId}`] : []),
-    `- 任务名称: ${form.value.title}`,
+    `请使用 $research-workbench 执行「${task.title}」。`,
+    `- project_id: ${task.project_id}`,
+    `- task_id: ${task.id}`,
+    '先按任务 ID 读取最新的 agent_instructions、任务说明和预算。',
+    `任务为「${taskStatusNames.queued}」（queued）时调用 client.claim_task(task_id)，核对返回的指令。任务为「${taskStatusNames.running}」（running）时先检查认领记录和关联运行。已有活动运行时先汇报进度，避免重复启动。`,
+    '网页认领后使用领取者的个人凭证，Token 认领后使用原凭证。创建运行时传入 task_id，SDK 支持 task_version 时一并传入核对后的 task["version"]。创建成功后再启动实验，上报心跳、费用和结果。',
   ];
-  if (form.value.budget_usd !== '') lines.push(`- 预算上限 (USD): $${form.value.budget_usd}`);
-  else if (breakdownUsdSum.value !== null) lines.push(`- 子项预算合计 (USD): $${breakdownUsdSum.value}`);
-  if (form.value.agent_instructions.trim()) {
-    lines.push('', '### Agent 执行指令', form.value.agent_instructions.trim());
-  } else if (taskId) {
-    lines.push('', `请先调用 \`client.get_task("${taskId}")\` 读取任务详情后按要求认领并执行。`);
+  if (task.budget_usd !== null) lines.push(`预算上限为 ${task.budget_usd} 美元。`);
+  if (task.agent_instructions?.trim()) {
+    lines.push('', '### Agent 执行指令', task.agent_instructions.trim());
   }
   try {
     await navigator.clipboard.writeText(lines.join('\n'));
@@ -490,8 +491,10 @@ async function claim() {
   busy.value = true;
   error.value = '';
   try {
-    await post(`/tasks/${editing.value.id}/claim`, {});
-    finishEdit();
+    const claimed = await post<Task>(`/tasks/${editing.value.id}/claim`, {});
+    populate(claimed);
+    await load();
+    copyAgentButton.value?.focus();
   } catch (e: any) {
     error.value = e.message;
   } finally {
@@ -527,7 +530,7 @@ const draftChanges = computed(() => {
 function fieldValue(key: string, value: unknown): string {
   if (key === 'assignee_user_id') return members.value.find(member => member.id === value)?.display_name || (value ? '原负责人' : '未分配');
   if (key === 'milestone_id') return milestoneNames.value.get(String(value)) || '未关联';
-  if (key === 'status') return statusNames[String(value)] || String(value);
+  if (key === 'status') return taskStatusNames[value as Task['status']] || String(value);
   if (key === 'priority') return { p0: '高', p1: '普通', p2: '低' }[String(value)] || String(value);
   if (key === 'due_at') return value ? date(String(value)) : '未设定';
   if (key === 'budget_breakdown') {
@@ -666,7 +669,7 @@ const taskRuns = computed(() =>
       <AppSelect v-model="ownership" aria-label="任务归属" :class="{ 'is-filtered': ownership !== 'all' }"
         :options="[{ value: 'all', label: '全部任务' }, { value: 'mine', label: '我的任务' }]" />
       <AppSelect v-model="filter" aria-label="筛选状态" :class="{ 'is-filtered': filter !== 'all' }"
-        :options="[{ value: 'all', label: '全部状态' }, ...states.map(value => ({ value, label: statusNames[value] }))]" />
+        :options="[{ value: 'all', label: '全部状态' }, ...statusOptions]" />
       <AppSelect :model-value="milestoneFilter" :options="milestoneOptions" aria-label="筛选里程碑"
         class="wide-filter" :class="{ 'is-filtered': milestoneFilter !== 'all' }" @update:model-value="setMilestoneFilter" />
       <template #actions>
@@ -686,7 +689,7 @@ const taskRuns = computed(() =>
       <span>已选 {{ selected.size }} 项</span>
       <div class="action-pair">
         <AppSelect v-model="bulkStatus" aria-label="批量状态" :disabled="bulkBusy"
-          :options="[{ value: '', label: '选择状态' }, ...states.map(value => ({ value, label: statusNames[value] }))]" />
+          :options="[{ value: '', label: '选择状态' }, ...statusOptions]" />
         <button :disabled="bulkBusy || !bulkStatus" @click="bulk('status')">修改状态</button>
       </div>
       <div class="action-pair">
@@ -746,7 +749,7 @@ const taskRuns = computed(() =>
               <td class="task-people"><span>{{ task.assignee_name || '未分配' }}</span><small v-if="task.claimed_at">{{ task.claimed_by_token_id ? 'Token · ' : '' }}{{ task.claimant_name || '领取者' }} · {{ date(task.claimed_at) }}</small></td>
               <td>
                 <span :class="['status', task.status]">{{
-                  statusNames[task.status]
+                  taskStatusNames[task.status]
                 }}</span>
               </td>
               <td class="task-priority-col">
@@ -778,7 +781,7 @@ const taskRuns = computed(() =>
         >
           <header>
             <span :class="['status-dot', state]" />
-            <h2>{{ statusNames[state] }}</h2>
+            <h2>{{ taskStatusNames[state] }}</h2>
             <span class="count">{{
               visible.filter((t) => t.status === state).length
             }}</span>
@@ -866,9 +869,10 @@ const taskRuns = computed(() =>
                   </button>
                   <button
                     v-if="editing"
+                    ref="copyAgentButton"
                     type="button"
                     class="text-button"
-                    @click="copyAgentBrief"
+                    @click="copyAgentBrief(editing)"
                   >
                     <Copy :size="13" />复制给 Agent
                   </button>
@@ -882,6 +886,10 @@ const taskRuns = computed(() =>
                 :readonly="!canEdit || busy"
                 placeholder="运行命令、环境与参数、预算、上报要求和验收标准"
               />
+              <p v-if="editing && dirty" class="help agent-instructions-help">复制给 Agent 时使用已保存的任务内容。</p>
+              <p v-else-if="editing?.claimed_by_user_id && editing.claimed_by_user_id === accountId" class="help agent-instructions-help">
+                {{ assignedElsewhere ? '你已代领此任务，个人凭证仅可执行分配给自己的任务。' : '你已认领此任务。点击「复制给 Agent」，用绑定你账号的个人凭证启动实验。' }}
+              </p>
               <p v-if="copyInstructionsStatus" role="status" class="help agent-instructions-help">{{ copyInstructionsStatus }}</p>
             </div>
             <fieldset :disabled="!canEdit || busy" class="form-fields">
@@ -891,7 +899,7 @@ const taskRuns = computed(() =>
               <label>里程碑<MilestonePicker v-model="form.milestone_id" :project-id="projectId" :disabled="!canEdit || busy" /></label>
               <div class="form-grid">
                 <label
-                  >状态<AppSelect v-model="form.status" aria-label="状态" :disabled="busy || !canEdit" :options="states.map(value => ({ value, label: statusNames[value] }))" /></label
+                  >状态<AppSelect v-model="form.status" aria-label="状态" :disabled="busy || !canEdit" :options="statusOptions" /></label
                 ><label
                   >优先级<AppSelect v-model="form.priority" aria-label="优先级" :disabled="busy || !canEdit" :options="[{ value: 'p0', label: '高' }, { value: 'p1', label: '普通' }, { value: 'p2', label: '低' }]" /></label
                 >
@@ -1042,6 +1050,7 @@ const taskRuns = computed(() =>
           </section>
           <section v-if="canRelease" class="task-release" aria-label="任务交接">
             <h3>任务交接</h3>
+            <p class="help">释放或转交后，任务回到「{{ taskStatusNames.queued }}」。释放会保留当前负责人，转交后由新负责人认领。</p>
             <button class="task-secondary-action" :disabled="busy" @click="release()">释放任务</button>
             <label>转交给<AppSelect v-model="transferTo" aria-label="转交给" :disabled="busy" :options="members.map(member => ({ value: member.id, label: member.display_name }))" /></label>
             <button class="task-secondary-action" :disabled="busy || !transferTo" @click="release(true)">转交并等待领取</button>
@@ -1058,7 +1067,7 @@ const taskRuns = computed(() =>
           <section v-if="canClaim && editing?.status === 'queued'" class="task-execution" aria-label="执行任务">
             <h3>执行任务</h3>
             <p class="help">
-              认领后任务进入运行中，请在实验机器启动脚本并使用此任务 ID 上报进度。
+              认领后任务进入「{{ taskStatusNames.running }}」，{{ editing.assignee_user_id ? '保留当前负责人' : '你将成为负责人' }}。实验脚本由你或你的 Agent 启动。
             </p>
             <button type="button" class="task-secondary-action" :disabled="busy" @click="claim">
               {{ busy ? '正在认领…' : '认领任务' }}

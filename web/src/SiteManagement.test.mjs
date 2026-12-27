@@ -89,9 +89,13 @@ test('team refresh preserves active forms and one-time credentials while reflect
   const inviteValue = await invite.inputValue();
   const name = page.getByRole('textbox', { name: '名称', exact: true });
   await name.fill('研究项目');
+  const personal = page.getByRole('checkbox', { name: '绑定我的账号（个人凭证）' });
+  assert.equal(await personal.isChecked(), false);
+  await personal.check();
   await page.getByRole('button', { name: '生成 Token' }).click();
   const token = page.getByRole('textbox', { name: '新 Token', exact: true });
   await page.getByRole('button', { name: '撤销 Token' }).waitFor();
+  assert.equal(tokens[0].personal, true);
   const refresh = page.getByRole('button', { name: '刷新成员与访问' });
   await name.fill('下一个凭证的名称');
   teammate = '研究员乙';

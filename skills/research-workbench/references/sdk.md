@@ -19,7 +19,7 @@ with Client.from_env() as client:
 - `milestones(project_id)`、`get_milestone(milestone_id)`、`create_milestone(...)`、`update_milestone(milestone_id, version=None, **fields)`、`delete_milestone(milestone_id, version=None)`。
 - `tasks(project_id)`、`create_task(project_id, title, description='', agent_instructions=None, status='todo', priority='p1', due_at=None, budget_usd=None, budget_breakdown=None, milestone_id=None, assignee_user_id=None)`；截止时间使用含时区的 ISO 8601，负责人为可执行任务的有效项目成员。`agent_instructions` 用于给 Agent 提供实验详细要求、命令与交付标准；`budget_breakdown` 为全自由计量子项列表（`{"component": "...", "resource": "...", "limits": {"<任意指标名>": 上限}, "budget_usd": ...}`），省略 `budget_usd` 时由服务器自动汇总子项美元预算。
 - `get_task(task_id)` 读取任务详情与版本；`update_task(task_id, version=None, title=..., description=..., agent_instructions=..., status=..., priority=..., due_at=..., budget_usd=..., budget_breakdown=..., **fields)` 更新指定字段（省略 `version` 时自动先读最新版本号；显式传 `version` 保留乐观锁冲突检测）。
-- `claim_task(task_id)`：认领 `queued` 任务，记录实际账号或 Token 与时间。`release_task(task_id, version=...)` 释放本人领取的任务；`transfer_task(task_id, assignee_user_id, version=...)` 转交负责人并等待对方领取。活动实验须先结束或取消。
+- `claim_task(task_id)` 将任务从「待认领」（`queued`）改为「进行中」（`running`）并返回最新详情。负责人为空时自动填入账号或个人 Token 对应的成员。共享项目 Token 保留原分配。`release_task(task_id, version=...)` 释放认领并保留负责人，`transfer_task(task_id, assignee_user_id, version=...)` 转交并等待对方认领。活动实验须先结束或取消。
 - `delete_task(task_id, version=None)` 将任务移入回收站（省略 `version` 时自动读取最新版本号）。运行推进状态也会递增任务版本，后续写入建议显式传最新版本号。
 - `get_pricing(project_id)` / `set_pricing(project_id, items)`：读取或全量设置项目资源费率表，每项格式为 `{"resource": "...", "rates": [{"metric": "<任意指标名>", "unit_size": 计价基数, "usd_per_unit": 单价USD}]}`，按匹配 `resource` 与 `metric` 自动折算 `cost_usd=None` 的运行子项用量。
 - `budget(project_id)`、`expenses(project_id=None)`、`create_expense(project_id, title, amount, date, category='other', currency='USD', usd_rate=None, note='')`、`update_expense(expense_id, version=..., ...)`、`delete_expense(expense_id, version=...)`：读取预算双维度汇总与维护手工支出。
@@ -29,23 +29,30 @@ with Client.from_env() as client:
 - `references(project_id=None)`、`get_reference(reference_id)`、`create_reference(...)`、`update_reference(reference_id, version=None, ...)`、`delete_reference(reference_id, version=None)`、`export_references(project_id, format='bibtex', ids=None)`。
 - `trash(project_id)`、`restore_trash(kind, resource_id, deleted_at=...)`、`purge_trash(kind, resource_id, deleted_at=...)`（永久清理需 `project:manage` 权限，项目 API Token 会返回 403）、`artifacts(project_id=None, run_id=None)`、`download_artifact(artifact_id)`。
 - `results(project_id)`、`get_result(result_id, revision=None)`、`list_results(...)`、`revisions(result_id, limit=100, offset=0)`。
-- `run(project_id, name, total=0, config=None, task_id=None, parent_run_id=None)`：返回需要进入的运行上下文。
+- `run(project_id, name, total=0, config=None, task_id=None, parent_run_id=None, *, experiment_id=..., task_version=None)` 返回运行上下文。`task_version` 指定已核对的任务版本。服务端在创建运行的事务中校验，版本变化时返回 409。
 
 ## 将现有评测接入运行
 
-下面片段放入已有实验程序。`cases`、`evaluate_case` 和 `experiment_config` 来自该程序；评测函数返回下方约定的真实结果。样本标识来自稳定数据集 ID。
+先用 `client.get_task(task_id)` 读取并核对执行指令和预算。任务的 `running` 表示「进行中」，实验的 `running` 表示「运行中」。判断实验是否已经启动时，查看关联运行和心跳。下例中的 `reviewed_task` 是核对时的完整任务，`cases`、`evaluate_case` 和 `experiment_config` 来自实验程序。使用稳定的数据集 ID 标识样本。
 
 ```python
 from concurrent.futures import ThreadPoolExecutor, wait
 from research_workbench import Client
 
 with Client.from_env() as client:
-    task = next(t for t in client.tasks(project_id) if t['id'] == task_id)
-    if task['status'] != 'queued':
+    task = reviewed_task
+    project_id, task_id = task['project_id'], task['id']
+    if task['status'] == 'queued':
+        task = client.claim_task(task_id)
+        if task['version'] != reviewed_task['version'] + 1:
+            raise RuntimeError('认领前任务发生变化，请核对最新指令和预算')
+    elif task['status'] == 'running' and task['claimed_at']:
+        if client.runs(project_id, task_id=task_id, status='running'):
+            raise RuntimeError('已有活动运行，请核对实验进度')
+    else:
         raise RuntimeError('请核对任务分配和现有运行状态')
-    client.claim_task(task_id)
     with client.run(project_id, experiment_name, total=len(cases),
-                    config=experiment_config, task_id=task_id) as run:
+                    config=experiment_config, task_id=task_id, task_version=task['version']) as run:
         print(f'run_id={run.id}', flush=True)
         run.heartbeat(stage='评测中', completed=0)
         spent, input_tokens, output_tokens = 0.0, 0, 0
@@ -69,6 +76,8 @@ with Client.from_env() as client:
     print({'run_id': run.id, 'result_id': result['id'],
            'revision': result['revision'], 'status': finished['status']})
 ```
+
+网页认领使用领取者的个人 Token，Token 认领使用原 Token。创建运行时由服务器校验身份、负责人及任务版本。遇到 403 核对凭证，遇到 409 重新读取任务和关联运行。核对后可直接从已认领状态继续。
 
 评测函数需沿用实验既定的超时、取消与费用限制。线程不会强行中止已发出的模型请求；使用已有子进程或任务执行器时，在其等待循环中插入心跳即可。心跳失败属于上报故障，应保留当前运行 ID 和本地实验输出，核对服务端后处理；创建另一条运行会产生独立记录。
 

@@ -2,7 +2,7 @@
 import PageHeading from '../components/PageHeading.vue';
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { RefreshCw } from 'lucide-vue-next';
-import { api, ApiError } from '../lib/api';
+import { api, ApiError, taskStatusNames } from '../lib/api';
 import { accountKey, memberRoles, projectRoleKey, roleLabels } from '../lib/access';
 import type { MemberRole } from '../lib/access';
 import AppSelect from '../components/ui/AppSelect.vue';
@@ -60,9 +60,10 @@ const inviteRole = ref<InviteRole>('viewer');
 const inviteHours = ref(72);
 const tokenName = ref('');
 const tokenExpiry = ref('');
+const personalToken = ref(false);
 const tokenPermissions = ref<Permission[]>(['read']);
 const inviteOptions = computed(() => JSON.stringify([inviteRole.value, inviteHours.value]));
-const tokenOptions = computed(() => JSON.stringify([tokenExpiry.value, tokenPermissions.value]));
+const tokenOptions = computed(() => JSON.stringify([tokenExpiry.value, tokenPermissions.value, personalToken.value]));
 const lastInviteOptions = ref(inviteOptions.value);
 const lastTokenOptions = ref(tokenOptions.value);
 const editing = computed(() =>
@@ -171,6 +172,7 @@ watch(
     clearCredentials();
     if (project !== oldProject || user !== oldUser) {
       tokenName.value = tokenExpiry.value = '';
+      personalToken.value = false;
       tokenPermissions.value = ['read'];
       inviteRole.value = 'viewer';
       inviteHours.value = 72;
@@ -264,6 +266,7 @@ function tokenPayload() {
   return {
     name: tokenName.value.trim(),
     permissions: tokenPermissions.value,
+    personal: !owner.value || personalToken.value,
     expires_at: tokenExpiry.value ? new Date(tokenExpiry.value).toISOString() : null,
   };
 }
@@ -437,7 +440,7 @@ function tokenStatus(token: TokenMetadata): string {
           <dt>研究协作者</dt>
           <dd>维护研究材料、文献、文档、幻灯片与任务，管理所有实验运行、结果、产物和手工费用，并签发和管理自己的实验凭证。</dd>
           <dt>实验执行者</dt>
-          <dd>认领排队任务，提交实验，并更新自己创建的运行及产物。</dd>
+          <dd>可接手「{{ taskStatusNames.queued }}」的任务，提交实验，并更新自己创建的运行及产物。</dd>
           <dt>查看者</dt>
           <dd>查看项目内容和实验结果。</dd>
         </dl>
@@ -532,7 +535,7 @@ function tokenStatus(token: TokenMetadata): string {
       <h2 id="tokens-heading">{{ owner ? '项目实验凭证' : '我的实验凭证' }}</h2>
       <p class="help">Token 仅适用于当前项目，只能更新自己创建的运行及产物。</p>
       <AppDisclosure title="凭证权限与撤销">
-        <p v-if="owner">在此创建的项目凭证独立于成员角色。项目管理员可撤销所有项目和个人凭证。</p>
+        <p v-if="owner">项目凭证独立于成员角色。项目管理员可撤销所有项目和个人凭证。</p>
         <p v-else>项目管理员可撤销个人凭证。</p>
         <p>个人凭证的权限随成员角色调整。成员退出项目或账号停用时，凭证自动撤销。</p>
       </AppDisclosure>
@@ -550,6 +553,14 @@ function tokenStatus(token: TokenMetadata): string {
               v-model="tokenExpiry"
               type="datetime-local"
           /></label>
+        </div>
+        <div>
+          <label v-if="owner" class="checkbox">
+            <input v-model="personalToken" type="checkbox" />
+            <span>绑定我的账号（个人凭证）</span>
+          </label>
+          <p class="help" v-if="!owner || personalToken">Agent 可用个人凭证执行你在网页认领的任务。认领未分配任务时，你会成为负责人。</p>
+          <p class="help" v-else>当前生成项目凭证，适用于共享脚本。交给自己的 Agent 执行时，请勾选「绑定我的账号」。</p>
         </div>
         <fieldset class="token-permissions">
           <legend>权限</legend>

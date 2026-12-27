@@ -725,9 +725,10 @@ class Client:
         parent_run_id: str | None = None,
         *,
         experiment_id: Any = _UNSET,
+        task_version: int | None = None,
     ) -> Run:
         return Run(self, project_id, name, total, config, task_id, parent_run_id,
-                   experiment_id=experiment_id)
+                   experiment_id=experiment_id, task_version=task_version)
 
 
 class Run:
@@ -744,6 +745,7 @@ class Run:
         parent_run_id: str | None = None,
         *,
         experiment_id: Any = _UNSET,
+        task_version: int | None = None,
     ) -> None:
         self._client = client
         self._create = {
@@ -753,6 +755,8 @@ class Run:
             "config": {} if config is None else config,
             "task_id": task_id,
         }
+        if task_version is not None:
+            self._create["task_version"] = task_version
         if parent_run_id is not None:
             self._create["parent_run_id"] = parent_run_id
             if task_id is None:

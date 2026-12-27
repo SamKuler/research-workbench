@@ -45,7 +45,7 @@ def validate_assignee(conn, project_id, user_id):
 
 def task_version(task, version):
     if task["version"] != version:
-        raise HTTPException(409, "任务已有更新，请查看最新内容后重试；当前草稿仍保留")
+        raise HTTPException(409, "任务已有更新，请核对最新内容后重试。")
 
 
 def require_idle_task(conn, task):
@@ -55,19 +55,20 @@ def require_idle_task(conn, task):
         raise HTTPException(409, "任务仍有实验正在运行，请先结束或取消实验")
 
 
-def authorize_task_assignee(conn, actor, task, role):
-    user_id = actor.user["id"] if actor.user else actor.token.get("member_user_id")
-    if task["assignee_user_id"] and task["assignee_user_id"] != user_id and role not in {"owner", "editor"}:
-        if not (actor.token and actor.token.get("member_user_id") is None):
-            raise HTTPException(403, "此任务已分配给其他成员")
+def authorize_task_assignee(actor, task, role):
+    member_id = actor.member_user_id
+    if member_id and task["assignee_user_id"] not in (None, member_id) and role not in {"owner", "editor"}:
+        raise HTTPException(403, "此任务已分配给其他成员")
 
 
 def authorize_task_run(conn, actor, task):
     role = authorize(conn, actor, task["project_id"], "runs:write")
-    if task["claimed_at"] and role in {"runner", "token"} and not owns_task_claim(actor, task):
-        raise HTTPException(403, "仅当前领取者可以启动此任务的实验")
-    if not task["claimed_at"]:
-        authorize_task_assignee(conn, actor, task, role)
+    if task["claimed_at"]:
+        if role in {"owner", "editor"} or owns_task_claim(actor, task):
+            return
+        if not actor.member_user_id or actor.member_user_id != task["claimed_by_user_id"]:
+            raise HTTPException(403, "请使用领取任务的凭证，或网页领取者本人的个人凭证启动实验")
+    authorize_task_assignee(actor, task, role)
 
 
 def with_task_people(conn, items):
@@ -257,13 +258,14 @@ def router(engine):
         with db.write_transaction(engine) as conn:
             task = db.get(conn, tasks, task_id)
             role = authorize(conn, actor, task["project_id"], "tasks:claim")
-            authorize_task_assignee(conn, actor, task, role)
             if task["status"] != "queued":
-                raise HTTPException(409, "Only a queued task can be claimed")
+                raise HTTPException(409, "仅可认领「待认领」的任务，请刷新后查看最新状态。")
+            authorize_task_assignee(actor, task, role)
             require_idle_task(conn, task)
             timestamp = db.now()
             task = db.update(conn, tasks, task_id, {
                 "status": "running", "updated_at": timestamp, "claimed_at": timestamp,
+                "assignee_user_id": task["assignee_user_id"] or actor.member_user_id,
                 "claimed_by_user_id": actor.user["id"] if actor.user else None,
                 "claimed_by_token_id": actor.token["id"] if actor.token else None,
             })

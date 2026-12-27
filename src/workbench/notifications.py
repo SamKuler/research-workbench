@@ -32,20 +32,12 @@ def emit(conn, *, project_id, recipients, kind, target_kind, target_id, event_ke
         ).on_conflict_do_nothing(index_elements=["user_id", "event_key"]))
 
 
-def actor_user(conn, actor):
-    if actor.user:
-        return actor.user["id"]
-    return conn.scalar(select(db.api_tokens.c.member_user_id).where(
-        db.api_tokens.c.id == actor.token["id"],
-    )) if actor.token else None
-
-
 def comment_changed(conn, document, comment, actor, *, previous_body=None):
     names = {name.lower() for name in MENTION.findall(comment["body"])}
     if previous_body is not None:
         names -= {name.lower() for name in MENTION.findall(previous_body)}
     mentioned = set(conn.scalars(select(db.users.c.id).where(db.users.c.username.in_(names))))
-    sender = actor_user(conn, actor)
+    sender = actor.member_user_id
     reply_to = None
     if previous_body is None and comment["parent_id"]:
         parent = conn.execute(select(db.document_comments).where(
@@ -69,7 +61,7 @@ def comment_changed(conn, document, comment, actor, *, previous_body=None):
 
 def notify_assignment(conn, task, actor, event_key):
     recipient = task["assignee_user_id"]
-    if recipient != actor_user(conn, actor):
+    if recipient != actor.member_user_id:
         emit(conn, project_id=task["project_id"], recipients=[recipient], kind="task_assigned",
              target_kind="task", target_id=task["id"], event_key=event_key,
              title=f"任务已分配给你 · {task['title']}")

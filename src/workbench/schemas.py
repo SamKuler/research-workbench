@@ -102,6 +102,7 @@ class TokenCreate(Input):
     name: Name
     permissions: Annotated[list[Permission], Field(min_length=1, max_length=5)]
     expires_at: AwareDatetime | None = None
+    personal: StrictBool = False
 
 
 class ProjectLink(Input):
@@ -277,6 +278,7 @@ class RunCreate(Input):
     project_id: UUID
     parent_run_id: UUID | None = None
     task_id: UUID | None = None
+    task_version: Annotated[int, Field(strict=True, ge=1)] | None = None
     name: Name
     total: Count | None = None
     config: dict[str, JsonValue] = Field(default_factory=dict)

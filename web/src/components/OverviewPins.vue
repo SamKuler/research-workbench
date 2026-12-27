@@ -3,7 +3,8 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { FileText, Presentation, Library, ChartNoAxesCombined, ListTodo, Flag, RefreshCw } from 'lucide-vue-next';
 import { useProjectPins, type PinKind, type ProjectPin } from '../lib/projectPins';
 import { materialPath } from '../lib/materials';
-import { statusNames } from '../lib/api';
+import { taskStatusNames } from '../lib/api';
+import type { Task } from '../lib/types';
 import PinControl from './PinControl.vue';
 import PinFeedback from './PinFeedback.vue';
 import PageLoading from './PageLoading.vue';
@@ -35,7 +36,7 @@ function icon(item: ProjectPin) {
 }
 function metadata(item: ProjectPin) {
   return [label(item), ['document', 'result'].includes(item.kind) && item.version ? `v${item.version}` : '',
-    item.archived_at ? '已归档' : '', item.kind === 'task' && item.status ? statusNames[item.status] || item.status : ''].filter(Boolean).join(' · ');
+    item.archived_at ? '已归档' : '', item.kind === 'task' && item.status ? taskStatusNames[item.status as Task['status']] || item.status : ''].filter(Boolean).join(' · ');
 }
 </script>
 <template>

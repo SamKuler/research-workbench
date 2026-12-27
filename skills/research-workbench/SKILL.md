@@ -1,6 +1,6 @@
 ---
 name: research-workbench
-description: Use when an agent needs to read project roadmaps, milestones, tasks and experiment progress from Research Workbench, claim an assigned experiment, report metrics, tables, charts, text, images, files and costs, or retrieve and aggregate versioned results using a project API token. 适用于研究工作台的项目协作与实验同步。
+description: Use for Research Workbench projects, roadmaps, tasks, experiments, progress and versioned results. 读取 Agent 执行指令，认领任务或接手本人在网页认领的任务，在实验机器执行并上报进度、指标、表格、图表、附件和费用。
 ---
 
 # Research Workbench
@@ -71,11 +71,14 @@ Windows 使用 `.venv\Scripts\python.exe`。源码仓库内开发时先运行 `p
 
 `update_task(task_id, version=task["version"], **fields)` 仅更新提供的字段（支持 `title`、`description`、`agent_instructions`、`status`、`priority`、`due_at`、`budget_usd`、`budget_breakdown` 等；省略 `version` 时 SDK 会先读取最新版本，建议并发场景仍显式传 `version`）。释放、转交和删除分别使用 `release_task(task_id, version=...)`、`transfer_task(task_id, assignee_user_id, version=...)`、`delete_task(task_id, version=...)`。409 时保留待更新字段，重新读取并核对并发变化后再决定提交内容。运行自动推进任务状态也会增加版本。
 
-释放或转交前先结束活动实验。转交将任务置回 `queued`，由接收成员重新领取。项目管理员和协作者可管理已领取任务，执行者及 Token 仅可管理自身领取记录；个人 Token 还遵循负责人约束。领取响应中的 `claimed_by_token_id` 标识具体凭证，`claimed_by_user_id` 标识账号，`claimed_at` 为领取时间。
+网页账号和个人 Token 认领未分配任务时，对应成员自动成为负责人。已有负责人保持原分配。共享项目 Token 仅记录凭证身份。释放保留负责人，转交改为接收成员，两者都让任务回到「待认领」（`queued`）。先结束活动实验再释放或转交。项目管理员和协作者可管理认领记录，执行者和 Token 仅可管理各自的认领记录。
 
-1. 读取目标任务（重点查看 `agent_instructions` 中的实验详细要求、命令入口、上报与交付标准，以及 `description`、`budget_usd`、`budget_breakdown`）。已有明确授权的内容直接沿用；关键执行信息缺失时先完成可做的准备。
-2. 已分配的任务处于 `queued` 时调用 `claim_task(task_id)`。409 表示该任务当前无法认领，重新读取状态和已有运行后协调分配。`todo` 是计划状态。认领原子更新状态并记录实际账号或 Token 与领取时间，实验命令由执行端启动。
-3. 使用 `client.run(project_id, name, total=..., config=..., task_id=...)` 创建运行，在启动输出中保留运行 ID。配置记录可复现参数、代码版本和数据来源，凭证由环境单独提供。
+1. 调用 `task = client.get_task(task_id)`，核对项目、`agent_instructions`、`description`、`budget_usd` 和 `budget_breakdown`。按最新指令确认实验范围、入口、环境、上报和交付标准。执行命令、费用和数据访问以当前授权为限。
+2. 根据最新状态确定如何启动。
+   - 任务「待认领」（`queued`）时调用 `task = client.claim_task(task_id)`，以认领响应中的指令、预算和版本为准。认领需要 `tasks:write`，成功后任务进入「进行中」（`running`）。
+   - 任务「进行中」（`running`）且有 `claimed_at` 时，先用 `client.runs(project_id, task_id=task_id, status="running")` 查询「运行中」的实验。已有活动运行时先汇报进度，仅在明确要求并行时另开运行。网页认领（`claimed_by_user_id`）由领取者的个人 Token 直接启动，Token 认领（`claimed_by_token_id`）由原 Token 启动，两种情况均跳过认领。个人 Token 还须符合负责人分配。
+   - 其他状态先核对计划和已有运行。手动将任务改为「进行中」只更新状态，认领以 `claimed_at` 和领取者记录为准。
+3. 使用 `with client.run(project_id, name, task_id=task_id, task_version=task["version"], total=..., config=...) as run:` 创建运行。成功进入上下文后记录 `run.id`，再在实验机器启动命令。403 时核对凭证与分配，409 时重新读取指令、版本和运行，避免重复执行。配置记录可复现参数、代码版本和数据来源，凭证由环境单独提供。
 4. 执行中上报记录、指标与累计费用。每 30–60 秒发送一次 `run.heartbeat(...)`；多阶段或混合资源实验可传 `usage_breakdown`（按自由字符串 `(component, resource)` 唯一标识并单调累计合并，计量维度通过自由键值字典 `metrics` 上报，如 `{"gpu_hour": 2.5}`、`{"calls": 500}`、`{"uncached_input_tokens": 8000000, "cached_input_tokens": 4000000, "output_tokens": 1100000}`；缺失金额时 `cost_usd` 传 `None` 由项目费率表动态估算）。单次工作超过 120 秒时，由进程轮询或工作线程让心跳持续运行。SDK 的心跳为显式调用，`run` 上下文自身不创建后台心跳。
 5. 只有实际实验完成后才正常退出 `run` 上下文。异常退出会记录失败并重新抛出异常。捕获异常后继续执行时，显式处理最终状态，避免将失败包装为完成。
 6. 需要重跑同一实验时，为新运行传入 `parent_run_id` 关联原运行；保留新的运行和结果 ID。旧运行保持原记录，费用按每次运行分别累计。
@@ -100,12 +103,12 @@ Windows 使用 `.venv\Scripts\python.exe`。源码仓库内开发时先运行 `p
 | 操作 | 项目 Token 权限 |
 |---|---|
 | 查看项目、里程碑、任务、运行、结果 | `read` |
-| 创建/更新里程碑，创建/更新/删除任务，配置项目费率表 | `tasks:write` |
+| 创建/更新里程碑，创建/认领/更新/删除任务，配置项目费率表 | `tasks:write` |
 | 创建与更新本 Token 的运行、发布和整理结果 | `runs:write` |
 | 上传本 Token 运行的图片与文件 | `artifacts:write` |
 | 编辑研究文档、评论与文献库 | `documents:write`（SDK 或 HTTP API） |
 
-普通实验接入通常需要 `read`、`runs:write`；认领和上传附件分别加对应权限。Token 轮换后，新 Token 不能继续写旧 Token 创建的运行。
+网页认领后接手需要领取者的个人凭证及 `read`、`runs:write`。研究协作者签发的凭证自动绑定本人，项目管理员在「成员与访问」勾选「绑定我的账号」后生成凭证或下载已配置的 Skill。Agent 自行认领另需 `tasks:write`，上传附件另需 `artifacts:write`。运行写入始终使用创建该运行的 Token。
 
 401：检查凭证是否缺失、过期或撤销。403：检查作用域和运行创建者；由项目负责人调整分配。404：检查资源 ID 与所属项目。管理员引导凭证留在实例初始化流程中。
 

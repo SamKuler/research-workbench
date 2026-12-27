@@ -1,3 +1,5 @@
+import type { Task } from './types';
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -58,11 +60,15 @@ export const date = (value: string | null | undefined) =>
         minute: '2-digit',
       })
     : '未设定';
-export const statusNames: Record<string, string> = {
+export const taskStatusNames: Record<Task['status'], string> = {
   todo: '待办',
-  queued: '排队中',
-  running: '运行中',
+  queued: '待认领',
+  running: '进行中',
   done: '已完成',
+  failed: '失败',
+};
+export const statusNames: Record<string, string> = {
+  running: '运行中',
   completed: '已完成',
   failed: '失败',
   cancelled: '已取消',

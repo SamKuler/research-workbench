@@ -61,6 +61,7 @@ def test_claim_race_release_transfer_and_runner_ownership(workspace):
     claimed = next(response.json() for response in responses if response.status_code == 200)
     assert claimed["version"] == 2 and claimed["claimed_at"]
     owner, owner_id = editors[0] if claimed["claimed_by_user_id"] == first_id else editors[1]
+    assert claimed["assignee_user_id"] == owner_id
     other, other_id = editors[1] if owner_id == first_id else editors[0]
     assert other.post(url + "/release", json={"version": 2}).status_code == 403
     transferred = posted(owner, url + "/transfer", {"version": 2, "assignee_user_id": other_id})
@@ -71,7 +72,81 @@ def test_claim_race_release_transfer_and_runner_ownership(workspace):
     assert claimed["claimed_by_user_id"] == other_id
     released = posted(admin, url + "/release", {"version": claimed["version"]})
     assert released["claimed_at"] is None and released["status"] == "queued"
+    assert released["assignee_user_id"] == other_id
     assert other.post(url + "/release", json={"version": released["version"]}).status_code == 403
+
+
+def test_web_claim_allows_personal_agent_to_start_and_report_without_taking_over(workspace):
+    app, _, admin, project, editors = workspace
+    member, member_id = editors[0]
+    other, _ = editors[1]
+    task = make_task(admin, project, agent_instructions="Compute the mean of the observations.")
+    url = f"/api/tasks/{task['id']}"
+    claimed = posted(member, url + "/claim", {})
+    payload = {"project_id": project, "task_id": task["id"], "name": "Delegated run"}
+    agent_token = issue(member, project, ["read", "runs:write"])
+    with bearer(app, agent_token) as agent, bearer(app, issue(member, project)) as sibling:
+        for token in (issue(other, project), issue(admin, project)):
+            with bearer(app, token) as foreign:
+                assert foreign.post("/api/runs", json=payload).status_code == 403
+        assert sibling.post(url + "/release", json={"version": claimed["version"]}).status_code == 403
+        assert agent.get(url).json()["agent_instructions"] == task["agent_instructions"]
+        run = posted(agent, "/api/runs", payload)
+        active = member.get(url).json()
+        assert active["claimed_by_user_id"] == member_id and active["claimed_at"] == claimed["claimed_at"]
+        assert active["claimed_by_token_id"] is None
+        heartbeat = f"/api/runs/{run['id']}/heartbeat"
+        assert sibling.post(heartbeat, json={"completed": 1}).status_code == 403
+        assert posted(agent, heartbeat, {"completed": 1})["completed"] == 1
+        assert agent.patch(f"/api/runs/{run['id']}", json={"status": "completed"}).is_success
+    completed = member.get(url).json()
+    assert completed["status"] == "done" and completed["claimed_at"] is None
+    assert completed["assignee_user_id"] == member_id
+
+
+def test_agent_starts_once_against_the_instructions_it_read(workspace):
+    app, _, admin, project, editors = workspace
+    member, _ = editors[0]
+    task = make_task(admin, project, agent_instructions="Use seed 1.")
+    url = f"/api/tasks/{task['id']}"
+    claimed = posted(member, url + "/claim", {})
+    payload = {"project_id": project, "task_id": task["id"], "name": "Evaluation", "task_version": claimed["version"]}
+    with bearer(app, issue(member, project, ["read", "runs:write"])) as agent:
+        updated = member.patch(url, json={"version": claimed["version"], "agent_instructions": "Use seed 2."}).json()
+        assert agent.post("/api/runs", json=payload).status_code == 409
+        payload["task_version"] = updated["version"]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(lambda _: agent.post("/api/runs", json=payload), range(2)))
+        assert sorted(response.status_code for response in responses) == [200, 409]
+        assert len(agent.get("/api/runs", params={"task_id": task["id"]}).json()) == 1
+
+
+def test_claim_only_assigns_identifiable_members_to_unassigned_tasks(workspace):
+    app, _, admin, project, editors = workspace
+    member, member_id = editors[0]
+    _, other_id = editors[1]
+    with bearer(app, issue(member, project)) as agent, bearer(app, issue(admin, project)) as shared:
+        task = make_task(admin, project)
+        claimed = posted(agent, f"/api/tasks/{task['id']}/claim", {})
+        assert claimed["assignee_user_id"] == claimed["claimed_by_member_user_id"] == member_id
+        assert claimed["claimed_by_user_id"] is None and claimed["claimed_by_token_id"]
+        assert claimed["version"] == task["version"] + 1
+        assert shared.post("/api/runs", json={
+            "project_id": project, "task_id": task["id"], "name": "Shared credential",
+        }).status_code == 403
+        unassigned = make_task(admin, project)
+        project_claim = posted(shared, f"/api/tasks/{unassigned['id']}/claim", {})
+        assert project_claim["assignee_user_id"] is None
+        assert agent.post("/api/runs", json={
+            "project_id": project, "task_id": unassigned["id"], "name": "Other credential",
+        }).status_code == 403
+        assigned = make_task(admin, project, assignee_user_id=other_id)
+        on_behalf = posted(member, f"/api/tasks/{assigned['id']}/claim", {})
+        assert on_behalf["claimed_by_user_id"] == member_id
+        assert on_behalf["assignee_user_id"] == other_id
+        assert agent.post("/api/runs", json={
+            "project_id": project, "task_id": assigned["id"], "name": "Assigned elsewhere",
+        }).status_code == 403
 
 
 def test_active_runs_block_release_transfer_status_reassignment_and_delete(workspace):
@@ -115,6 +190,7 @@ def test_token_claim_identity_exact_ownership_and_member_removal(workspace):
         assert sibling.patch(url, json={"version": claimed["version"], "status": "queued"}).status_code == 403
         assert sibling.patch(url, json={"version": claimed["version"], "assignee_user_id": other_id}).status_code == 403
         assert admin.get(url).json()["claimed_by_token_id"] == token["id"]
+        assert sibling.post("/api/runs", json={"project_id": project, "task_id": task["id"], "name": "Sibling"}).status_code == 403
         assert foreign.post("/api/runs", json={"project_id": project, "task_id": task["id"], "name": "Foreign"}).status_code == 403
         assert admin.delete(f"/api/projects/{project}/members/{member_id}").status_code == 204
         assert agent.post(url + "/release", json={"version": claimed["version"]}).status_code == 401

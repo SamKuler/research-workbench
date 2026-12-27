@@ -41,6 +41,22 @@ def test_task_conflicts_do_not_refetch_or_overwrite_new_version():
     assert calls == [{'version': 3, 'title': 'Draft'}]
 
 
+def test_stale_handoff_does_not_enter_the_experiment_or_refresh_the_version():
+    attempts = []
+
+    def respond(request):
+        body = json.loads(request.content)
+        attempts.append((request.url.path, body["task_id"], body["task_version"]))
+        return httpx.Response(409, json={"detail": "Task updated"})
+
+    with Client("https://workbench.test", "test-token", transport=httpx.MockTransport(respond)) as client:
+        with pytest.raises(WorkbenchError) as conflict:
+            with client.run("project", "Evaluation", task_id="task", task_version=4):
+                pytest.fail("A changed task must be reviewed before execution")
+    assert conflict.value.status_code == 409
+    assert attempts == [("/api/runs", "task", 4)]
+
+
 def test_task_budget_breakdown_agent_instructions_optional_version_and_pricing():
     calls = []
 

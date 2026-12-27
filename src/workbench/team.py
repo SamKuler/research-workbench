@@ -29,7 +29,7 @@ def timestamp(value: datetime):
 
 def issue_token(conn, project_id, payload: TokenCreate, actor):
     role = authorize_token_management(conn, actor, project_id)
-    member_user_id = actor.user["id"] if role == "editor" else None
+    member_user_id = actor.user["id"] if role == "editor" or payload.personal else None
     secret = "wbp_" + token_urlsafe(32)
     now = datetime.now(timezone.utc)
     if payload.expires_at is not None and payload.expires_at <= now:

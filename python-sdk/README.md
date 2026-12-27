@@ -76,11 +76,15 @@ released = client.release_task(task_id, version=claimed["version"])
 
 ## 任务协作补充说明
 
-任务响应包含 `assignee_user_id`、`assignee_name`、`claimed_by_user_id`、`claimed_by_token_id`、`claimed_by_member_user_id`、`claimant_name`、`claimed_at` 和 `version`。领取在事务内记录实际账号或 Token 身份及时间，原有 `claim_task(task_id)` 调用保持兼容。
+认领在同一事务中记录实际账号（`claimed_by_user_id`）或凭证（`claimed_by_token_id`）、领取时间（`claimed_at`）和任务版本。任务尚未分配时，负责人（`assignee_user_id`）自动填入领取账号或个人凭证绑定的成员（`claimed_by_member_user_id`）。共享项目凭证保留原分配。
+
+执行前用 `client.get_task(task_id)` 核对 `agent_instructions`、预算和状态。调用 `task = client.claim_task(task_id)` 后，任务从「待认领」（`queued`）变成「进行中」（`running`），以返回的最新指令为准。网页已认领的任务由领取者的个人 Token 直接启动，具备 `read` 和 `runs:write` 即可。Token 认领的任务由原 Token 启动。先通过 `client.runs(project_id, task_id=task_id, status="running")` 核实是否已有「运行中」的实验。
+
+将核对过的版本传入 `client.run(project_id, name, task_id=task_id, task_version=task["version"])`。任务在启动前被修改或已有其他启动请求推进版本时，进入上下文会抛出 HTTP 409。重新核对任务和运行后再决定是否启动。省略 `task_version` 时沿用原有的运行创建流程。
 
 `update_task(..., version=...)`、`release_task(..., version=...)`、`transfer_task(task_id, assignee_user_id, version=...)` 和 `delete_task(..., version=...)` 使用最近读取的版本。任务编辑、领取和实验状态推进都会递增版本；重复保存相同字段保持版本。409 时保留待更新字段，重新读取并核对冲突后再提交。SDK 直接返回冲突，版本合并由调用方决定。
 
-项目管理员和协作者可释放或转交已领取任务；实验执行者及 Token 可操作自身领取的任务，Token 以具体凭证区分归属。转交将负责人改为接收成员，清除当前领取记录并回到 `queued`，由接收方领取。存在运行中实验时，先结束或取消实验再释放、转交、修改状态或负责人、移入回收站。普通 Token 只可启动自身已领取任务的实验；成员个人 Token 同时遵循负责人约束，项目级 Token 可执行跨成员分配并保留真实 Token 领取身份。
+项目管理员和协作者可释放或转交已领取任务。实验执行者及 Token 只可管理自身的领取记录，Token 以具体凭证区分归属。释放保留负责人，转交将负责人改为接收成员，两者都会清除领取记录并回到「待认领」（`queued`）。存在运行中的实验时，先结束或取消实验再释放、转交、修改状态或负责人、移入回收站。个人 Token 遵循负责人约束，共享项目 Token 可跨成员认领任务。
 
 ## 运行示例
 

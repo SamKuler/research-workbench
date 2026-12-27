@@ -525,6 +525,33 @@ test('task drawer creates freeform budget breakdown limits with auto-sum and age
   assert.equal(await copyBtn.isDisabled(), false);
 });
 
+test('web claim keeps the saved task open for handoff and releases against the claimed version', async () => {
+  const task = tasks[0];
+  const writes = [];
+  await page.route('**/api/projects/*/assignable-members', route => route.fulfill({
+    json: [{ id: 'acct-1', display_name: '研究员' }],
+  }));
+  await page.route('**/api/tasks/task-1/*', route => {
+    const request = route.request();
+    const action = new URL(request.url()).pathname.split('/').at(-1);
+    writes.push([action, request.postDataJSON()]);
+    const claim = action === 'claim';
+    Object.assign(task, { version: task.version + 1, assignee_user_id: 'acct-1', assignee_name: '研究员',
+      status: claim ? 'running' : 'queued', claimed_by_user_id: claim ? 'acct-1' : null,
+      claimant_name: claim ? '研究员' : null, claimed_at: claim ? created : null });
+    return route.fulfill({ json: task });
+  });
+  await page.goto(`${base}/projects/${projectId}/tasks/${task.id}`);
+  await page.getByRole('button', { name: '认领任务' }).click();
+  await page.getByRole('button', { name: '释放任务' }).waitFor();
+  const assignee = page.getByRole('combobox', { name: '负责人', exact: true });
+  assert.equal(await assignee.innerText(), '研究员');
+  await page.getByRole('button', { name: '释放任务' }).click();
+  await page.getByRole('button', { name: '认领任务' }).waitFor();
+  assert.deepEqual(writes, [['claim', {}], ['release', {version: 2}]]);
+  assert.equal(await assignee.innerText(), '研究员');
+});
+
 test('run detail renders dynamic metric columns without hardcoded token fields on non-LLM runs', async () => {
   // Mixed LLM + GPU + API run
   await page.goto(`${base}/projects/${projectId}/runs/${sampleRun.id}`);

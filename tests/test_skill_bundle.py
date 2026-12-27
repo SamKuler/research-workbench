@@ -89,6 +89,20 @@ def test_bundle_metadata_contents_and_secret_storage(bundle):
     assert admin.get(f'/api/projects/{project["id"]}/skill-bundle').status_code in {404, 405}
 
 
+def test_owner_personal_skill_can_start_a_manually_claimed_task(bundle):
+    admin, application, project, _, _ = bundle
+    pid = project['id']
+    owner_id = admin.get('/api/auth/me').json()['id']
+    task = admin.post('/api/tasks', json={'project_id': pid, 'title': 'Trial', 'status': 'queued'}).json()
+    assert admin.post(f"/api/tasks/{task['id']}/claim").is_success
+    config = unpack(download(admin, pid, personal=True))
+    with credential(application, config) as agent:
+        run = agent.post('/api/runs', json={'project_id': pid, 'task_id': task['id'], 'name': 'Trial'})
+        assert run.status_code == 200, run.text
+    tokens = admin.get(f'/api/projects/{pid}/tokens').json()
+    assert tokens[0]['member_user_id'] == owner_id
+
+
 def test_bundle_token_scope_permissions_and_revocation(bundle):
     admin, application, project, _, _ = bundle
     other = admin.post('/api/projects', json={'name': 'Other'}).json()
